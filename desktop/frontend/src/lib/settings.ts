@@ -83,6 +83,13 @@ export function loadSettings(): AppSettings {
 
 export function saveSettings(settings: AppSettings): AppSettings {
   const normalized = normalizeSettings(settings);
-  if (typeof localStorage !== 'undefined') localStorage.setItem(STORAGE_KEY, JSON.stringify(normalized));
+  if (typeof localStorage !== 'undefined') {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(normalized));
+    } catch {
+      // Storage can be full or blocked. Keep the in-memory setting instead of
+      // rejecting the whole user action.
+    }
+  }
   return normalized;
 }

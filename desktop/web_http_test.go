@@ -4,380 +4,332 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
+	"github.com/Miku0139oao/rta-sales-client-go/rtasales"
 	"io"
-	"mime/multipart"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
-	"os"
-	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
-
-	rtasales "github.com/Miku0139oao/rta-sales-client-go/rtasales"
-	"github.com/Miku0139oao/rta-sales-client-go/securestore"
+	"time"
 )
 
-func TestWebErrorCodes(t *testing.T) {
-	for _, test := range []struct {
-		err  error
-		code string
-	}{
-		{fmt.Errorf("query: %w", context.Canceled), "cancelled"},
-		{fmt.Errorf("query: %w", context.DeadlineExceeded), "web_timeout"},
-		{fmt.Errorf("login: %w", &rtasales.AuthError{Message: "invalid login"}), "rta_auth"},
-		{&rtasales.UpstreamError{StatusCode: 429}, "rta_rate_limit"},
-		{&rtasales.UpstreamError{StatusCode: 503}, "rta_upstream"},
-		{errors.New("another account operation is already running"), "operation_busy"},
-		{fmt.Errorf("details: %w", ErrSalesAnalysisExpired), "analysis_expired"},
-	} {
-		if got := webErrorCode(test.err); got != test.code {
-			t.Errorf("%v: got %s, want %s", test.err, got, test.code)
-		}
+type relayTestTransport func(*http.Request) (*http.Response, error)
+
+func (f relayTestTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+func relayResponse(code int, body string) *http.Response {
+	return &http.Response{StatusCode: code, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body)), ContentLength: int64(len(body))}
+}
+func relayFixture(t *testing.T, transport http.RoundTripper) (*WebServer, *httptest.Server, *http.Client) {
+	t.Helper()
+	relay := NewWebServer()
+	relay.UpstreamTransport = transport
+	server := httptest.NewServer(relay.Handler())
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	t.Cleanup(func() { relay.Close(); server.Close() })
+	createRelaySession(t, client, server.URL)
+	return relay, server, client
+}
+func createRelaySession(t *testing.T, client *http.Client, base string) {
+	t.Helper()
+	response, err := client.Post(base+"/api/rta/session", "application/json", strings.NewReader(powBody(t, client, base)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != 200 {
+		body, _ := io.ReadAll(response.Body)
+		t.Fatalf("create=%d %s", response.StatusCode, body)
 	}
 }
-
-func TestWebHTTPSyncAndLiveStoreList(t *testing.T) {
-	profileID := "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
-	server := NewWebServer()
-	server.Clients = fakeClients{byAccount: map[string]accountClient{
-		"sa01": &fakeAccountClient{stores: []rtasales.Store{
-			{BusinessID: "107", Label: "107 - Central"},
-		}},
-	}}
-	httpServer := httptest.NewServer(server.Handler())
-	t.Cleanup(httpServer.Close)
-
-	jar, err := cookiejar.New(nil)
+func sendRelay(t *testing.T, client *http.Client, base, lane, target string, params url.Values) *http.Response {
+	t.Helper()
+	body, _ := json.Marshal(rtasales.RelayRequest{Lane: lane, Target: target, Params: params})
+	response, err := client.Post(base+"/api/rta/request", "application/json", bytes.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
 	}
-	client := &http.Client{Jar: jar}
-	base, err := url.Parse(httpServer.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	syncBody, _ := json.Marshal(webSyncRequest{
-		Profiles: []webSyncProfile{{
-			ID: profileID, DisplayName: "店長", Enabled: true, Priority: 0,
-		}},
-		Secrets: map[string]webSyncSecret{
-			profileID: {Account: "sa01", Password: "secret"},
-		},
-	})
-	resp, err := client.Post(base.JoinPath("/api/session").String(), "application/json", bytes.NewReader(syncBody))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		t.Fatalf("sync status %d: %s", resp.StatusCode, body)
-	}
-
-	rpcBody, _ := json.Marshal(webRPCRequest{
-		Method: "ListSalesAnalysisStores",
-		Args:   []json.RawMessage{json.RawMessage(`{"profileId":"` + profileID + `"}`)},
-	})
-	resp, err = client.Post(base.JoinPath("/api/rpc").String(), "application/json", bytes.NewReader(rpcBody))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		t.Fatalf("rpc status %d: %s", resp.StatusCode, body)
-	}
-	var payload struct {
-		Result []SalesAnalysisStore `json:"result"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
-		t.Fatal(err)
-	}
-	if len(payload.Result) != 1 || payload.Result[0].BusinessID != "107" {
-		t.Fatalf("stores = %#v", payload.Result)
-	}
-
-	testBody, _ := json.Marshal(webRPCRequest{
-		Method: "TestProfile",
-		Args:   []json.RawMessage{json.RawMessage(`{"profileId":"` + profileID + `"}`)},
-	})
-	resp, err = client.Post(base.JoinPath("/api/rpc").String(), "application/json", bytes.NewReader(testBody))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		t.Fatalf("test status %d: %s", resp.StatusCode, body)
-	}
+	return response
 }
-
-func TestWebHTTPSyncDropsRemovedProfileSecrets(t *testing.T) {
-	keptID := "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
-	droppedID := "bbbbbbbb-cccc-dddd-eeee-ffffffffffff"
-	server := NewWebServer()
-	server.Clients = fakeClients{byAccount: map[string]accountClient{
-		"sa01": &fakeAccountClient{stores: []rtasales.Store{{BusinessID: "107", Label: "107 - Central"}}},
-		"sa02": &fakeAccountClient{stores: []rtasales.Store{{BusinessID: "108", Label: "108 - South"}}},
-	}}
-	httpServer := httptest.NewServer(server.Handler())
-	t.Cleanup(httpServer.Close)
-	jar, err := cookiejar.New(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	client := &http.Client{Jar: jar}
-	base, err := url.Parse(httpServer.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	syncProfiles := func(profiles []webSyncProfile, secrets map[string]webSyncSecret) {
-		t.Helper()
-		body, _ := json.Marshal(webSyncRequest{Profiles: profiles, Secrets: secrets})
-		resp, err := client.Post(base.JoinPath("/api/session").String(), "application/json", bytes.NewReader(body))
+func TestWebRelayIsTransportOnly(t *testing.T) {
+	relay, server, client := relayFixture(t, relayTestTransport(func(r *http.Request) (*http.Response, error) { return relayResponse(200, "{}"), nil }))
+	relay.Static = t.TempDir()
+	for _, endpoint := range []string{"/api/session", "/api/rpc", "/api/upload", "/api/download", "/api/events"} {
+		request, _ := http.NewRequest("POST", server.URL+endpoint, strings.NewReader("{}"))
+		response, err := client.Do(request)
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			payload, _ := io.ReadAll(resp.Body)
-			t.Fatalf("sync status %d: %s", resp.StatusCode, payload)
+		response.Body.Close()
+		if response.StatusCode != 404 {
+			t.Fatalf("legacy endpoint %s=%d", endpoint, response.StatusCode)
 		}
 	}
-	syncProfiles([]webSyncProfile{
-		{ID: keptID, DisplayName: "Keep", Enabled: true, Priority: 0},
-		{ID: droppedID, DisplayName: "Drop", Enabled: true, Priority: 1},
-	}, map[string]webSyncSecret{
-		keptID:    {Account: "sa01", Password: "secret"},
-		droppedID: {Account: "sa02", Password: "secret"},
-	})
-	syncProfiles([]webSyncProfile{
-		{ID: keptID, DisplayName: "Keep", Enabled: true, Priority: 0},
-	}, map[string]webSyncSecret{
-		keptID: {Account: "sa01", Password: "secret"},
-	})
+	response, err := client.Get(server.URL + "/api/health")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if response.Header.Get("Cache-Control") != "no-store" || response.Header.Get("X-Content-Type-Options") != "nosniff" || !strings.Contains(response.Header.Get("Content-Security-Policy"), "wasm-unsafe-eval") || response.Header.Get("X-Frame-Options") != "DENY" {
+		t.Fatalf("missing security headers: %v", response.Header)
+	}
+}
+func TestWebRelayCookieLanesAndSessionIsolation(t *testing.T) {
+	_, server, client := relayFixture(t, relayTestTransport(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path == "/doLogin" {
+			response := relayResponse(200, "{}")
+			response.Header.Set("Set-Cookie", "auth="+r.URL.Query().Get("account")+"; Domain=rta-os.com; Path=/; HttpOnly; Secure")
+			return response, nil
+		}
+		cookie, _ := r.Cookie("auth")
+		value := "none"
+		if cookie != nil {
+			value = cookie.Value
+		}
+		response := relayResponse(200, value)
+		response.Header.Set("Set-Cookie", "must-not-leak=secret")
+		return response, nil
+	}))
+	response := sendRelay(t, client, server.URL, "lane-a", "login", url.Values{"redirectURL": {"https://partner.rta-os.com/#index/partner/index"}, "account": {"one"}, "password": {"hashed-secret"}})
+	response.Body.Close()
+	if response.StatusCode != 200 {
+		t.Fatal(response.Status)
+	}
+	for _, lane := range []string{"lane-a", "lane-b"} {
+		response = sendRelay(t, client, server.URL, lane, "stores", nil)
+		body, _ := io.ReadAll(response.Body)
+		response.Body.Close()
+		expected := "none"
+		if lane == "lane-a" {
+			expected = "one"
+		}
+		if string(body) != expected || response.Header.Get("Set-Cookie") != "" {
+			t.Fatalf("lane=%s body=%s headers=%v", lane, body, response.Header)
+		}
+	}
+	jar, _ := cookiejar.New(nil)
+	other := &http.Client{Jar: jar}
+	createRelaySession(t, other, server.URL)
+	response = sendRelay(t, other, server.URL, "lane-a", "stores", nil)
+	body, _ := io.ReadAll(response.Body)
+	response.Body.Close()
+	if string(body) != "none" {
+		t.Fatalf("other browser sees cookies %s", body)
+	}
+	request, _ := http.NewRequest("DELETE", server.URL+"/api/rta/lane/lane-a", nil)
+	response, err := client.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response.Body.Close()
+	response = sendRelay(t, client, server.URL, "lane-a", "stores", nil)
+	body, _ = io.ReadAll(response.Body)
+	response.Body.Close()
+	if string(body) != "none" {
+		t.Fatalf("deleted lane retained cookies: %s", body)
+	}
+}
+func TestWebRelayAtomicSessionCapacity(t *testing.T) {
+	relay := NewWebServer()
+	defer relay.Close()
+	handler := relay.Handler()
+	var successes atomic.Int32
+	var wait sync.WaitGroup
+	for index := 0; index < 100; index++ {
+		wait.Add(1)
+		go func(index int) {
+			defer wait.Done()
+			request := httptest.NewRequest("POST", "http://localhost/api/rta/session", strings.NewReader(powBodyFor(t, handler)))
+			request.Header.Set("Content-Type", "application/json")
+			request.RemoteAddr = fmt.Sprintf("192.0.2.%d:1234", index+1)
+			recorder := httptest.NewRecorder()
+			handler.ServeHTTP(recorder, request)
+			if recorder.Code == 200 {
+				successes.Add(1)
+			} else if recorder.Code != 503 {
+				t.Errorf("status=%d", recorder.Code)
+			}
+		}(index)
+	}
+	wait.Wait()
+	relay.sessions.Lock()
+	count := len(relay.byID)
+	relay.sessions.Unlock()
+	if count != 64 || successes.Load() != 64 {
+		t.Fatalf("sessions=%d successes=%d", count, successes.Load())
+	}
+}
+func TestWebRelayRateLimitAndOrigin(t *testing.T) {
+	relay := NewWebServer()
+	defer relay.Close()
+	handler := relay.Handler()
+	// Pin the bucket to zero tokens so timing cannot refill it mid-test: the
+	// limit itself, not the refill rate, is what this asserts.
+	relay.sessions.Lock()
+	relay.buckets["192.0.2.1"] = creationBucket{tokens: 0, updated: time.Now()}
+	relay.sessions.Unlock()
+	request := httptest.NewRequest("POST", "http://localhost/api/rta/session", strings.NewReader(powBodyFor(t, handler)))
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("X-Forwarded-For", "203.0.113.7")
+	request.RemoteAddr = "192.0.2.1:1234"
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+	if recorder.Code != 429 {
+		t.Fatalf("exhausted bucket=%d", recorder.Code)
+	}
+	if recorder.Header().Get("Retry-After") == "" {
+		t.Fatal("missing retry-after")
+	}
 
-	server.sessions.Lock()
-	var session *webSession
-	for _, item := range server.byID {
-		session = item
-	}
-	server.sessions.Unlock()
-	if session == nil {
-		t.Fatal("missing web session")
-	}
-	store, ok := session.app.credentials.(*securestore.MemoryCredentialStore)
-	if !ok {
-		t.Fatal("web session credential store is unavailable")
-	}
-	if _, err := store.Get(droppedID); !errors.Is(err, securestore.ErrNotFound) {
-		t.Fatal("removed profile secret remained in the web session")
+	// A source with tokens left is still admitted.
+	request = httptest.NewRequest("POST", "http://localhost/api/rta/session", strings.NewReader(powBodyFor(t, handler)))
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("X-Forwarded-For", "203.0.113.8")
+	request.RemoteAddr = "192.0.2.2:1234"
+	recorder = httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+	if recorder.Code != 200 {
+		t.Fatalf("fresh source=%d", recorder.Code)
 	}
 
-	rpc := func(profileID string) int {
-		t.Helper()
-		body, _ := json.Marshal(webRPCRequest{
-			Method: "TestProfile",
-			Args:   []json.RawMessage{json.RawMessage(`{"profileId":"` + profileID + `"}`)},
-		})
-		resp, err := client.Post(base.JoinPath("/api/rpc").String(), "application/json", bytes.NewReader(body))
+	request = httptest.NewRequest("POST", "http://localhost/api/rta/session", strings.NewReader(powBodyFor(t, handler)))
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Origin", "https://evil.example")
+	recorder = httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+	if recorder.Code != 403 {
+		t.Fatalf("cross-origin=%d", recorder.Code)
+	}
+}
+func TestWebRelayRejectsArbitraryRequestsAndRedirects(t *testing.T) {
+	var calls atomic.Int32
+	relay, server, client := relayFixture(t, relayTestTransport(func(r *http.Request) (*http.Response, error) {
+		calls.Add(1)
+		response := relayResponse(302, "")
+		response.Header.Set("Location", "http://127.0.0.1/private?password=secret")
+		return response, nil
+	}))
+	for _, payload := range []string{`{"lane":"x","target":"https://evil.example","params":{}}`, `{"lane":"x","target":"stores","params":{"url":["http://localhost"]}}`, `{"lane":"x","target":"stores","params":{},"headers":{"Cookie":"secret"}}`} {
+		response, err := client.Post(server.URL+"/api/rta/request", "application/json", strings.NewReader(payload))
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer resp.Body.Close()
-		return resp.StatusCode
-	}
-	if status := rpc(keptID); status != http.StatusOK {
-		t.Fatalf("kept profile test status %d", status)
-	}
-	if status := rpc(droppedID); status == http.StatusOK {
-		t.Fatal("removed profile still had usable credentials")
-	}
-}
-
-func TestWebHTTPSyncInvalidatesCookieOnCredentialChange(t *testing.T) {
-	profileID := "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
-	server := NewWebServer()
-	httpServer := httptest.NewServer(server.Handler())
-	t.Cleanup(httpServer.Close)
-	jar, err := cookiejar.New(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	client := &http.Client{Jar: jar}
-	base, err := url.Parse(httpServer.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	syncSecrets := func(account, password string) {
-		t.Helper()
-		body, _ := json.Marshal(webSyncRequest{
-			Profiles: []webSyncProfile{{ID: profileID, DisplayName: "Keep", Enabled: true}},
-			Secrets:  map[string]webSyncSecret{profileID: {Account: account, Password: password}},
-		})
-		resp, err := client.Post(base.JoinPath("/api/session").String(), "application/json", bytes.NewReader(body))
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			payload, _ := io.ReadAll(resp.Body)
-			t.Fatalf("sync status %d: %s", resp.StatusCode, payload)
+		response.Body.Close()
+		if response.StatusCode != 400 {
+			t.Fatalf("invalid=%d", response.StatusCode)
 		}
 	}
-	syncSecrets("sa01", "secret-one")
-	server.sessions.Lock()
-	var session *webSession
-	for _, item := range server.byID {
-		session = item
+	relay.sessions.Lock()
+	for _, session := range relay.byID {
+		if len(session.lanes) != 0 {
+			t.Fatal("invalid request allocated lane")
+		}
 	}
-	server.sessions.Unlock()
-	if session == nil {
-		t.Fatal("missing web session")
+	relay.sessions.Unlock()
+	response := sendRelay(t, client, server.URL, "x", "stores", nil)
+	body, _ := io.ReadAll(response.Body)
+	response.Body.Close()
+	if response.StatusCode != 502 || calls.Load() != 1 || strings.Contains(string(body), "secret") {
+		t.Fatalf("redirect status=%d calls=%d body=%s", response.StatusCode, calls.Load(), body)
 	}
-	store, err := session.app.cookies.CookieStore(profileID)
+}
+func TestWebRelayDeleteCancelsActiveWork(t *testing.T) {
+	entered := make(chan struct{})
+	cancelled := make(chan struct{})
+	relay, server, client := relayFixture(t, relayTestTransport(func(r *http.Request) (*http.Response, error) {
+		close(entered)
+		<-r.Context().Done()
+		close(cancelled)
+		return nil, fmt.Errorf("GET %s: %w", r.URL, r.Context().Err())
+	}))
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		body, _ := json.Marshal(rtasales.RelayRequest{Lane: "active", Target: "stores"})
+		response, err := client.Post(server.URL+"/api/rta/request", "application/json", bytes.NewReader(body))
+		if err == nil {
+			io.Copy(io.Discard, response.Body)
+			response.Body.Close()
+		}
+	}()
+	<-entered
+	// Expired-but-active sessions must not be evicted while handlers hold leases.
+	relay.sessions.Lock()
+	for _, session := range relay.byID {
+		session.lastUsed = time.Now().Add(-3 * time.Hour)
+	}
+	relay.reapLocked(time.Now())
+	remaining := len(relay.byID)
+	relay.sessions.Unlock()
+	if remaining != 1 {
+		t.Fatal("active session was evicted")
+	}
+	request, _ := http.NewRequest("DELETE", server.URL+"/api/rta/session", nil)
+	response, err := client.Do(request)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Save([]byte(`{"cookies":[]}`)); err != nil {
-		t.Fatal(err)
+	response.Body.Close()
+	select {
+	case <-cancelled:
+	case <-time.After(time.Second):
+		t.Fatal("upstream was not cancelled")
 	}
-	syncSecrets("sa01", "secret-one")
-	kept, err := store.Load()
+	select {
+	case <-finished:
+	case <-time.After(time.Second):
+		t.Fatal("handler did not finish")
+	}
+	relay.sessions.Lock()
+	remaining = len(relay.byID)
+	relay.sessions.Unlock()
+	if remaining != 0 {
+		t.Fatal("deleted session remains")
+	}
+}
+func TestWebRelayBoundsResponsesAndRequestBodies(t *testing.T) {
+	_, server, client := relayFixture(t, relayTestTransport(func(r *http.Request) (*http.Response, error) {
+		response := relayResponse(200, "")
+		response.ContentLength = maximumRelayResponse + 1
+		return response, nil
+	}))
+	response := sendRelay(t, client, server.URL, "x", "stores", nil)
+	response.Body.Close()
+	if response.StatusCode != 502 {
+		t.Fatalf("oversized response=%d", response.StatusCode)
+	}
+	response, err := client.Post(server.URL+"/api/rta/request", "application/json", io.LimitReader(repeatingReader{}, maximumWebRPCBody+1))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(kept) == 0 {
-		t.Fatal("unchanged credentials dropped the cookie session")
-	}
-	syncSecrets("sa02", "secret-two")
-	cleared, err := session.app.cookies.CookieStore(profileID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	loaded, err := cleared.Load()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(loaded) != 0 {
-		t.Fatalf("changed credentials kept previous cookie session: %q", loaded)
+	response.Body.Close()
+	if response.StatusCode != 400 {
+		t.Fatalf("oversized request=%d", response.StatusCode)
 	}
 }
 
-func TestSSEHubUnsubscribeAfterCloseIsIdempotent(t *testing.T) {
-	hub := newSSEHub()
-	ch := hub.Subscribe()
-	hub.Close()
-	hub.Unsubscribe(ch)
+type repeatingReader struct{}
+
+func (repeatingReader) Read(p []byte) (int, error) {
+	for i := range p {
+		p[i] = 'x'
+	}
+	return len(p), nil
 }
-
-func TestWebHTTPRejectsPathEscapeAndOversizedUpload(t *testing.T) {
-	server := NewWebServer()
-	httpServer := httptest.NewServer(server.Handler())
-	t.Cleanup(httpServer.Close)
-	jar, err := cookiejar.New(nil)
-	if err != nil {
+func TestWebRelayRequestContextCancellation(t *testing.T) {
+	request, err := rtasales.BuildRelayUpstream(context.Background(), rtasales.RelayRequest{Lane: "x", Target: "stores"})
+	if err != nil || request.URL.Scheme != "https" {
 		t.Fatal(err)
 	}
-	client := &http.Client{Jar: jar}
-
-	var body bytes.Buffer
-	writer := multipart.NewWriter(&body)
-	part, err := writer.CreateFormFile("file", `quote".xlsx`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := part.Write([]byte("not-really-xlsx")); err != nil {
-		t.Fatal(err)
-	}
-	if err := writer.Close(); err != nil {
-		t.Fatal(err)
-	}
-	resp, err := client.Post(httpServer.URL+"/api/upload", writer.FormDataContentType(), &body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		payload, _ := io.ReadAll(resp.Body)
-		t.Fatalf("upload status %d: %s", resp.StatusCode, payload)
-	}
-	var uploaded struct {
-		Path string `json:"path"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&uploaded); err != nil {
-		t.Fatal(err)
-	}
-
-	resp, err = client.Get(httpServer.URL + "/api/download?path=" + url.QueryEscape(uploaded.Path))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("download status %d", resp.StatusCode)
-	}
-	disposition := resp.Header.Get("Content-Disposition")
-	if disposition == "" || strings.ContainsAny(disposition, "\r\n") || strings.Contains(disposition, `quote"`) {
-		t.Fatalf("Content-Disposition is not quoted safely: %q", disposition)
-	}
-
-	outside := filepath.Join(os.TempDir(), "rta-web-escape.xlsx")
-	resp, err = client.Get(httpServer.URL + "/api/download?path=" + url.QueryEscape(outside))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusOK {
-		t.Fatal("download escaped the session directory")
-	}
-
-	var oversized bytes.Buffer
-	oversizedWriter := multipart.NewWriter(&oversized)
-	oversizedPart, err := oversizedWriter.CreateFormFile("file", "huge.xlsx")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := oversizedPart.Write(bytes.Repeat([]byte("a"), maximumWebUpload+8)); err != nil {
-		t.Fatal(err)
-	}
-	if err := oversizedWriter.Close(); err != nil {
-		t.Fatal(err)
-	}
-	resp, err = client.Post(httpServer.URL+"/api/upload", oversizedWriter.FormDataContentType(), &oversized)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusRequestEntityTooLarge && resp.StatusCode != http.StatusBadRequest {
-		payload, _ := io.ReadAll(resp.Body)
-		t.Fatalf("oversize upload status %d: %s", resp.StatusCode, payload)
-	}
-}
-
-func TestWebHTTPStaticStaysInsideRoot(t *testing.T) {
-	root := t.TempDir()
-	if err := os.WriteFile(filepath.Join(root, "index.html"), []byte("ok"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	server := NewWebServer()
-	server.Static = root
-	httpServer := httptest.NewServer(server.Handler())
-	t.Cleanup(httpServer.Close)
-
-	resp, err := http.Get(httpServer.URL + "/../web_http.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	body, _ := io.ReadAll(resp.Body)
-	if bytes.Contains(body, []byte("package desktop")) {
-		t.Fatal("static handler served a file outside the static root")
+	for _, address := range []string{"http://mansso.rta-os.com/doLogin", "https://evil.example/open/data/query", "https://user:secret@mansso.rta-os.com/doLogin", "https://mansso.rta-os.com/doLogin/../private"} {
+		req, _ := http.NewRequest("GET", address, nil)
+		if rtasales.RelayRedirectAllowed(req) {
+			t.Fatalf("allowed %s", address)
+		}
 	}
 }

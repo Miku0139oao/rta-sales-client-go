@@ -73,10 +73,10 @@ export function buildSalesInsights(current: SalesAnalysisPeriodResult | undefine
 }
 export function salesInsightsTable(data: SalesInsights, t: Translator): AnalysisTable {
   return { id: 'insights', name: t('insights.title'), columns: [
-    { label: t('insights.type'), format: 'text' }, { label: t('data.code'), format: 'text' }, { label: t('analysis.article'), format: 'text' },
-    { label: t('analysis.currentPeriod'), format: 'money' }, { label: t('analysis.previousPeriod'), format: 'money' },
-    { label: t('analysis.variance'), format: 'money' }, { label: t('analysis.vsPrevious'), format: 'percent' },
-    { label: t('analysis.returns'), format: 'money' }, { label: t('analysis.netQuantity'), format: 'number' },
+    { id: 'insights.type', label: t('insights.type'), format: 'text' }, { id: 'data.code', label: t('data.code'), format: 'text' }, { id: 'analysis.article', label: t('analysis.article'), format: 'text' },
+    { id: 'analysis.currentPeriod', label: t('analysis.currentPeriod'), format: 'money' }, { id: 'analysis.previousPeriod', label: t('analysis.previousPeriod'), format: 'money' },
+    { id: 'analysis.variance', label: t('analysis.variance'), format: 'money' }, { id: 'analysis.vsPrevious', label: t('analysis.vsPrevious'), format: 'percent' },
+    { id: 'analysis.returns', label: t('analysis.returns'), format: 'money' }, { id: 'analysis.netQuantity', label: t('analysis.netQuantity'), format: 'number' },
   ], rows: data.entries.map(entry => ({ cells: [t(`insights.${entry.kind}`), entry.code, entry.name, entry.current, entry.previous, entry.difference, entry.percent, entry.refunds, entry.quantity] })) };
 }
 export function salesInsightSheets(data: SalesInsights, t: Translator): AnalysisTable[] {

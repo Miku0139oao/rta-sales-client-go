@@ -29,7 +29,7 @@ func syntheticPackedPeriod(itemCount, storeCount, uniqueArticles int) SalesAnaly
 			StoreID: store.BusinessID, StoreLabel: store.Label,
 			Category1: "HEALTH", Category1Code: "A", Category2: "BEAUTY", Category2Code: "A02",
 			ArticleCode: fmt.Sprintf("%d", 100000+article), ArticleName: fmt.Sprintf("Item %d", article),
-			BrandName: fmt.Sprintf("Brand %d", article%40),
+			BrandName:        fmt.Sprintf("Brand %d", article%40),
 			TransactionCount: quantity, SaleQuantity: quantity, SaleAmount: saleAmount,
 			NetQuantity: quantity, NetSalesAmount: saleAmount,
 		}

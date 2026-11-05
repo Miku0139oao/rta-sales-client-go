@@ -3,7 +3,6 @@ package desktop
 import (
 	"bytes"
 	"encoding/base64"
-	"encoding/json"
 	"math"
 	"os"
 	"path/filepath"
@@ -81,32 +80,6 @@ func TestAnalysisWorkbookRejectsInvalidDimensionsAndCells(t *testing.T) {
 		}
 	}
 }
-func TestAnalysisWorkbookWebRPC(t *testing.T) {
-	session := &webSession{app: &App{}}
-	body, err := json.Marshal(tableWorkbookFixture())
-	if err != nil {
-		t.Fatal(err)
-	}
-	result, err := dispatchWebRPC(session, "BuildSalesAnalysisWorkbook", []json.RawMessage{body})
-	if err != nil {
-		t.Fatal(err)
-	}
-	encoded, ok := result.(string)
-	if !ok {
-		t.Fatalf("result type=%T", result)
-	}
-	data, err := base64.StdEncoding.DecodeString(encoded)
-	if err != nil || !bytes.HasPrefix(data, []byte("PK")) {
-		t.Fatalf("not an XLSX ZIP: %v", err)
-	}
-	if _, err := dispatchWebRPC(session, "BuildSalesAnalysisWorkbook", nil); err == nil {
-		t.Fatal("accepted missing request")
-	}
-	if _, err := dispatchWebRPC(session, "ExportSalesAnalysisWorkbook", []json.RawMessage{body}); err == nil {
-		t.Fatal("web RPC exposed native filesystem export")
-	}
-}
-
 func TestExportAnalysisWorkbookCancellationAndNoOverwrite(t *testing.T) {
 	app, _, _ := newTestApp(t, new(fakeEngine), fakeClients{})
 	app.dialogs = &fakeDialogs{}

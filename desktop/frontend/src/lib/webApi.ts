@@ -1,103 +1,61 @@
 import { AppError } from './types';
+import { solveProofOfWork } from './proofOfWork';
 
-async function fetchWeb(input: string, init: RequestInit): Promise<Response> {
+let session: Promise<void> | undefined;
+let validatedAt = 0;
+
+async function readError(response: Response, fallback: string): Promise<AppError> {
+  let code = [408, 504, 524].includes(response.status) ? 'web_timeout'
+    : response.status === 429 ? 'rta_rate_limit'
+    : fallback;
+  let message = 'HTTP ' + response.status;
   try {
-    return await fetch(input, init);
-  } catch {
-    throw new AppError('web_network', '');
+    const body = await response.json();
+    if (body.error?.code) code = body.error.code;
+    if (body.error?.message) message = body.error.message;
+  } catch { /* Never render a proxy HTML response. */ }
+  return new AppError(code, message);
+}
+
+async function relayFetch(method: 'POST' | 'DELETE'): Promise<void> {
+  let response: Response;
+  if (method === 'DELETE') {
+    try { response = await fetch('/api/rta/session', { method, credentials: 'same-origin' }); }
+    catch { throw new AppError('web_network', ''); }
+    if (response.ok) return;
+    throw await readError(response, 'web_unavailable');
   }
-}
-
-interface RPCResponse<T> {
-  result?: T;
-  error?: { code?: string; message?: string };
-}
-
-export async function uploadWebFile(file: File): Promise<{ path: string; fileName: string }> {
-  const body = new FormData();
-  body.set('file', file, file.name);
-  const response = await fetchWeb('/api/upload', { method: 'POST', credentials: 'same-origin', body });
-  return readJSON(response);
-}
-
-export function downloadWebPath(path: string): void {
-  const url = `/api/download?path=${encodeURIComponent(path)}`;
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = path.split(/[\\/]/).pop() || 'download';
-  document.body.append(anchor);
-  anchor.click();
-  anchor.remove();
-}
-
-export async function syncWebSession(payload: {
-  profiles: Array<{ id: string; displayName: string; enabled: boolean; priority: number }>;
-  secrets: Record<string, { account: string; password: string }>;
-  groups: Array<{ id: string; name: string; codes: string[] }>;
-}): Promise<void> {
-  const response = await fetchWeb('/api/session', {
-    method: 'POST',
-    credentials: 'same-origin',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
-  await readJSON(response);
-}
-
-export async function webRPC<T>(method: string, ...args: unknown[]): Promise<T> {
-  const response = await fetchWeb('/api/rpc', {
-    method: 'POST',
-    credentials: 'same-origin',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ method, args }),
-  });
-  const payload = await readJSON<RPCResponse<T>>(response);
-  if (payload.error) {
-    throw new AppError(payload.error.code || 'backend_error', payload.error.message || method);
-  }
-  return payload.result as T;
-}
-
-export function listenWebEvents(onEvent: (name: string, payload: unknown) => void): () => void {
-  if (typeof EventSource === 'undefined') return () => undefined;
-  const source = new EventSource('/api/events');
-  const names = ['rta:progress', 'rta:sales-analysis-progress', 'rta:sales-analysis-update'];
-  const handlers = names.map((name) => {
-    const handler = (event: MessageEvent) => {
-      try {
-        onEvent(name, JSON.parse(event.data));
-      } catch {
-        onEvent(name, event.data);
-      }
-    };
-    source.addEventListener(name, handler as EventListener);
-    return { name, handler };
-  });
-  return () => {
-    for (const { name, handler } of handlers) {
-      source.removeEventListener(name, handler as EventListener);
-    }
-    source.close();
-  };
-}
-
-async function readJSON<T>(response: Response): Promise<T> {
-  let payload: T & RPCResponse<unknown>;
+  // A session needs a fresh proof-of-work solution: fetch a challenge, solve it
+  // off the main thread, then redeem it. This is what stops the relay being
+  // driven by a plain script.
+  let challenge: Response;
+  try { challenge = await fetch('/api/rta/challenge', { credentials: 'same-origin' }); }
+  catch { throw new AppError('web_network', ''); }
+  if (!challenge.ok) throw await readError(challenge, 'web_unavailable');
+  const puzzle = await challenge.json() as { challenge: string; difficulty: number };
+  const nonce = await solveProofOfWork(puzzle.challenge, puzzle.difficulty);
   try {
-    payload = await response.json() as T & RPCResponse<unknown>;
-  } catch {
-    throw new AppError(
-      [408, 504, 524].includes(response.status) ? 'web_timeout' : response.ok ? 'web_response' : 'web_unavailable',
-      response.ok ? '' : `HTTP ${response.status}`,
-    );
-  }
-  if (!response.ok) {
-    // Older origins used a generic code for an expired report. Keep recovery
-    // usable during rolling deployments as well as with the structured code.
-    const message = payload.error?.message || `Web API HTTP ${response.status}`;
-    const code = message.toLowerCase().includes('sales analysis result is no longer available')
-      ? 'analysis_expired' : payload.error?.code || 'backend_unavailable';
-    throw new AppError(code, message);
-  }
-  return payload;
+    response = await fetch('/api/rta/session', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ challenge: puzzle.challenge, nonce }),
+    });
+  } catch { throw new AppError('web_network', ''); }
+  if (response.ok) return;
+  throw await readError(response, 'web_unavailable');
+}
+
+export function ensureRelaySession(): Promise<void> {
+  if (session && (validatedAt === 0 || Date.now() - validatedAt < 5 * 60_000)) return session;
+  validatedAt = 0;
+  session = relayFetch('POST').then(() => { validatedAt = Date.now(); }).catch(error => { session = undefined; throw error; });
+  return session;
+}
+export function invalidateRelaySession(): void { session = undefined; validatedAt = 0; }
+export async function destroyRelaySession(force = false): Promise<void> {
+  const known = Boolean(session);
+  session = undefined; validatedAt = 0;
+  if (!known && !force) return;
+  await relayFetch('DELETE');
 }

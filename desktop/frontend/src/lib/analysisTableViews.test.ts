@@ -79,3 +79,10 @@ describe('category comparison shares', () => {
     expect(row?.exportCells?.[4]).toBeNull();
   });
 });
+
+it('does not map inactive product rows when only the overview is requested', () => {
+ const data: Parameters<typeof buildAnalysisTables>[0] = {items:[],performance:[],categories:[],stores:[],periods:[],weekAligned:false,topSales:[],topQuantity:[],salesGroups:[],quantityGroups:[],focus:[]};
+ Object.defineProperty(data,'items',{get(){throw new Error('Inactive product rows must not be touched');}});
+ const tables=buildAnalysisTables(data,translator('en'),'en',{},['overview']);
+ expect(tables.overview.length).toBe(3);expect(tables.products).toEqual([]);expect(tables.categories).toEqual([]);
+});

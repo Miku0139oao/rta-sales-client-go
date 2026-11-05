@@ -1,35 +1,18 @@
 <script lang="ts">
+  import { translator } from './i18n';
+  $: t = translator(locale === 'en' ? 'en' : 'zh-TW');
   import { analysisActivity } from './analysisActivity';
   export let locale: string;
   export let onOpen: () => void;
   export let onCancel: () => void;
-  $: en = locale === 'en';
-  $: phases = en
-    ? {
-        authorizing: 'Signing in and loading stores',
-        current: 'Querying current sales',
-        comparison: 'Loading comparison periods',
-        trend: 'Loading transaction trends',
-        export: 'Generating reports',
-        workflow: 'Running report workflow',
-        error: 'Action required',
-      }
-    : {
-        authorizing: '登入並載入門店',
-        current: '查詢本期銷售',
-        comparison: '補齊比較期間',
-        trend: '補齊交易趨勢',
-        export: '產生報表',
-        workflow: '執行報表流程',
-        error: '需要處理',
-      };
+  $: phases = Object.fromEntries(['authorizing','current','comparison','trend','export','workflow','error'].map(phase => [phase,t('activity.' + phase)]));
 </script>
 
 {#if $analysisActivity}
-  <aside class="activity" aria-label={en ? 'Current task' : '目前任務'}>
+  <aside class="activity" aria-label={t('ui.AnalysisActivityNotice.1')}>
     <div class="copy">
       <strong
-        >{phases[$analysisActivity.phase as keyof typeof phases] ?? (en ? 'Query in progress' : '查詢進行中')}</strong
+        >{phases[$analysisActivity.phase as keyof typeof phases] ?? (t('ui.AnalysisActivityNotice.2'))}</strong
       ><span>{$analysisActivity.scope}</span>{#if $analysisActivity.error}<span role="alert"
           >{$analysisActivity.error}</span
         >{/if}
@@ -37,15 +20,15 @@
     {#if $analysisActivity.total > 0}<span>{$analysisActivity.current} / {$analysisActivity.total}</span><progress
         max={$analysisActivity.total}
         value={$analysisActivity.current}
-        aria-label={en ? 'Completed tasks' : '已完成工作'}
-      ></progress>{:else if !$analysisActivity.error}<progress aria-label={en ? 'Preparing task' : '準備工作'}
+        aria-label={t('ui.AnalysisActivityNotice.3')}
+      ></progress>{:else if !$analysisActivity.error}<progress aria-label={t('ui.AnalysisActivityNotice.4')}
       ></progress>{/if}
-    <button type="button" onclick={onOpen}>{en ? 'View task' : '查看任務'}</button>
+    <button type="button" onclick={onOpen}>{t('ui.AnalysisActivityNotice.5')}</button>
     {#if !$analysisActivity.error && $analysisActivity.phase !== 'export'}<button type="button" onclick={onCancel}
-        >{en ? 'Cancel' : '取消'}</button
+        >{t('ui.AnalysisActivityNotice.6')}</button
       >{/if}
     {#if $analysisActivity.error}<button type="button" onclick={() => analysisActivity.set(undefined)}
-        >{en ? 'Dismiss' : '關閉'}</button
+        >{t('ui.AnalysisActivityNotice.7')}</button
       >{/if}
   </aside>
 {/if}

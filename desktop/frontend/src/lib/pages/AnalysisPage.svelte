@@ -1,4 +1,7 @@
 <script lang="ts">
+  import ErrorText from '../ErrorText.svelte';
+  import SubmitBridge from '../SubmitBridge.svelte';
+  import { numberFormatter } from '../formatters';
   import { onDestroy, onMount, tick } from 'svelte';
   import { beginNativeExportLease, endNativeExportLease, backend, callBackend } from '../backend';
   import { analysisActivity } from '../analysisActivity';
@@ -343,9 +346,10 @@
   $: pageCount = Math.max(1, Math.ceil(filteredItems.length / pageSize));
   $: if (page > pageCount) page = pageCount;
   $: pageRows = filteredItems.slice((page - 1) * pageSize, page * pageSize);
-  $: rawDataTables = buildAnalysisTables({ items: filteredItems, performance: performanceRows, categories: categoryRows, stores: storeRows,
+  $: tableData = { items: filteredItems, performance: performanceRows, categories: categoryRows, stores: storeRows,
     periods: reportPeriods, week: weeklyWeek, weekAligned: weeklyUsesAlignedComparison, topSales, topQuantity,
-    salesGroups: salesRankingGroups, quantityGroups: quantityRankingGroups, focus: focusGroups, insights: insightTable }, t, settings.locale, tableSorts);
+    salesGroups: salesRankingGroups, quantityGroups: quantityRankingGroups, focus: focusGroups, insights: insightTable };
+  $: rawDataTables = buildAnalysisTables(tableData, t, settings.locale, tableSorts, [activeView]);
   $: dataTables = Object.fromEntries(Object.entries(rawDataTables).map(([key,tables]) => [key,tables.map(table => filterAnalysisTable(table,tableSearch[table.id] ?? ''))])) as typeof rawDataTables;
   $: dataContext = [t('analysis.querySummary', { account: reportAccount || t('analysis.savedReport'), period: result ? `${result.from} — ${result.to}` : '', count: result?.selectedStores ?? 0 }),
     'HKD', ...reportPeriods.map((period) => `${period.label}: ${period.from} — ${period.to}${period.complete ? '' : ` (${t('data.partial')})`}`),
@@ -413,7 +417,7 @@
         await ensurePeriodItems(['current']);
         await tick();
         if (result?.operationId !== id || resultExpired || itemFailureRows.length || loadingItems)
-          throw new Error(en ? 'Report details are not ready.' : '報表明細尚未就緒。');
+          throw new Error(t('ui.AnalysisPage.1'));
         const query = appliedQuery;
         const scope = JSON.stringify({
           profileId: query?.profileId ?? profileId,
@@ -501,7 +505,7 @@
     const unsubscribeUpdate = backend.onSalesAnalysisUpdate((next) => {
       if (result?.operationId && next.operationId === result.operationId) {
         result = keepHydratedItems(result, next);
-        if (!next.pending) { queriedAt=new Date().toISOString(); analysisActivity.set(next.complete ? undefined : {operationId:next.operationId,phase:'error',current:progress?.current??0,total:progress?.total??0,scope:reportAccount,startedAt:taskStartedAt,error:en?'Some queries failed. Open the report to retry.':'部分查詢失敗，請開啟報表重試。'}); }
+        if (!next.pending) { queriedAt=new Date().toISOString(); analysisActivity.set(next.complete ? undefined : {operationId:next.operationId,phase:'error',current:progress?.current??0,total:progress?.total??0,scope:reportAccount,startedAt:taskStartedAt,error:t('ui.AnalysisPage.2')}); }
       }
     });
     const closeFacetMenus = (event: PointerEvent) => {
@@ -548,7 +552,7 @@
           restoredLocalQuery = cached.localQuery;
           const owner = profiles.find(profile => profile.id === cached.profileId);
           profileId = owner?.id ?? '';
-          reportAccount = owner?.displayName ?? (en ? 'Saved report' : '本機報表');
+          reportAccount = owner?.displayName ?? (t('ui.AnalysisPage.3'));
           // Reading a saved report must not require an RTA login or live stores.
           stores = result.stores.map(store => ({businessId:store.businessId,label:store.label}));
         } else if (saved?.pending) {
@@ -1006,7 +1010,7 @@
       });
       const filename = `RTA-${result.from}-${result.to}`;
       if (recipe.excel) {
-        const tables = Object.values(dataTables).flatMap((value) => value ?? []);
+        const tables = Object.values(buildAnalysisTables(tableData, t, settings.locale, tableSorts)).map(tables => tables.map(table => filterAnalysisTable(table, tableSearch[table.id] ?? ''))).flatMap((value) => value ?? []);
         const request = workbookSnapshot(tables, dataContext, `${filename}.xlsx`);
         const base64 = await callBackend<string>('BuildSalesAnalysisWorkbook', [request]);
         workflowBundle.add(
@@ -1029,13 +1033,13 @@
       const bytes = await workflowBundle.build();
       if (isWebRuntime()) {
         workflowDownload = { name: `${filename}.zip`, bytes };
-        exportNotice = en ? 'Reports are ready. Download the ZIP below.' : '報表已完成，請下載下方 ZIP 報表包。';
+        exportNotice = t('ui.AnalysisPage.4');
       } else {
         const path = await callBackend<string>('WriteReportBundle', [
           { directory, filename: `${filename}.zip`, dataBase64: bytesToBase64(bytes) },
         ]);
         exportDirectory = directory;
-        exportNotice = en ? `Report bundle saved: ${path}` : `報表包已儲存：${path}`;
+        exportNotice = t('workflow.saved', { path });
       }
       analysisActivity.set(undefined);
     } catch (caught) {
@@ -2087,7 +2091,7 @@
   }
 
   function formatMoney(value: number): string {
-    return new Intl.NumberFormat(settings.locale, { style: 'currency', currency: 'HKD', minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value);
+    return numberFormatter(settings.locale, { style: 'currency', currency: 'HKD', minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value);
   }
 
   function formatPeriodMoney(value: number, periodKey: string): string {
@@ -2095,17 +2099,17 @@
   }
 
   function formatNumber(value: number): string {
-    return new Intl.NumberFormat(settings.locale, { maximumFractionDigits: 0 }).format(Math.round(value));
+    return numberFormatter(settings.locale, { maximumFractionDigits: 0 }).format(Math.round(value));
   }
 
   function formatPercent(value: number | undefined): string {
     if (value === undefined || !Number.isFinite(value)) return '—';
-    return new Intl.NumberFormat(settings.locale, { style: 'percent', signDisplay: 'always', maximumFractionDigits: 1 }).format(value);
+    return numberFormatter(settings.locale, { style: 'percent', signDisplay: 'always', maximumFractionDigits: 1 }).format(value);
   }
 
   function formatShare(value: number | undefined): string {
     if (value === undefined || !Number.isFinite(value)) return '—';
-    return new Intl.NumberFormat(settings.locale, { style: 'percent', maximumFractionDigits: 1 }).format(value);
+    return numberFormatter(settings.locale, { style: 'percent', maximumFractionDigits: 1 }).format(value);
   }
 
   function deltaClass(value: number | undefined): string {
@@ -2230,7 +2234,7 @@
       {/if}
     </div>
     <div class="analysis-heading-actions">
-      <button type="button" class="preset-trigger" disabled={running||retrying||workflowRunning||result?.pending||exportingPDF||historyLoading} onclick={()=>void openHistory()}>{historyLoading?(en?'Loading history…':'載入歷史…'):(en?'History and comparison':'歷史與比較')}</button>
+      <button type="button" class="preset-trigger" disabled={running||retrying||workflowRunning||result?.pending||exportingPDF||historyLoading} onclick={()=>void openHistory()}>{historyLoading?(t('ui.AnalysisPage.5')):(t('ui.AnalysisPage.6'))}</button>
       <button type="button" class="preset-trigger" onclick={openPresets} disabled={loadingProfiles || loadingStores || running || exportingPDF} aria-haspopup="dialog"><span class="material-symbols-rounded" aria-hidden="true">bookmarks</span>{t('presets.title')}</button>
       {#if result}
         <md-filled-button type="button" onclick={openExportDialog} disabled={(exportingPDF || !currentReady) ? true : undefined}>
@@ -2253,23 +2257,34 @@
   {#if shortcutNotice}<div class="notice error-notice" role="alert">{shortcutNotice}</div>{/if}
 
   {#if error}
-    <div class="notice error-notice" role="alert"><span class="material-symbols-rounded" aria-hidden="true">error</span><span>{error}</span></div>
+    <div class="notice error-notice" role="alert"><span class="material-symbols-rounded" aria-hidden="true">error</span><div><ErrorText message={error} {t} /></div></div>
   {/if}
   {#if result && !result.pending && !result.complete && result.issues?.length}
-    <div class="notice warning-notice"><span>{en?`${result.issues.length} queries failed. Successful data is retained.`:`${result.issues.length} 項查詢失敗，成功資料已保留。`}</span><button class="preset-trigger" type="button" disabled={running||retrying||exportingPDF} onclick={()=>void retrySales()}>{retrying?(en?'Retrying…':'重試中…'):(en?'Retry failed queries only':'只重試失敗查詢')}</button><details><summary>{en?'Failure details':'失敗明細'}</summary>{#each result.issues as issue}<p>{issue.storeLabel} · {issue.periodKey}：{issue.message}</p>{/each}</details></div>
+    <div class="notice warning-notice"><span>{t('workflow.failedQueries', { count: result.issues.length })}</span><button class="preset-trigger" type="button" disabled={running||retrying||exportingPDF} onclick={()=>void retrySales()}>{retrying?(t('ui.AnalysisPage.7')):(t('ui.AnalysisPage.8'))}</button><details><summary>{t('ui.AnalysisPage.9')}</summary>{#each result.issues as issue}<p>{issue.storeLabel} · {issue.periodKey}：{issue.message}</p>{/each}</details></div>
   {/if}
   {#if result && currentPeriod}
-    <div class="report-summary-bar" class:active-task={Boolean($analysisActivity)} aria-label={en?'Report scope and freshness':'報表範圍與資料時間'}><strong>{currentPeriod.from} — {currentPeriod.to}</strong><span>{reportAccount} · {result.selectedStores} {en?'stores':'間門店'}</span><span>{resultExpired || itemFailureRows.length ? t('analysis.itemsNotReady') : result.pending?(en?'Comparison data loading':'比較資料補齊中'):result.complete?(en?'Complete report':'完整報表'):(en?'Partial report':'部分報表')}</span><span>{en?'Data time':'資料時間'}：{queriedAt?new Date(queriedAt).toLocaleString(settings.locale):restoredAt?new Date(restoredAt).toLocaleString(settings.locale):(en?'Previous saved result':'先前儲存結果')}</span><span>{en?'Query time':'查詢耗時'}：{(result.queryDurationMs/1000).toFixed(1)}s</span></div>
+    <div class="report-summary-bar" class:active-task={Boolean($analysisActivity)} aria-label={t('summary.scope')}>
+      <strong>{currentPeriod.from} — {currentPeriod.to}</strong>
+      <span>{reportAccount} · {t('summary.stores', { count: result.selectedStores })}</span>
+      <span class:warning-text={resultExpired || itemFailureRows.length}>{resultExpired || itemFailureRows.length ? t('summary.itemsNotReady') : result.pending ? t('summary.loadingComparison') : result.complete ? t('summary.complete') : t('summary.partial')}</span>
+      <details class="summary-more">
+        <summary>{t('summary.more')}</summary>
+        <dl>
+          <div><dt>{t('summary.dataTime')}</dt><dd>{queriedAt ? new Date(queriedAt).toLocaleString(settings.locale) : restoredAt ? new Date(restoredAt).toLocaleString(settings.locale) : t('summary.previousSaved')}</dd></div>
+          <div><dt>{t('summary.queryTime')}</dt><dd>{(result.queryDurationMs / 1000).toFixed(1)}s</dd></div>
+        </dl>
+      </details>
+    </div>
     {#if isWebRuntime()}
       <div class="local-report-notice" role="status">
         <div>{#if $browserReportStatus.operationId === result.operationId && $browserReportStatus.savedAt}
-          <strong>{restoredAt ? (en ? 'Reading a saved local report' : '正在查看本機報表') : (en ? 'Full report saved in this browser' : '完整報表已存於此瀏覽器')}</strong>
-          <p>{new Date($browserReportStatus.savedAt).toLocaleString(settings.locale)} · {$browserReportStatus.storage} · {en ? 'Updates only when you query again.' : '重新查詢才會更新資料。'}</p>
+          <strong>{restoredAt ? (t('ui.AnalysisPage.10')) : (t('ui.AnalysisPage.11'))}</strong>
+          <p>{new Date($browserReportStatus.savedAt).toLocaleString(settings.locale)} · {$browserReportStatus.storage} · {t('ui.AnalysisPage.12')}</p>
         {:else if $browserReportStatus.error}
-          <strong>{en ? 'The report could not be saved locally' : '本機報表儲存失敗'}</strong><p>{en ? 'Browser storage may be full or disabled. Loaded data can still be viewed and exported during this visit.' : '瀏覽器儲存空間可能不足或被停用。本次已載入的資料仍可查看及匯出，關閉後可能無法恢復。'}</p>
-        {:else if resultExpired}<span>{en ? 'This old report has no full local copy yet. Query again once to save its details.' : '這份舊報表尚未保存完整本機明細，請重新查詢一次以保存。'}</span>
-        {:else}<span>{!result.complete && !result.pending ? (en ? 'Some queries failed. Retry them to save a complete report locally.' : '部分查詢失敗，重試完成後才會儲存完整本機報表。') : (en ? 'The report will be saved locally when all period details are loaded.' : '所有期間明細載入後，會自動保留最近一份完整本機報表。')}</span>{/if}</div>
-        <div class="local-report-actions"><button type="button" class="preset-trigger" onclick={() => void reopenExpiredQuery()} disabled={busy || exportingPDF}>{en ? 'Update data' : '更新資料'}</button><button type="button" class="preset-trigger" onclick={() => cacheClearOpen=true} disabled={busy || exportingPDF || clearingCache}>{en ? 'Clear local report' : '清除本機報表'}</button></div>
+          <strong>{t('ui.AnalysisPage.13')}</strong><p>{t('ui.AnalysisPage.14')}</p>
+        {:else if resultExpired}<span>{t('ui.AnalysisPage.15')}</span>
+        {:else}<span>{!result.complete && !result.pending ? (t('ui.AnalysisPage.16')) : (t('ui.AnalysisPage.17'))}</span>{/if}</div>
+        <div class="local-report-actions"><button type="button" class="preset-trigger" onclick={() => void reopenExpiredQuery()} disabled={busy || exportingPDF}>{t('ui.AnalysisPage.18')}</button><button type="button" class="preset-trigger" onclick={() => cacheClearOpen=true} disabled={busy || exportingPDF || clearingCache}>{t('ui.AnalysisPage.19')}</button></div>
       </div>
     {/if}
   {/if}
@@ -2280,7 +2295,7 @@
         <span>{exportNotice}</span>
         {#if exportDirectory}<code title={exportDirectory}>{exportDirectory}</code>{/if}
       </div>
-      {#if workflowDownload}<button type="button" class="preset-trigger" onclick={()=>{if(workflowDownload)downloadBytes(workflowDownload.name,workflowDownload.bytes,'application/zip');}}>{en?'Download report ZIP':'下載 ZIP 報表包'}</button>{/if}
+      {#if workflowDownload}<button type="button" class="preset-trigger" onclick={()=>{if(workflowDownload)downloadBytes(workflowDownload.name,workflowDownload.bytes,'application/zip');}}>{t('ui.AnalysisPage.20')}</button>{/if}
       {#if exportDirectory && !isWebRuntime()}
         <md-outlined-button type="button" onclick={() => void openExportFolder()} disabled={openingFolder}>
           {openingFolder ? t('analysis.openingFolder') : t('analysis.openFolder')}
@@ -2327,7 +2342,7 @@
         <div class="field-group">
           <label for="analysis-profile">{t('analysis.account')}</label>
           <select id="analysis-profile" bind:value={profileId} onchange={() => void loadStores({ keepResult: true })} disabled={loadingStores || running}>
-            {#if !profileId}<option value="" disabled>{en ? 'Choose an account' : '請選擇帳號'}</option>{/if}
+            {#if !profileId}<option value="" disabled>{t('ui.AnalysisPage.21')}</option>{/if}
             {#each profiles as profile}<option value={profile.id}>{profile.displayName}</option>{/each}
           </select>
         </div>
@@ -2449,16 +2464,16 @@
 
       {#if resultExpired}
         <section class="item-recovery expired-recovery" role="alert">
-          <div><strong>{en ? 'Report details need to be refreshed' : '報表明細需要重新查詢'}</strong>
+          <div><strong>{t('ui.AnalysisPage.22')}</strong>
             <p>{t('error.analysis_expired')}</p>
-            <p>{en ? 'Confirm the account, stores and dates before starting. No new query will run until you submit.' : '請確認帳號、門店及日期後開始分析。按下開始分析前，不會執行新查詢。'}</p>
+            <p>{t('ui.AnalysisPage.23')}</p>
           </div>
-          <button type="button" onclick={() => void reopenExpiredQuery()} disabled={running || exportingPDF || retrying || workflowRunning}>{en ? 'Query again' : '重新查詢'}</button>
+          <button type="button" onclick={() => void reopenExpiredQuery()} disabled={running || exportingPDF || retrying || workflowRunning}>{t('ui.AnalysisPage.24')}</button>
         </section>
       {:else if itemFailureRows.length > 0}
         <section class="item-recovery" role="alert">
           <div><strong>{t('analysis.itemsFailed', { count: itemFailureRows.length })}</strong><p>{t('analysis.itemsRecoveryHint')}</p>
-            <details><summary>{en ? 'View failure details' : '查看失敗詳情'}</summary><ul>{#each itemFailureRows as failure}<li><b>{failure.label}</b> · {failure.message}</li>{/each}</ul></details>
+            <details><summary>{t('ui.AnalysisPage.25')}</summary><ul>{#each itemFailureRows as failure}<li><b>{failure.label}</b> · {failure.message}</li>{/each}</ul></details>
           </div>
           <button type="button" onclick={retryItemHydration} disabled={loadingItems || running || exportingPDF}>{t('analysis.retryItems')}</button>
         </section>
@@ -2467,7 +2482,7 @@
       <div class="report-navigation" bind:this={reportNavigation}>
         <div class="report-tabs" role="tablist" aria-label={t('analysis.reportViews')}>
           {#each reportTabs as tab}
-            <button id={`report-tab-${tab.key}`} type="button" onkeydown={navigateReport} class:active={activeView === tab.key} role="tab" aria-selected={activeView === tab.key} aria-controls={`report-panel-${activeView}`} tabindex={activeView === tab.key ? 0 : -1} onclick={() => void selectReport(tab.key as ReportView)}><span class="material-symbols-rounded" aria-hidden="true">{tab.icon}</span>{tab.label}{#if result.pending && ((tab.key === 'weekly' && !result.weeks?.length) || (tab.key === 'focus' && !periodByKey(reportPeriods, 'yearAgoNext')) || (tab.key === 'stores' && reportPeriods.length < 2))}<span class="tab-pending">{t('common.loading')}</span>{/if}</button>
+            <button id={`report-tab-${tab.key}`} type="button" onkeydown={navigateReport} class:active={activeView === tab.key} role="tab" aria-selected={activeView === tab.key} aria-controls={`report-panel-${tab.key}`} tabindex={activeView === tab.key ? 0 : -1} onclick={() => void selectReport(tab.key as ReportView)}><span class="material-symbols-rounded" aria-hidden="true">{tab.icon}</span>{tab.label}{#if result.pending && ((tab.key === 'weekly' && !result.weeks?.length) || (tab.key === 'focus' && !periodByKey(reportPeriods, 'yearAgoNext')) || (tab.key === 'stores' && reportPeriods.length < 2))}<span class="tab-pending">{t('common.loading')}</span>{/if}</button>
           {/each}
         </div>
         <div class="navigation-tools">
@@ -2535,6 +2550,7 @@
         {/if}
       </section>
 
+      {#each reportTabs.filter(tab => tab.key !== activeView) as tab (tab.key)}<div hidden id={`report-panel-${tab.key}`} role="tabpanel" aria-labelledby={`report-tab-${tab.key}`}></div>{/each}
       <div class="analysis-workspace" bind:this={reportWorkspace} id={`report-panel-${activeView}`} role="tabpanel" aria-labelledby={`report-tab-${activeView}`} tabindex="0">
       {#if scopedViewWaiting}
         <div class="filter-empty" role="status"><span class="material-symbols-rounded" aria-hidden="true">{resultExpired ? 'info' : 'hourglass_top'}</span><div><strong>{t('analysis.itemsNotReady')}</strong><p>{t(resultExpired || viewMissingPeriods.some((period) => hydrationFailures[period.key]) ? 'analysis.itemsUnavailable' : 'analysis.itemsPreparing')}</p></div></div>
@@ -2585,9 +2601,9 @@
               {#if weeklyWeek}<span>{weeklyWeek.from} — {weeklyWeek.to}</span>{/if}
             </div>
             {#if weeklyPeriods.length > 1}
-              <div class="ranking-period-tabs" role="tablist" aria-label={t('analysis.weekly')}>
+              <div class="ranking-period-tabs" role="group" aria-label={t('analysis.weekly')}>
                 {#each weeklyPeriods as week}
-                  <button type="button" class:active={`${week.from}:${week.to}` === weeklyKey} role="tab" aria-selected={`${week.from}:${week.to}` === weeklyKey} onclick={() => { weeklyKey = `${week.from}:${week.to}`; }}>{week.from.slice(5)}–{week.to.slice(5)}</button>
+                  <button type="button" class:active={`${week.from}:${week.to}` === weeklyKey} aria-pressed={`${week.from}:${week.to}` === weeklyKey} onclick={() => { weeklyKey = `${week.from}:${week.to}`; }}>{week.from.slice(5)}–{week.to.slice(5)}</button>
                 {/each}
               </div>
             {/if}
@@ -2659,9 +2675,9 @@
         <section class="ranking-section surface-card" aria-labelledby="sales-ranking-title">
           <div class="ranking-heading">
             <div><h2 id="sales-ranking-title">{t('analysis.categorySalesRanking')}</h2><span>{t(facets.find((facet) => facet.key === groupLevel)?.label ?? 'analysis.category2')}</span></div>
-            <div class="ranking-period-tabs" role="tablist" aria-label={t('analysis.salesRankingPeriods')}>
+            <div class="ranking-period-tabs" role="group" aria-label={t('analysis.salesRankingPeriods')}>
               {#each salesRankingPeriods as period}
-                <button type="button" class:active={salesRankingPeriod?.key === period.key} role="tab" aria-selected={salesRankingPeriod?.key === period.key} onclick={() => { salesRankingKey = period.key; }}>{period.label}</button>
+                <button type="button" class:active={salesRankingPeriod?.key === period.key} aria-pressed={salesRankingPeriod?.key === period.key} onclick={() => { salesRankingKey = period.key; }}>{period.label}</button>
               {/each}
             </div>
           </div>
@@ -2678,9 +2694,9 @@
         <section class="ranking-section surface-card" aria-labelledby="quantity-ranking-title">
           <div class="ranking-heading">
             <div><h2 id="quantity-ranking-title">{t('analysis.monthlyQuantityRanking')}</h2><span>{t(facets.find((facet) => facet.key === groupLevel)?.label ?? 'analysis.category2')}</span></div>
-            <div class="ranking-period-tabs" role="tablist" aria-label={t('analysis.quantityRankingPeriods')}>
+            <div class="ranking-period-tabs" role="group" aria-label={t('analysis.quantityRankingPeriods')}>
               {#each quantityRankingPeriods as period}
-                <button type="button" class:active={quantityRankingPeriod?.key === period.key} role="tab" aria-selected={quantityRankingPeriod?.key === period.key} onclick={() => { quantityRankingKey = period.key; }}>{period.label}</button>
+                <button type="button" class:active={quantityRankingPeriod?.key === period.key} aria-pressed={quantityRankingPeriod?.key === period.key} onclick={() => { quantityRankingKey = period.key; }}>{period.label}</button>
               {/each}
             </div>
           </div>
@@ -2722,9 +2738,9 @@
 
 {#if cacheClearOpen}
   <dialog class="app-dialog" aria-labelledby="clear-cache-title" use:modal={{busy:clearingCache,onClose:()=>cacheClearOpen=false}}>
-    <h2 id="clear-cache-title">{en ? 'Clear the local report?' : '清除本機報表？'}</h2>
-    <p>{en ? 'This removes the latest saved report and its details from this browser. Accounts, presets and saved history summaries remain. You can run a new query to save another report.' : '將清除這個瀏覽器最近一份報表及完整明細。帳號、常用條件及歷史摘要會保留；之後可重新查詢並儲存新報表。'}</p>
-    <div class="dialog-actions"><md-outlined-button onclick={() => cacheClearOpen=false} disabled={clearingCache}>{t('common.cancel')}</md-outlined-button><md-filled-button onclick={() => void clearSavedWebReport()} disabled={clearingCache}>{en ? 'Clear report' : '確定清除報表'}</md-filled-button></div>
+    <h2 id="clear-cache-title">{t('ui.AnalysisPage.26')}</h2>
+    <p>{t('ui.AnalysisPage.27')}</p>
+    <div class="dialog-actions"><md-outlined-button onclick={() => cacheClearOpen=false} disabled={clearingCache}>{t('common.cancel')}</md-outlined-button><md-filled-button onclick={() => void clearSavedWebReport()} disabled={clearingCache}>{t('ui.AnalysisPage.28')}</md-filled-button></div>
   </dialog>
 {/if}
 
@@ -2739,6 +2755,7 @@
       <md-icon-button aria-label={t('common.close')} onclick={closeExportDialog} disabled={exportingPDF}><span class="material-symbols-rounded">close</span></md-icon-button>
     </div>
     <form class="export-dialog-body" onsubmit={(event) => { event.preventDefault(); void exportPDF(); }}>
+      <SubmitBridge />
       <div class="export-dialog-scroll pane-scroll" tabindex="-1" data-autofocus>
         <div class="export-dialog-grid">
           <section class="export-section export-section-categories" aria-labelledby="export-category-title">
@@ -2886,7 +2903,7 @@
       <div class="dialog-actions export-dialog-actions">
         <span class="export-file-count">{t('analysis.exportFileCount', { count: exportFilesCount })}</span>
         <md-text-button type="button" onclick={closeExportDialog} disabled={exportingPDF}>{t('common.cancel')}</md-text-button>
-        <md-filled-button type="submit" onclick={() => void exportPDF()} disabled={exportingPDF || exportFilesCount === 0 || (!exportUseScreenFilters && exportFilter.mode === 'whitelist' && exportFilter.categories.length === 0)}>{exportingPDF ? t('analysis.exportingPDFProgress', { current: pdfExportCurrent, total: pdfExportTotal }) : (isWebRuntime() ? t('web.exportConfirm') : t('analysis.exportConfirm'))}</md-filled-button>
+        <md-filled-button type="submit" disabled={exportingPDF || exportFilesCount === 0 || (!exportUseScreenFilters && exportFilter.mode === 'whitelist' && exportFilter.categories.length === 0)}>{exportingPDF ? t('analysis.exportingPDFProgress', { current: pdfExportCurrent, total: pdfExportTotal }) : (isWebRuntime() ? t('web.exportConfirm') : t('analysis.exportConfirm'))}</md-filled-button>
       </div>
     </form>
   </dialog>
@@ -2899,6 +2916,13 @@
   .local-report-actions { display:flex; gap:8px; flex-wrap:wrap; }
   .report-summary-bar.active-task{position:static;}
   .report-summary-bar{position:sticky;top:0;z-index:4;display:flex;flex-wrap:wrap;gap:12px;align-items:center;padding:12px 16px;border:1px solid var(--md-sys-color-outline-variant);border-radius:12px;background:var(--md-sys-color-surface-container);font-size:12px;}
+  .report-summary-bar .warning-text{color:var(--md-sys-color-error);font-weight:650;}
+  .summary-more{position:relative;}
+  .summary-more > summary{min-height:32px;display:inline-flex;align-items:center;padding:0 10px;border:1px solid var(--app-border);border-radius:8px;cursor:pointer;color:var(--md-sys-color-primary);}
+  .summary-more dl{position:absolute;right:0;top:calc(100% + 6px);z-index:6;display:grid;gap:6px;min-width:min(280px,80vw);margin:0;padding:12px 14px;border:1px solid var(--app-border);border-radius:12px;background:var(--app-card);box-shadow:var(--app-shadow);}
+  .summary-more dl > div{display:flex;justify-content:space-between;gap:12px;}
+  .summary-more dt{color:var(--md-sys-color-on-surface-variant);}
+  .summary-more dd{margin:0;text-align:right;font-variant-numeric:tabular-nums;}
   .analysis-page { max-width: 1480px; }
   .empty-state-steps { width: min(100%, 28rem); margin: 0 auto 16px; padding-left: 1.2em; text-align: left; color: var(--md-sys-color-on-surface-variant); font-size: 14px; line-height: 1.6; }
   .analysis-page.has-results { width: 100%; max-width: 1480px; }
@@ -2926,7 +2950,7 @@
   .heading-meta .period-disclosure[open] { flex: 1 1 100%; }
   .period-disclosure summary { display: flex; width: fit-content; align-items: center; gap: 4px; min-height: 28px; cursor: pointer; list-style: none; }
   .period-disclosure summary::-webkit-details-marker { display: none; }
-  .period-disclosure summary .material-symbols-rounded { font-size: 18px; }
+  .period-disclosure summary .material-symbols-rounded { --icon-size: 18px; }
   .period-disclosure[open] summary .material-symbols-rounded { transform: rotate(180deg); }
   .period-summary { display: grid; gap: 8px; margin: 8px 0 0; padding: 12px 16px; border-left: 2px solid var(--app-active-border); font-variant-numeric: tabular-nums; }
   .period-summary > div { display: flex; flex-wrap: wrap; gap: 4px 16px; }
@@ -2941,7 +2965,7 @@
   .item-recovery button { padding: 8px 14px; min-height: 40px; border: 1px solid var(--app-active-border); border-radius: 10px; color: var(--md-sys-color-primary); background: var(--md-sys-color-secondary-container); font-weight: 650; cursor: pointer; }
   .navigation-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
   .return-to-filters { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-width: 40px; min-height: 40px; padding: 4px 8px; border: 1px solid var(--app-border); border-radius: 9px; color: var(--md-sys-color-primary); background: var(--app-card); cursor: pointer; }
-  .return-to-filters .material-symbols-rounded { font-size: 22px; }
+  .return-to-filters .material-symbols-rounded { --icon-size: 22px; }
   .return-to-filters b { font-size: 12px; }
   .report-navigation { position: sticky; top: 0; z-index: 24; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px; border: 1px solid var(--app-border); border-radius: 14px; background: var(--app-card); box-shadow: 0 4px 12px color-mix(in srgb, var(--md-sys-color-shadow) 5%, transparent); }
   .report-filter { min-width: 0; }
@@ -2949,7 +2973,7 @@
   .filter-bar .analysis-search { flex: 1 1 220px; max-width: 400px; }
   .filter-toggle { display: inline-flex; align-items: center; gap: 7px; min-height: 44px; padding: 0 12px; border: 1px solid var(--app-border); border-radius: 12px; background: var(--app-card); color: var(--md-sys-color-on-surface-variant); font-weight: 650; cursor: pointer; }
   .filter-toggle.active { border-color: var(--app-active-border); color: var(--md-sys-color-primary); background: var(--md-sys-color-secondary-container); }
-  .filter-toggle .material-symbols-rounded { font-size: 20px; }
+  .filter-toggle .material-symbols-rounded { --icon-size: 20px; }
   .filter-toggle b { min-width: 18px; font-size: 12px; }
   .filter-tools { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px 12px; margin-left: auto; min-width: 0; }
   .scope-count { font-size: 12px; color: var(--md-sys-color-on-surface-variant); font-variant-numeric: tabular-nums; }
@@ -2960,14 +2984,14 @@
   .filter-fields .facet-row { flex: 1 1 600px; }
   .filter-fields .promoter-group-selector { flex: 1 1 260px; max-width: 360px; }
   .active-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
-  .filter-chip { display: inline-flex; align-items: center; gap: 6px; max-width: min(100%, 320px); min-height: 32px; padding: 4px 10px; border: 1px solid var(--app-active-border); border-radius: 8px; background: var(--md-sys-color-secondary-container); color: var(--md-sys-color-on-secondary-container); cursor: pointer; font-size: 12px; }
+  .filter-chip { display: inline-flex; align-items: center; gap: 6px; max-width: min(100%, 320px); min-height: 40px; padding: 4px 10px; border: 1px solid var(--app-active-border); border-radius: 8px; background: var(--md-sys-color-secondary-container); color: var(--md-sys-color-on-secondary-container); cursor: pointer; font-size: 12px; }
   .filter-chip > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .filter-chip .material-symbols-rounded { font-size: 16px; }
+  .filter-chip .material-symbols-rounded { --icon-size: 16px; }
   .clear-filters, .query-draft-notice button { min-height: 32px; padding: 4px 8px; border: 0; background: transparent; color: var(--md-sys-color-primary); font-size: 12px; font-weight: 650; cursor: pointer; }
   .filter-empty { display: flex; align-items: center; gap: 14px; padding: 20px; border: 1px dashed var(--app-border); border-radius: 14px; color: var(--md-sys-color-on-surface-variant); }
   .filter-empty p { margin: 4px 0 0; font-size: 13px; }
   .chrome-busy { display: inline-flex; align-items: center; gap: 6px; color: var(--md-sys-color-primary); font-size: 12px; }
-  .chrome-busy .material-symbols-rounded { font-size: 16px; }
+  .chrome-busy .material-symbols-rounded { --icon-size: 16px; }
   .analysis-workspace { display: grid; align-content: start; gap: 16px; overflow: visible; min-width: 0; scroll-margin-top: 90px; }
   .analysis-workspace:focus-visible { outline: 2px solid var(--md-sys-color-primary); outline-offset: 4px; }
   .query-draft-notice { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 10px 14px; margin: 12px 0; border-left: 3px solid var(--md-sys-color-primary); background: var(--md-sys-color-surface-container-low); color: var(--md-sys-color-on-surface-variant); font-size: 13px; }
@@ -2985,7 +3009,7 @@
   .product-name-link:focus-visible { outline: 2px solid var(--md-sys-color-primary); outline-offset: 3px; }
   .analysis-heading-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; flex-shrink: 0; }
   .preset-trigger { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 8px 12px; border: 1px solid var(--md-sys-color-outline-variant); border-radius: 20px; background: var(--md-sys-color-surface); color: var(--md-sys-color-primary); font: inherit; font-size: 13px; cursor: pointer; }
-  .preset-trigger .material-symbols-rounded { font-size: 18px; }
+  .preset-trigger .material-symbols-rounded { --icon-size: 18px; }
   .preset-trigger:disabled { opacity: .5; cursor: default; }
   .preset-trigger:focus-visible { outline: 2px solid var(--md-sys-color-primary); outline-offset: 3px; }
   .preset-warning { flex-basis: 100%; font-size: 12px; overflow-wrap: anywhere; color: var(--md-sys-color-error); }
@@ -3093,7 +3117,7 @@
   .facet-menu > summary::-webkit-details-marker { display: none; }
   .facet-menu > summary.active { border-color: var(--app-active-border); color: var(--md-sys-color-on-secondary-container); background: var(--md-sys-color-secondary-container); }
   .facet-menu > summary strong { color: var(--md-sys-color-primary); font-size: 12px; }
-  .facet-menu > summary .material-symbols-rounded { font-size: 19px; transition: transform 120ms ease; }
+  .facet-menu > summary .material-symbols-rounded { --icon-size: 19px; transition: transform 120ms ease; }
   .facet-menu[open] > summary .material-symbols-rounded { transform: rotate(180deg); }
   .facet-popover { position: absolute; z-index: 40; top: calc(100% + 7px); left: 0; width: min(330px, calc(100vw - 24px)); max-width: calc(100vw - 24px); padding: 10px; border: 1px solid var(--md-sys-color-outline-variant); border-radius: 14px; background: var(--md-sys-color-surface-container-lowest); box-shadow: var(--app-shadow-high); }
   .facet-menu:last-child .facet-popover,
@@ -3107,15 +3131,15 @@
   .facet-empty { padding: 16px 8px; color: var(--md-sys-color-on-surface-variant); font-size: 13px; text-align: center; }
   .analysis-search { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px; min-height: 44px; padding: 0 11px; border: 1px solid var(--md-sys-color-outline-variant); border-radius: 12px; background: var(--md-sys-color-surface-container-lowest); }
   .analysis-search:focus-within { border-color: var(--md-sys-color-primary); box-shadow: 0 0 0 3px var(--app-field-ring); }
-  .analysis-search > .material-symbols-rounded { color: var(--md-sys-color-outline); font-size: 20px; }
+  .analysis-search > .material-symbols-rounded { color: var(--md-sys-color-outline); --icon-size: 20px; }
   .analysis-search input { width: 100%; min-width: 0; border: 0; outline: 0; color: var(--md-sys-color-on-surface); background: transparent; }
   .analysis-search button { display: grid; place-items: center; padding: 0; }
-  .analysis-search button .material-symbols-rounded { font-size: 18px; }
+  .analysis-search button .material-symbols-rounded { --icon-size: 18px; }
   .report-tabs { display: flex; min-width: 0; gap: 4px; padding: 3px; overflow-x: auto; scrollbar-width: thin; }
   .report-tabs button { display: flex; min-height: 40px; align-items: center; gap: 7px; padding: 8px 12px; cursor: pointer; border: 0; border-radius: 8px; color: var(--md-sys-color-on-surface-variant); background: transparent; font-size: 13px; font-weight: 650; white-space: nowrap; }
   .report-tabs button:hover { background: var(--md-sys-color-surface-container-low); }
   .report-tabs button.active { color: var(--md-sys-color-primary); background: var(--md-sys-color-secondary-container); }
-  .report-tabs .material-symbols-rounded { font-size: 20px; }
+  .report-tabs .material-symbols-rounded { --icon-size: 20px; }
   .analysis-kpis { display: grid; grid-template-columns: 1.2fr repeat(3, minmax(0, 1fr)); gap: 12px; margin: 0; }
   .analysis-kpis > div { min-width: 0; padding: 18px; border: 1px solid var(--app-border); border-radius: 14px; background: var(--app-card); }
   .analysis-kpis > .kpi-primary { border-color: var(--app-active-border); background: linear-gradient(120deg, var(--md-sys-color-secondary-container), var(--app-card)); }
@@ -3138,7 +3162,7 @@
   .performance-summary::-webkit-details-marker { display: none; }
   .performance-summary h2 { margin: 0; font-size: 16px; }
   .performance-summary > span { color: var(--md-sys-color-on-surface-variant); font-size: 12px; }
-  .performance-summary > .material-symbols-rounded { margin-left: auto; font-size: 20px; }
+  .performance-summary > .material-symbols-rounded { margin-left: auto; --icon-size: 20px; }
   .performance-details[open] .performance-summary { border-bottom: 1px solid var(--app-border); }
   .performance-details[open] .performance-summary > .material-symbols-rounded { transform: rotate(180deg); }
   .performance-card .table-scroll { max-height: none; }
@@ -3435,16 +3459,19 @@
   }
 
   @media (max-width: 760px) {
+    .filter-chip, .return-to-filters { min-height: 44px; }
     .analysis-query-actions { position: static; backdrop-filter: none; box-shadow: none; }
     .report-summary-bar, .report-navigation { position: static; }
     .report-summary-bar { gap: 6px 12px; }
+    .summary-more > summary { min-height: 44px; }
+    .summary-more dl { position: static; margin-top: 6px; }
     .report-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); overflow: visible; width: 100%; }
     .report-tabs button { min-height: 48px; white-space: normal; justify-content: center; line-height: 1.4; }
     .navigation-tools { width: 100%; justify-content: space-between; }
     .rank-seg-track button { min-height: 44px; min-width: 40px; }
     .selection-heading button, .facet-actions button, .clear-filters, .query-draft-notice button, .shortcut-group button { min-height: 44px; }
     .analysis-heading-actions > * { flex: 1 1 calc(50% - 8px); justify-content: center; }
-    .preset-trigger { min-height: 44px; }
+    .preset-trigger, .filter-chip, .clear-filters { min-height: 44px; }
     .item-recovery { flex-direction: column; align-items: stretch; }
     .item-recovery button, .item-recovery summary { min-height: 44px; }
     .item-recovery p { line-height: 1.6; }

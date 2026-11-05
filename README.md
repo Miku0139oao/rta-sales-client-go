@@ -26,7 +26,9 @@ New builds read version and changelog metadata from a fixed [GitHub Pages manife
 
 ## v0.4.15 (current stable)
 
-The web edition saves the latest complete report and all period details on this browser, using localStorage for small reports and IndexedDB for larger reports. Reopening restores the original account and query without depending on an expired server report. Saved reports show their timestamp and offer explicit refresh and clear actions; failed or incomplete queries retain the previous saved report.
+The web edition runs query scheduling, embedded OCR, report calculations and Excel filling in a Web Worker using Go WebAssembly. PDF generation is also local. The server relays only allowlisted RTA requests and keeps short-lived login cookies in memory; workbooks and reports are not uploaded for server storage. Completed reports use IndexedDB. Legacy localStorage reports migrate only after a successful commit, and failed saves keep the previous completed report.
+
+Passwords stay in page memory by default. Users may explicitly enable “Remember password on this browser”; saved passwords are not encrypted. Previously saved passwords are used only for the current page until the user opts in again. Settings offers a confirmed action to clear this application’s accounts, login state, reports, history and settings without removing downloaded files.
 
 Mobile analysis uses touch-friendly navigation and paginated product cards, with full-table and full-column export options. Old summary-only reports whose server details have expired need one new query.
 

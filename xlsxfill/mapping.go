@@ -1,6 +1,7 @@
 package xlsxfill
 
 import (
+	"bytes"
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
@@ -39,11 +40,29 @@ func LoadStoreMap(path string) (StoreMap, error) {
 		return nil, fmt.Errorf("open store mapping: %w", err)
 	}
 	defer func() { _ = file.Close() }()
-	switch strings.ToLower(filepath.Ext(path)) {
+	return LoadStoreMapReader(file, filepath.Ext(path))
+}
+
+// LoadStoreMapReader decodes a bounded JSON/CSV mapping without filesystem I/O.
+// format accepts json/csv or their dot-prefixed filename extensions.
+func LoadStoreMapReader(reader io.Reader, format string) (StoreMap, error) {
+	if reader == nil {
+		return nil, fmt.Errorf("store mapping reader is required")
+	}
+	const maximumMappingBytes = 1 << 20
+	data, err := io.ReadAll(io.LimitReader(reader, maximumMappingBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("read store mapping: %w", err)
+	}
+	if len(data) > maximumMappingBytes {
+		return nil, fmt.Errorf("store mapping exceeds 1 MiB")
+	}
+	bounded := bytes.NewReader(data)
+	switch "." + strings.TrimPrefix(strings.ToLower(strings.TrimSpace(format)), ".") {
 	case ".json":
-		return loadJSONStoreMap(file)
+		return loadJSONStoreMap(bounded)
 	case ".csv":
-		return loadCSVStoreMap(file)
+		return loadCSVStoreMap(bounded)
 	default:
 		return nil, fmt.Errorf("store mapping must use .json or .csv")
 	}
@@ -54,6 +73,9 @@ func loadJSONStoreMap(reader io.Reader) (StoreMap, error) {
 	var raw map[string]string
 	if err := decoder.Decode(&raw); err != nil {
 		return nil, fmt.Errorf("decode JSON store mapping: %w", err)
+	}
+	if err := decoder.Decode(new(any)); err != io.EOF {
+		return nil, fmt.Errorf("store mapping must contain one JSON object")
 	}
 	return normalizeStoreMap(raw)
 }

@@ -20,6 +20,15 @@
     positionKey = '',
     preferenceError = '';
   let scroller: HTMLDivElement;
+  let header: HTMLTableSectionElement | undefined;
+  let headerHeight = 48;
+  let viewportHeight = 640;
+  function measureViewport(node: HTMLDivElement) {
+    const measure = () => { viewportHeight = node.clientHeight || 640; headerHeight = header?.getBoundingClientRect().height || 48; };
+    const observer = new ResizeObserver(measure); observer.observe(node);
+    void tick().then(() => { if (header) observer.observe(header); measure(); });
+    return { destroy() { observer.disconnect(); } };
+  }
   let cards = false;
   let mobile = false;
   onMount(() => {
@@ -36,7 +45,7 @@
     return () => media.removeEventListener('change', update);
   });
   $: en = locale === 'en';
-  $: nextSignature = `${table.id}:${table.columns.length}`;
+  $: nextSignature = `v2:${table.id}:${table.columns.map((column, index) => column.id ?? `${table.id}:${index}:${column.format}`).join('|')}`;
   $: if (nextSignature !== signature) {
     signature = nextSignature;
     visible = readColumns(signature, table.columns.length);
@@ -57,12 +66,14 @@
   $: pageCount = Math.max(1, Math.ceil(table.rows.length / 50));
   $: if (page > pageCount) page = pageCount;
   $: usePagination = paginated || cards;
+  const ROW_HEIGHT = 64;
+  const OVERSCAN_ROWS = 6;
   $: virtual = !usePagination && table.rows.length > 500;
-  $: start = virtual ? Math.max(0, Math.min(table.rows.length - 1, Math.floor(Math.max(0, top - 48) / 64) - 6)) : 0;
+  $: start = virtual ? Math.max(0, Math.min(table.rows.length - 1, Math.floor(Math.max(0, top - headerHeight) / ROW_HEIGHT) - OVERSCAN_ROWS)) : 0;
   $: rows = usePagination
     ? table.rows.slice((page - 1) * 50, page * 50)
     : virtual
-      ? table.rows.slice(start, start + 24)
+      ? table.rows.slice(start, start + Math.ceil(viewportHeight / ROW_HEIGHT) + OVERSCAN_ROWS * 2)
       : table.rows;
   function position() {
     if (scroller) {
@@ -101,14 +112,14 @@
       localStorage.setItem(`rta-table-columns-${signature}`, JSON.stringify(visible));
       preferenceError = '';
     } catch {
-      preferenceError = en ? 'Column preferences could not be saved.' : '欄位設定無法儲存。';
+      preferenceError = t('ui.AnalysisDataTable.1');
     }
   }
 </script>
 
 <div class="table-tools">
   <label
-    >{en ? 'Search this table' : '搜尋此表格'}<input
+    >{t('ui.AnalysisDataTable.2')}<input
       type="search"
       value={search}
       oninput={(event) => {
@@ -118,9 +129,9 @@
         onSearch(table.id, event.currentTarget.value);
       }}
     /></label
-  ><span>{table.rows.length} {en ? 'rows' : '筆'}</span>
+  ><span>{table.rows.length} {t('ui.AnalysisDataTable.3')}</span>
   <details>
-    <summary>{en ? 'Columns' : '欄位'}</summary>
+    <summary>{t('ui.AnalysisDataTable.4')}</summary>
     <div class="column-options">
       {#each table.columns as column, index}<label
           ><input
@@ -129,28 +140,28 @@
             disabled={visible.includes(index) && visible.length === 1}
             onchange={() => columns(index)}
           />{column.label}</label
-        >{/each}<small>{en ? 'Exports retain all columns.' : '匯出保留完整欄位。'}</small>
+        >{/each}<small>{t('ui.AnalysisDataTable.5')}</small>
     </div>
   </details>
 </div>
 {#if mobile}
   <div class="mobile-table-tools">
     <button type="button" aria-pressed={cards} onclick={changePresentation}
-      >{cards ? (en ? 'Switch to full table' : '切換完整表格') : en ? 'Switch to cards' : '切換卡片明細'}</button
+      >{cards ? (t('ui.AnalysisDataTable.6')) : t('ui.AnalysisDataTable.7')}</button
     >
     {#if cards}<label
-        >{en ? 'Sort by' : '排序欄位'}<select
+        >{t('ui.AnalysisDataTable.8')}<select
           value={sort?.column ?? ''}
           onchange={(event) => changeSort(Number(event.currentTarget.value))}
         >
-          <option value="" disabled>{en ? 'Select column' : '選擇欄位'}</option>
+          <option value="" disabled>{t('ui.AnalysisDataTable.9')}</option>
           {#each table.columns as column, index}<option value={index}>{column.label}</option>{/each}
         </select></label
       >
       {#if sort}<button type="button" onclick={() => changeSort(sort!.column)}
-          >{sort.direction === 'ascending' ? (en ? 'Ascending ↑' : '升冪 ↑') : en ? 'Descending ↓' : '降冪 ↓'}</button
+          >{sort.direction === 'ascending' ? (t('ui.AnalysisDataTable.10')) : t('ui.AnalysisDataTable.11')}</button
         >{/if}
-    {:else}<p>{en ? 'Swipe horizontally to see all columns.' : '左右滑動表格可查看全部欄位。'}</p>{/if}
+    {:else}<p>{t('ui.AnalysisDataTable.12')}</p>{/if}
   </div>
 {/if}
 {#if preferenceError}<p role="status">{preferenceError}</p>{/if}
@@ -188,7 +199,7 @@
             </div>{/each}
         </dl>
         {#if fields.length > 3}<details class="card-details">
-            <summary>{en ? 'More fields' : '更多欄位'}</summary>
+            <summary>{t('ui.AnalysisDataTable.13')}</summary>
             <dl>
               {#each fields.slice(3) as index}<div>
                   <dt>{table.columns[index]!.label}</dt>
@@ -209,6 +220,7 @@
   <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard users must scroll data tables.) -->
   <div
     class="table-scroll"
+    use:measureViewport
     class:virtual
     bind:this={scroller}
     role="region"
@@ -217,7 +229,7 @@
     onscroll={position}
   >
     <table aria-label={table.name} aria-rowcount={table.rows.length + 1}>
-      <thead
+      <thead bind:this={header}
         ><tr
           >{#each visible as index}{@const column = table.columns[index]!}<th
               class:numeric={column.format !== 'text'}
@@ -232,7 +244,7 @@
       >
       <tbody
         >{#if virtual && start > 0}<tr aria-hidden="true" class="spacer"
-            ><td colspan={visible.length} style:height={`${start * 64}px`}></td></tr
+            ><td colspan={visible.length} style:height={`${start * ROW_HEIGHT}px`}></td></tr
           >{/if}
         {#each rows as row, rowIndex}<tr
             class:virtual-row={virtual}
@@ -243,6 +255,7 @@
                 class:positive={table.columns[index]?.format === 'percent' && typeof cell === 'number' && cell > 0}
                 class:negative={table.columns[index]?.format === 'percent' && typeof cell === 'number' && cell < 0}
               >
+                <div class="cell-content">
                 {#if row.product?.column === index && row.product.code}<button
                     class="product-link"
                     type="button"
@@ -251,10 +264,11 @@
                     >{formatTableCell(cell, table.columns[index]!.format, locale)}</button
                   >{:else}<strong>{formatTableCell(cell, table.columns[index]!.format, locale)}</strong>{/if}
                 {#if row.secondary?.[index]}<span class="secondary">{row.secondary[index]}</span>{/if}
+                </div>
               </td>{/each}</tr
           >{:else}<tr><td colspan={visible.length} class="empty-table">{t('analysis.noResults')}</td></tr>{/each}
         {#if virtual && start + rows.length < table.rows.length}<tr aria-hidden="true" class="spacer"
-            ><td colspan={visible.length} style:height={`${(table.rows.length - start - rows.length) * 64}px`}></td></tr
+            ><td colspan={visible.length} style:height={`${(table.rows.length - start - rows.length) * ROW_HEIGHT}px`}></td></tr
           >{/if}
       </tbody>
     </table>
@@ -500,9 +514,14 @@
   }
   .virtual-row td {
     height: 64px;
+    max-height: 64px;
+    padding-block: 0;
     box-sizing: border-box;
     white-space: nowrap;
   }
+  .virtual-row .cell-content { height: 63px; box-sizing: border-box; overflow: hidden; display: flex; flex-direction: column; justify-content: center; }
+  .virtual-row .cell-content > * { display: block; max-width: 100%; min-height: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 22px; }
+  .virtual-row .product-link { padding-block: 0; }
   .spacer td {
     padding: 0;
     border: 0;

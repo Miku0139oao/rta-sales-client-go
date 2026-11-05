@@ -43,6 +43,7 @@ export interface ScanWorkbookRequest {
 }
 
 export interface Profile {
+  rememberPassword?: boolean;
   id: string;
   displayName: string;
   enabled: boolean;
@@ -54,6 +55,7 @@ export interface Profile {
 }
 
 export interface ProfileUpsertRequest {
+  rememberPassword?: boolean;
   id?: string;
   displayName: string;
   account: string;
@@ -467,9 +469,12 @@ export interface AppSettings {
 }
 
 export interface BackendApi {
+  clearLocalData(): Promise<void>;
   exportSalesAnalysisWorkbook(request: import('./analysisTable').AnalysisWorkbookRequest): Promise<string>;
   openWorkbook(): Promise<string>;
   openMappingFile(): Promise<string>;
+  /** Web only: resolves the file name behind an opaque `local:` handle. */
+  mappingFileName?(handle: string): Promise<string>;
   saveWorkbook(request: SaveWorkbookRequest): Promise<string>;
   scanWorkbook(request: ScanWorkbookRequest): Promise<WorkbookScan>;
   loadLastWorkbook(): Promise<WorkbookSession>;

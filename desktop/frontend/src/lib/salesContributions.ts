@@ -264,19 +264,19 @@ function labelOf(group: ContributionGroup, t: Translator): string {
 function dimensionTable(id: string, name: string, view: ContributionDimensionView, t: Translator, kind: 'store' | 'category'): AnalysisTable {
   const columns = kind === 'store'
     ? [
-      { label: t('contributions.storeId'), format: 'text' as const },
-      { label: t('contributions.storeName'), format: 'text' as const },
-      { label: t('analysis.currentPeriod'), format: 'money' as const },
-      { label: t('analysis.previousPeriod'), format: 'money' as const },
-      { label: t('contributions.delta'), format: 'money' as const },
+      { id: 'contributions.storeId', label: t('contributions.storeId'), format: 'text' as const },
+      { id: 'contributions.storeName', label: t('contributions.storeName'), format: 'text' as const },
+      { id: 'analysis.currentPeriod', label: t('analysis.currentPeriod'), format: 'money' as const },
+      { id: 'analysis.previousPeriod', label: t('analysis.previousPeriod'), format: 'money' as const },
+      { id: 'contributions.delta', label: t('contributions.delta'), format: 'money' as const },
     ]
     : [
-      { label: t('contributions.categoryCode'), format: 'text' as const },
-      { label: t('contributions.categoryName'), format: 'text' as const },
-      { label: t('analysis.currentPeriod'), format: 'money' as const },
-      { label: t('analysis.previousPeriod'), format: 'money' as const },
-      { label: t('contributions.delta'), format: 'money' as const },
-      { label: t('contributions.transfer'), format: 'text' as const },
+      { id: 'contributions.categoryCode', label: t('contributions.categoryCode'), format: 'text' as const },
+      { id: 'contributions.categoryName', label: t('contributions.categoryName'), format: 'text' as const },
+      { id: 'analysis.currentPeriod', label: t('analysis.currentPeriod'), format: 'money' as const },
+      { id: 'analysis.previousPeriod', label: t('analysis.previousPeriod'), format: 'money' as const },
+      { id: 'contributions.delta', label: t('contributions.delta'), format: 'money' as const },
+      { id: 'contributions.transfer', label: t('contributions.transfer'), format: 'text' as const },
     ];
   const rows: TableRow[] = view.groups.map(group => ({
     cells: kind === 'store'

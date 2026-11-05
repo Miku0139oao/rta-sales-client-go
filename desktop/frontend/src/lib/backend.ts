@@ -536,9 +536,22 @@ function fileDropSource(): FileDropSource | undefined {
 }
 
 export const backend: BackendApi = {
+  clearLocalData: async () => {
+    await invoke(['ClearLocalData'], [], async () => undefined);
+    const { clearBrowserReport } = await import('./browserReportCache');
+    const { clearLocalBrowserData } = await import('./localData');
+    await clearBrowserReport();
+    await clearLocalBrowserData();
+  },
   openWorkbook: () => invoke(['OpenWorkbook'], [], async () => 'C:\\Users\\Demo\\Documents\\RTA-sales-2026-08.xlsx'),
 
   openMappingFile: () => invoke(['OpenMappingFile'], [], async () => 'C:\\Users\\Demo\\Documents\\store-map.local.json'),
+  // The web adapter supplies this to resolve an opaque "local:..." handle back
+  // to the picked file name; the desktop path has real paths already.
+  get mappingFileName() {
+    const method = findMethod(['mappingFileName']);
+    return method ? (handle: string) => Promise.resolve(method(handle) as string) : undefined;
+  },
 
   saveWorkbook: (request: SaveWorkbookRequest) =>
     invoke(['SaveWorkbook'], [request], async () => 'C:\\Users\\Demo\\Documents\\RTA-sales-2026-08-filled.xlsx'),

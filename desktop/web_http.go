@@ -6,439 +6,453 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"mime"
 	"net"
 	"net/http"
+	"net/http/cookiejar"
+	"net/netip"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/Miku0139oao/rta-sales-client-go/rtasales"
-	"github.com/Miku0139oao/rta-sales-client-go/securestore"
+	"golang.org/x/net/publicsuffix"
 )
 
 const (
-	webSessionCookie  = "rta_web_session"
-	webSessionTTL     = 2 * time.Hour
-	maximumWebRPCBody = 8 << 20
-	maximumWebUpload  = 32 << 20
+	webSessionCookie       = "rta_web_session"
+	webSessionTTL          = 2 * time.Hour
+	maximumWebRPCBody      = rtasales.MaximumRelayRequestBytes
+	maximumWebSessions     = 64
+	maximumRelayLanes      = 160
+	maximumRelayResponse   = 64 << 20
+	maximumCreationBuckets = 4096
 )
 
+type relayLane struct {
+	ctx    context.Context
+	cancel context.CancelFunc
+	client *http.Client
+	wg     sync.WaitGroup
+}
 type webSession struct {
 	id       string
-	app      *App
-	hub      *sseHub
-	dir      string
-	mu       sync.Mutex
+	ctx      context.Context
+	cancel   context.CancelFunc
 	lastUsed time.Time
+	active   int
+	lanes    map[string]*relayLane
+	wg       sync.WaitGroup
+}
+type creationBucket struct {
+	tokens  float64
+	updated time.Time
 }
 
+// WebServer owns only short-lived HTTP sessions. It has no App, report,
+// credential repository, workbook, temporary directory or business-operation RPC.
 type WebServer struct {
-	Static   string
-	Clients  clientFactory
-	sessions sync.Mutex
-	byID     map[string]*webSession
+	Static            string
+	UpstreamTransport http.RoundTripper
+	TrustedProxies    []netip.Prefix
+	sessions          sync.Mutex
+	byID              map[string]*webSession
+	buckets           map[string]creationBucket
+	closed            bool
+	ctx               context.Context
+	cancel            context.CancelFunc
+	start             sync.Once
+	requestSlots      chan struct{}
+	pow               *powStore
 }
 
 func NewWebServer() *WebServer {
-	return &WebServer{
-		Clients: rtaClientFactory{},
-		byID:    make(map[string]*webSession),
-	}
+	ctx, cancel := context.WithCancel(context.Background())
+	return &WebServer{byID: make(map[string]*webSession), buckets: make(map[string]creationBucket), ctx: ctx, cancel: cancel, requestSlots: make(chan struct{}, 32), pow: newPOWStore(0)}
 }
-
 func (s *WebServer) Handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /api/health", s.handleHealth)
-	mux.HandleFunc("POST /api/session", s.handleSync)
-	mux.HandleFunc("POST /api/upload", s.handleUpload)
-	mux.HandleFunc("GET /api/download", s.handleDownload)
-	mux.HandleFunc("POST /api/rpc", s.handleRPC)
-	mux.HandleFunc("GET /api/events", s.handleEvents)
+	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, map[string]bool{"ok": true}) })
+	mux.HandleFunc("GET /api/rta/challenge", s.handleChallenge)
+	mux.HandleFunc("POST /api/rta/session", s.handleCreateSession)
+	mux.HandleFunc("DELETE /api/rta/session", s.handleDeleteSession)
+	mux.HandleFunc("POST /api/rta/request", s.handleRelay)
+	mux.HandleFunc("DELETE /api/rta/lane/{id}", s.handleDeleteLane)
 	mux.HandleFunc("/", s.handleStatic)
-	go s.reapLoop()
-	return mux
+	s.start.Do(func() { go s.reapLoop() })
+	return securityHeaders(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/api/") && r.Method != http.MethodGet && !sameRelayOrigin(r) {
+			relayError(w, 403, "web_origin", "Request origin is not allowed")
+			return
+		}
+		mux.ServeHTTP(w, r)
+	}))
 }
-
-func (s *WebServer) handleHealth(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+func securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Cross-Origin-Opener-Policy", "same-origin")
+		h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; worker-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'")
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			h.Set("Cache-Control", "no-store")
+		}
+		next.ServeHTTP(w, r)
+	})
 }
-
-type webSyncRequest struct {
-	Profiles []webSyncProfile         `json:"profiles"`
-	Secrets  map[string]webSyncSecret `json:"secrets"`
-	Groups   []ManCodeGroup           `json:"groups"`
+func sameRelayOrigin(r *http.Request) bool {
+	if r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+		return false
+	}
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		return true
+	}
+	parsed, err := url.Parse(origin)
+	return err == nil && (parsed.Scheme == "https" || parsed.Scheme == "http") && parsed.Host == r.Host && parsed.User == nil && parsed.Path == "" && parsed.RawQuery == "" && parsed.Fragment == ""
 }
-
-type webSyncProfile struct {
-	ID          string `json:"id"`
-	DisplayName string `json:"displayName"`
-	Enabled     bool   `json:"enabled"`
-	Priority    int    `json:"priority"`
-}
-
-type webSyncSecret struct {
-	Account  string `json:"account"`
-	Password string `json:"password"`
-}
-
-func (s *WebServer) handleSync(w http.ResponseWriter, r *http.Request) {
-	session, err := s.ensureSession(w, r)
+func (s *WebServer) sourceIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
-		writeAPIError(w, http.StatusInternalServerError, err)
-		return
+		host = r.RemoteAddr
 	}
-	var request webSyncRequest
-	if err := decodeJSONBody(r, &request); err != nil {
-		writeAPIError(w, http.StatusBadRequest, err)
-		return
+	ip, err := netip.ParseAddr(host)
+	if err != nil {
+		return "unknown"
 	}
-	records := make([]profileRecord, 0, len(request.Profiles))
-	for _, profile := range request.Profiles {
-		if !validProfileID(profile.ID) {
-			writeAPIError(w, http.StatusBadRequest, fmt.Errorf("invalid profile identifier %q", profile.ID))
-			return
+	trusted := func(address netip.Addr) bool {
+		for _, prefix := range s.TrustedProxies {
+			if prefix.Contains(address) {
+				return true
+			}
 		}
-		name := strings.TrimSpace(profile.DisplayName)
-		if name == "" {
-			writeAPIError(w, http.StatusBadRequest, errors.New("profile displayName is required"))
-			return
-		}
-		records = append(records, profileRecord{
-			ID: profile.ID, DisplayName: name, Enabled: profile.Enabled, Priority: profile.Priority,
-		})
+		return false
 	}
-	if err := session.app.profiles.Replace(records); err != nil {
-		writeAPIError(w, http.StatusBadRequest, err)
-		return
-	}
-	store, ok := session.app.credentials.(*securestore.MemoryCredentialStore)
-	if !ok {
-		writeAPIError(w, http.StatusInternalServerError, errors.New("web session credential store is unavailable"))
-		return
-	}
-	previous := make(map[string]securestore.Credential, len(records))
-	for _, record := range records {
-		if cred, err := store.Get(record.ID); err == nil {
-			previous[record.ID] = cred
-		}
-	}
-	store.Clear()
-	keep := make(map[string]struct{}, len(records))
-	for _, record := range records {
-		keep[record.ID] = struct{}{}
-		secret := request.Secrets[record.ID]
-		if strings.TrimSpace(secret.Account) == "" || secret.Password == "" {
-			continue
-		}
-		if err := store.Put(record.ID, securestore.Credential{Account: strings.TrimSpace(secret.Account), Password: secret.Password}); err != nil {
-			writeAPIError(w, http.StatusBadRequest, err)
-			return
-		}
-	}
-	if cookies, ok := session.app.cookies.(*memoryProfileCookies); ok {
-		cookies.dropMissing(keep)
-		for profileID := range keep {
-			next, err := store.Get(profileID)
-			old, had := previous[profileID]
-			if err != nil || !had || old.Account != next.Account || old.Password != next.Password {
-				session.app.discardQuerySessions(profileID)
-				_ = cookies.DeleteCookie(profileID)
+	if trusted(ip) {
+		chain := strings.Split(r.Header.Get("X-Forwarded-For"), ",")
+		if len(chain) <= 32 {
+			for index := len(chain) - 1; index >= 0; index-- {
+				address, parseErr := netip.ParseAddr(strings.TrimSpace(chain[index]))
+				if parseErr != nil {
+					break
+				}
+				ip = address
+				if !trusted(address) {
+					break
+				}
 			}
 		}
 	}
-	if err := session.app.mancodes.Replace(request.Groups); err != nil {
-		writeAPIError(w, http.StatusBadRequest, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	return ip.Unmap().String()
+}
+func jsonContentType(r *http.Request) bool {
+	value, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	return err == nil && value == "application/json"
 }
 
-func (s *WebServer) handleUpload(w http.ResponseWriter, r *http.Request) {
-	session, err := s.ensureSession(w, r)
+// handleChallenge issues one proof-of-work puzzle. A session can only be
+// created by redeeming one, so the relay cannot be driven by a plain script.
+func (s *WebServer) handleChallenge(w http.ResponseWriter, r *http.Request) {
+	seed, difficulty, err := s.pow.issue(time.Now())
 	if err != nil {
-		writeAPIError(w, http.StatusInternalServerError, err)
+		relayError(w, 503, "web_capacity", "Too many pending challenges")
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, maximumWebUpload+1<<20)
-	if err := r.ParseMultipartForm(maximumWebUpload); err != nil {
-		writeAPIError(w, http.StatusBadRequest, err)
-		return
-	}
-	file, header, err := r.FormFile("file")
-	if err != nil {
-		writeAPIError(w, http.StatusBadRequest, errors.New("file is required"))
-		return
-	}
-	defer file.Close()
-	name, err := sanitizeWebUploadName(header.Filename)
-	if err != nil {
-		writeAPIError(w, http.StatusBadRequest, err)
-		return
-	}
-	dest := filepath.Join(session.dir, name)
-	if err := session.ensureInside(dest); err != nil {
-		writeAPIError(w, http.StatusBadRequest, err)
-		return
-	}
-	out, err := os.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
-	if err != nil {
-		writeAPIError(w, http.StatusInternalServerError, err)
-		return
-	}
-	written, copyErr := io.Copy(out, io.LimitReader(file, maximumWebUpload+1))
-	closeErr := out.Close()
-	if copyErr != nil {
-		_ = os.Remove(dest)
-		writeAPIError(w, http.StatusInternalServerError, copyErr)
-		return
-	}
-	if closeErr != nil {
-		_ = os.Remove(dest)
-		writeAPIError(w, http.StatusInternalServerError, closeErr)
-		return
-	}
-	if written > maximumWebUpload {
-		_ = os.Remove(dest)
-		writeAPIError(w, http.StatusRequestEntityTooLarge, errors.New("file exceeds 32 MiB"))
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"path": dest, "fileName": name})
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, 200, map[string]any{"challenge": seed, "difficulty": difficulty, "expiresIn": int(powChallengeTTL.Seconds())})
 }
 
-func (s *WebServer) handleDownload(w http.ResponseWriter, r *http.Request) {
-	session, err := s.ensureSession(w, r)
-	if err != nil {
-		writeAPIError(w, http.StatusInternalServerError, err)
+func (s *WebServer) handleCreateSession(w http.ResponseWriter, r *http.Request) {
+	if !jsonContentType(r) {
+		relayError(w, 415, "web_request", "JSON request required")
 		return
 	}
-	target := r.URL.Query().Get("path")
-	if err := session.confinePath(&target); err != nil {
-		writeAPIError(w, http.StatusBadRequest, err)
+	defer r.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(r.Body, maximumWebRPCBody+1))
+	if err != nil || int64(len(body)) > maximumWebRPCBody {
+		relayError(w, 413, "web_request", "Request exceeds size limit")
 		return
 	}
-	info, err := os.Stat(target)
-	if err != nil || !info.Mode().IsRegular() {
-		writeAPIError(w, http.StatusNotFound, errors.New("file is not available"))
+	now := time.Now()
+	s.sessions.Lock()
+	s.reapLocked(now)
+	if s.closed {
+		s.sessions.Unlock()
+		relayError(w, 503, "web_unavailable", "Relay is shutting down")
 		return
 	}
-	w.Header().Set("Content-Disposition", attachmentDisposition(target))
-	http.ServeFile(w, r, target)
-}
-
-type webRPCRequest struct {
-	Method string            `json:"method"`
-	Args   []json.RawMessage `json:"args"`
-}
-
-func (s *WebServer) handleRPC(w http.ResponseWriter, r *http.Request) {
-	session, err := s.ensureSession(w, r)
-	if err != nil {
-		writeAPIError(w, http.StatusInternalServerError, err)
-		return
-	}
-	var request webRPCRequest
-	if err := decodeJSONBody(r, &request); err != nil {
-		writeAPIError(w, http.StatusBadRequest, err)
-		return
-	}
-	result, err := dispatchWebRPC(session, request.Method, request.Args)
-	if err != nil {
-		writeAPIError(w, http.StatusBadRequest, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"result": result})
-}
-
-func dispatchWebRPC(session *webSession, method string, args []json.RawMessage) (any, error) {
-	app := session.app
-	arg := func(index int, dest any) error {
-		if index >= len(args) {
-			return fmt.Errorf("%s is missing argument %d", method, index)
+	// An existing session is refreshed without a new puzzle; the check runs
+	// before redemption so a returning tab does not have to solve one again.
+	// The solution is one-shot only against a *missing* session: a live cookie
+	// means this caller already proved work, so the refresh is not a replay of
+	// the nonce in the body.
+	if cookie, err := r.Cookie(webSessionCookie); err == nil {
+		if session := s.byID[cookie.Value]; session != nil {
+			session.lastUsed = now
+			s.sessions.Unlock()
+			s.setCookie(w, r, session.id, int(webSessionTTL.Seconds()))
+			writeJSON(w, 200, map[string]bool{"ok": true})
+			return
 		}
-		if err := json.Unmarshal(args[index], dest); err != nil {
-			return fmt.Errorf("%s argument %d: %w", method, index, err)
+	}
+	s.sessions.Unlock()
+	seed, nonce, err := powSolutionFromJSON(body)
+	if err != nil {
+		relayError(w, 400, "web_proof_required", "Proof of work is required")
+		return
+	}
+	if err := s.pow.redeem(seed, nonce, now); err != nil {
+		relayError(w, 400, "web_proof_invalid", err.Error())
+		return
+	}
+	s.sessions.Lock()
+	// Checked again after the puzzle was solved in case the server closed or a
+	// concurrent request filled the pool while the client was hashing.
+	if s.closed {
+		s.sessions.Unlock()
+		relayError(w, 503, "web_unavailable", "Relay is shutting down")
+		return
+	}
+	key := s.sourceIP(r)
+	bucket, ok := s.buckets[key]
+	if !ok {
+		if len(s.buckets) >= maximumCreationBuckets {
+			// Evict the least recently used source instead of refusing all new
+			// sources: a single client cycling spoofed addresses must not be
+			// able to hold the map full and lock out every genuine visitor.
+			s.evictOldestBucketLocked()
 		}
+		bucket = creationBucket{10, now}
+	}
+	bucket.tokens = min(10, bucket.tokens+now.Sub(bucket.updated).Minutes()*10)
+	bucket.updated = now
+	if bucket.tokens < 1 {
+		s.buckets[key] = bucket
+		s.sessions.Unlock()
+		w.Header().Set("Retry-After", "6")
+		relayError(w, 429, "web_rate_limit", "Too many new relay sessions")
+		return
+	}
+	if len(s.byID) >= maximumWebSessions {
+		s.sessions.Unlock()
+		relayError(w, 503, "web_capacity", "Relay session capacity reached")
+		return
+	}
+	id, err := randomSessionID()
+	if err != nil {
+		s.sessions.Unlock()
+		relayError(w, 503, "web_unavailable", "Cannot create relay session")
+		return
+	}
+	bucket.tokens--
+	s.buckets[key] = bucket
+	ctx, cancel := context.WithCancel(s.ctx)
+	session := &webSession{id: id, ctx: ctx, cancel: cancel, lastUsed: now, lanes: make(map[string]*relayLane)}
+	s.byID[id] = session
+	s.sessions.Unlock()
+	s.setCookie(w, r, id, int(webSessionTTL.Seconds()))
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+func (s *WebServer) setCookie(w http.ResponseWriter, r *http.Request, value string, maxAge int) {
+	host := r.Host
+	if parsed, _, err := net.SplitHostPort(host); err == nil {
+		host = parsed
+	}
+	ip := net.ParseIP(host)
+	local := host == "localhost" || ip != nil && ip.IsLoopback()
+	http.SetCookie(w, &http.Cookie{Name: webSessionCookie, Value: value, Path: "/api/rta", HttpOnly: true, Secure: r.TLS != nil || !local, SameSite: http.SameSiteStrictMode, MaxAge: maxAge})
+}
+func (s *WebServer) lookupLocked(r *http.Request) *webSession {
+	cookie, err := r.Cookie(webSessionCookie)
+	if err != nil {
 		return nil
 	}
-	switch method {
-	case "TestProfile":
-		var request TestProfileRequest
-		if err := arg(0, &request); err != nil {
-			return nil, err
-		}
-		return app.TestProfile(request)
-	case "ListSalesAnalysisStores":
-		var request ProfileIDRequest
-		if err := arg(0, &request); err != nil {
-			return nil, err
-		}
-		return app.ListSalesAnalysisStores(request)
-	case "BuildSalesAnalysisWorkbook":
-		var request AnalysisWorkbookRequest
-		if err := arg(0, &request); err != nil {
-			return nil, err
-		}
-		return app.BuildSalesAnalysisWorkbook(request)
-	case "RunSalesAnalysis":
-		var request SalesAnalysisRequest
-		if err := arg(0, &request); err != nil {
-			return nil, err
-		}
-		return app.RunSalesAnalysis(request)
-	case "RetrySalesAnalysis":
-		var request OperationRequest
-		if err := arg(0, &request); err != nil {
-			return nil, err
-		}
-		return app.RetrySalesAnalysis(request)
-	case "GetSalesAnalysisItems":
-		var request SalesAnalysisItemsRequest
-		if err := arg(0, &request); err != nil {
-			return nil, err
-		}
-		return app.GetSalesAnalysisItems(request)
-	case "GetSalesAnalysisReportMemo":
-		var request SalesAnalysisReportMemoRequest
-		if err := arg(0, &request); err != nil {
-			return nil, err
-		}
-		return app.GetSalesAnalysisReportMemo(request)
-	case "GetSalesAnalysisReportGlyphs":
-		var request OperationRequest
-		if err := arg(0, &request); err != nil {
-			return nil, err
-		}
-		return app.GetSalesAnalysisReportGlyphs(request)
-	case "ClearSalesAnalysis":
-		var request OperationRequest
-		if err := arg(0, &request); err != nil {
-			return nil, err
-		}
-		return nil, app.ClearSalesAnalysis(request)
-	case "CancelSalesAnalysis":
-		var request OperationRequest
-		if err := arg(0, &request); err != nil {
-			return nil, err
-		}
-		return nil, app.CancelSalesAnalysis(request)
-	case "ListProfiles":
-		return app.ListProfiles()
-	case "ScanWorkbook":
-		var request ScanWorkbookRequest
-		if err := arg(0, &request); err != nil {
-			return nil, err
-		}
-		if err := session.confinePath(&request.InputPath); err != nil {
-			return nil, err
-		}
-		if request.MappingPath != "" {
-			if err := session.confinePath(&request.MappingPath); err != nil {
-				return nil, err
-			}
-		}
-		return app.ScanWorkbook(request)
-	case "Analyze":
-		var request AnalyzeRequest
-		if err := arg(0, &request); err != nil {
-			return nil, err
-		}
-		if err := session.confinePath(&request.InputPath); err != nil {
-			return nil, err
-		}
-		if request.MappingPath != "" {
-			if err := session.confinePath(&request.MappingPath); err != nil {
-				return nil, err
-			}
-		}
-		return app.Analyze(request)
-	case "RetryFailed":
-		var request OperationRequest
-		if err := arg(0, &request); err != nil {
-			return nil, err
-		}
-		return app.RetryFailed(request)
-	case "Apply":
-		var request ApplyRequest
-		if err := arg(0, &request); err != nil {
-			return nil, err
-		}
-		if err := session.confinePath(&request.InputPath); err != nil {
-			return nil, err
-		}
-		if err := session.confinePath(&request.OutputPath); err != nil {
-			return nil, err
-		}
-		return app.Apply(request)
-	case "Cancel":
-		var request OperationRequest
-		if err := arg(0, &request); err != nil {
-			return nil, err
-		}
-		return nil, app.Cancel(request)
-	case "SaveWorkbook":
-		var request SaveWorkbookRequest
-		if err := arg(0, &request); err != nil {
-			return nil, err
-		}
-		return session.suggestOutputPath(request)
-	default:
-		return nil, fmt.Errorf("unsupported web method %s", method)
+	session := s.byID[cookie.Value]
+	if session != nil {
+		session.lastUsed = time.Now()
 	}
+	return session
 }
-
-func (s *WebServer) handleEvents(w http.ResponseWriter, r *http.Request) {
-	session, err := s.ensureSession(w, r)
+func (s *WebServer) handleDeleteSession(w http.ResponseWriter, r *http.Request) {
+	s.sessions.Lock()
+	session := s.lookupLocked(r)
+	if session != nil {
+		delete(s.byID, session.id)
+		session.cancel()
+	}
+	s.sessions.Unlock()
+	if session != nil {
+		session.wg.Wait()
+	}
+	s.setCookie(w, r, "", -1)
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+func (s *WebServer) handleDeleteLane(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !rtasales.ValidRelayLane(id) {
+		relayError(w, 400, "web_request", "Invalid relay lane")
+		return
+	}
+	s.sessions.Lock()
+	session := s.lookupLocked(r)
+	var lane *relayLane
+	if session != nil {
+		lane = session.lanes[id]
+		if lane != nil {
+			delete(session.lanes, id)
+			lane.cancel()
+		}
+	}
+	s.sessions.Unlock()
+	if session == nil {
+		relayError(w, 401, "web_session_expired", "Relay session expired")
+		return
+	}
+	if lane != nil {
+		lane.wg.Wait()
+	}
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+func (s *WebServer) acquire(r *http.Request, id string) (*webSession, *relayLane, error) {
+	s.sessions.Lock()
+	defer s.sessions.Unlock()
+	s.reapLocked(time.Now())
+	session := s.lookupLocked(r)
+	if session == nil {
+		return nil, nil, errors.New("web_session_expired")
+	}
+	lane := session.lanes[id]
+	if lane == nil {
+		if len(session.lanes) >= maximumRelayLanes {
+			return nil, nil, errors.New("web_lane_capacity")
+		}
+		jar, err := cookiejar.New(&cookiejar.Options{PublicSuffixList: publicsuffix.List})
+		if err != nil {
+			return nil, nil, errors.New("web_unavailable")
+		}
+		ctx, cancel := context.WithCancel(session.ctx)
+		transport := s.UpstreamTransport
+		if transport == nil {
+			transport = http.DefaultTransport
+		}
+		lane = &relayLane{ctx: ctx, cancel: cancel, client: &http.Client{Jar: jar, Transport: transport, Timeout: 60 * time.Second, CheckRedirect: func(next *http.Request, via []*http.Request) error {
+			if len(via) >= 5 || !rtasales.RelayRedirectAllowed(next) {
+				return errors.New("RTA redirect is not allowed")
+			}
+			return nil
+		}}}
+		session.lanes[id] = lane
+	}
+	session.active++
+	session.wg.Add(1)
+	lane.wg.Add(1)
+	return session, lane, nil
+}
+func (s *WebServer) handleRelay(w http.ResponseWriter, r *http.Request) {
+	if !jsonContentType(r) {
+		relayError(w, 415, "web_request", "JSON request required")
+		return
+	}
+	// Authenticate before allocating a request body, and bound all concurrent
+	// decoders/forwarders. Queued browser queries remain cancellable and do not
+	// allocate their maximum-size JSON buffers while waiting.
+	s.sessions.Lock()
+	s.reapLocked(time.Now())
+	authenticated := s.lookupLocked(r)
+	s.sessions.Unlock()
+	if authenticated == nil {
+		relayError(w, 401, "web_session_expired", "Relay session expired")
+		return
+	}
+	select {
+	case s.requestSlots <- struct{}{}:
+		defer func() { <-s.requestSlots }()
+	case <-authenticated.ctx.Done():
+		relayError(w, 401, "web_session_expired", "Relay session expired")
+		return
+	case <-r.Context().Done():
+		return
+	}
+	stopReading := context.AfterFunc(authenticated.ctx, func() { _ = r.Body.Close() })
+	defer stopReading()
+	var envelope rtasales.RelayRequest
+	if err := decodeJSONBody(r, &envelope); err != nil {
+		relayError(w, 400, "web_request", "Invalid or oversized relay request")
+		return
+	}
+	if !rtasales.ValidRelayLane(envelope.Lane) {
+		relayError(w, 400, "web_request", "Invalid relay lane")
+		return
+	}
+	if _, err := rtasales.BuildRelayUpstream(r.Context(), envelope); err != nil {
+		relayError(w, 400, "web_request", err.Error())
+		return
+	}
+	session, lane, err := s.acquire(r, envelope.Lane)
 	if err != nil {
-		writeAPIError(w, http.StatusInternalServerError, err)
+		status := 503
+		if err.Error() == "web_session_expired" {
+			status = 401
+		}
+		relayError(w, status, err.Error(), "Relay session is unavailable")
 		return
 	}
-	flusher, ok := w.(http.Flusher)
-	if !ok {
-		writeAPIError(w, http.StatusInternalServerError, errors.New("streaming is unavailable"))
+	defer func() { s.sessions.Lock(); session.active--; s.sessions.Unlock(); lane.wg.Done(); session.wg.Done() }()
+	ctx, cancel := context.WithCancel(r.Context())
+	stop := context.AfterFunc(lane.ctx, cancel)
+	defer stop()
+	defer cancel()
+	request, err := rtasales.BuildRelayUpstream(ctx, envelope)
+	if err != nil {
+		relayError(w, 400, "web_request", "Invalid relay request")
 		return
 	}
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("Connection", "keep-alive")
-	w.WriteHeader(http.StatusOK)
-	flusher.Flush()
-
-	ch := session.hub.Subscribe()
-	defer session.hub.Unsubscribe(ch)
-	ctx := r.Context()
-	ticker := time.NewTicker(time.Minute)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			session.touch()
-			fmt.Fprintf(w, ": keepalive\n\n")
-			flusher.Flush()
-		case event, open := <-ch:
-			if !open {
-				return
-			}
-			session.touch()
-			payload, err := json.Marshal(event.Payload)
-			if err != nil {
-				continue
-			}
-			fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event.Name, payload)
-			flusher.Flush()
+	response, err := lane.client.Do(request)
+	if err != nil {
+		code := "web_upstream"
+		status := 502
+		if ctx.Err() != nil {
+			code = "cancelled"
+			status = 408
+		} else if network, ok := err.(net.Error); ok && network.Timeout() {
+			code = "web_timeout"
+			status = 504
+		}
+		relayError(w, status, code, "RTA connection failed")
+		return
+	}
+	defer response.Body.Close()
+	if response.ContentLength > maximumRelayResponse {
+		relayError(w, 502, "web_response_size", "RTA response exceeds size limit")
+		return
+	}
+	for _, key := range []string{"Content-Type", "Retry-After"} {
+		if value := response.Header.Get(key); value != "" {
+			w.Header().Set(key, value)
+		}
+	}
+	w.WriteHeader(response.StatusCode)
+	limited := &io.LimitedReader{R: response.Body, N: maximumRelayResponse}
+	if _, err := io.Copy(w, limited); err != nil {
+		return
+	}
+	if limited.N == 0 {
+		var extra [1]byte
+		if n, _ := response.Body.Read(extra[:]); n > 0 {
+			panic(http.ErrAbortHandler)
 		}
 	}
 }
-
 func (s *WebServer) handleStatic(w http.ResponseWriter, r *http.Request) {
-	if strings.TrimSpace(s.Static) == "" {
+	if strings.HasPrefix(r.URL.Path, "/api/") || (r.Method != http.MethodGet && r.Method != http.MethodHead) || strings.TrimSpace(s.Static) == "" {
 		http.NotFound(w, r)
 		return
 	}
@@ -453,309 +467,159 @@ func (s *WebServer) handleStatic(w http.ResponseWriter, r *http.Request) {
 	}
 	full := filepath.Join(root, filepath.FromSlash(strings.TrimPrefix(cleaned, "/")))
 	rel, err := filepath.Rel(root, full)
-	if err != nil || !filepath.IsLocal(rel) {
+	// Reject dot-prefixed names anywhere in the path, not just the base: a
+	// deploy root that happens to contain .git/ or .env would otherwise serve
+	// those files anonymously while only the bare directory 404s.
+	if err != nil || !filepath.IsLocal(rel) || hasDotSegment(rel) {
 		http.NotFound(w, r)
 		return
 	}
 	info, err := os.Stat(full)
 	if err != nil || info.IsDir() {
-		http.ServeFile(w, r, filepath.Join(root, "index.html"))
-		return
+		if path.Ext(cleaned) != "" {
+			http.NotFound(w, r)
+			return
+		}
+		full = filepath.Join(root, "index.html")
+	}
+	if strings.HasPrefix(cleaned, "/wasm/") {
+		// Runtime and WASM names are stable; revalidate them together after a
+		// deployment rather than pairing an old runtime with a new Go binary.
+		w.Header().Set("Cache-Control", "no-cache")
+	}
+	if cleaned == "/wasm/rta-browser.wasm" {
+		w.Header().Set("Vary", "Accept-Encoding")
+		w.Header().Set("Content-Type", "application/wasm")
+		if acceptsGzip(r.Header.Get("Accept-Encoding")) {
+			if compressed, err := os.Stat(full + ".gz"); err == nil && compressed.Mode().IsRegular() {
+				full += ".gz"
+				w.Header().Set("Content-Encoding", "gzip")
+			}
+		}
 	}
 	http.ServeFile(w, r, full)
 }
 
-func (s *WebServer) ensureSession(w http.ResponseWriter, r *http.Request) (*webSession, error) {
-	s.touchReap()
-	if cookie, err := r.Cookie(webSessionCookie); err == nil {
-		s.sessions.Lock()
-		session := s.byID[cookie.Value]
-		if session != nil {
-			session.touch()
-			s.sessions.Unlock()
-			writeSessionCookie(w, r, session.id)
-			return session, nil
-		}
-		s.sessions.Unlock()
-	}
-	session, err := s.newSession()
-	if err != nil {
-		return nil, err
-	}
-	writeSessionCookie(w, r, session.id)
-	return session, nil
-}
-
-func writeSessionCookie(w http.ResponseWriter, r *http.Request, id string) {
-	http.SetCookie(w, &http.Cookie{
-		Name:     webSessionCookie,
-		Value:    id,
-		Path:     "/",
-		HttpOnly: true,
-		Secure:   r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https",
-		SameSite: http.SameSiteLaxMode,
-		MaxAge:   int(webSessionTTL.Seconds()),
-	})
-}
-
-func (session *webSession) touch() {
-	if session == nil {
-		return
-	}
-	session.mu.Lock()
-	session.lastUsed = time.Now()
-	session.mu.Unlock()
-}
-
-func (s *WebServer) newSession() (*webSession, error) {
-	id, err := randomSessionID()
-	if err != nil {
-		return nil, err
-	}
-	dir, err := os.MkdirTemp("", "rta-web-")
-	if err != nil {
-		return nil, err
-	}
-	hub := newSSEHub()
-	app, err := newWebApp(s.Clients, hub)
-	if err != nil {
-		_ = os.RemoveAll(dir)
-		return nil, err
-	}
-	session := &webSession{id: id, app: app, hub: hub, dir: dir, lastUsed: time.Now()}
-	s.sessions.Lock()
-	s.byID[id] = session
-	s.sessions.Unlock()
-	return session, nil
-}
-
-func sanitizeWebUploadName(name string) (string, error) {
-	name = filepath.Base(strings.TrimSpace(name))
-	name = strings.Trim(name, " .")
-	if name == "" || name == "." || name == ".." {
-		return "", errors.New("file name is required")
-	}
-	var builder strings.Builder
-	for _, character := range name {
-		switch {
-		case character >= 'a' && character <= 'z', character >= 'A' && character <= 'Z', character >= '0' && character <= '9', character == '.', character == '-', character == '_':
-			builder.WriteRune(character)
-		default:
-			builder.WriteByte('_')
+// hasDotSegment reports whether any path component starts with a dot, so a
+// deploy root containing .git/, .env or similar can never be served.
+func hasDotSegment(relative string) bool {
+	for _, segment := range strings.Split(filepath.ToSlash(relative), "/") {
+		if strings.HasPrefix(segment, ".") {
+			return true
 		}
 	}
-	name = strings.Trim(builder.String(), ".")
-	if name == "" {
-		return "", errors.New("file name is required")
-	}
-	ext := strings.ToLower(filepath.Ext(name))
-	if ext != ".xlsx" && ext != ".json" && ext != ".csv" {
-		return "", errors.New("only .xlsx, .json, or .csv uploads are allowed")
-	}
-	return name, nil
+	return false
 }
 
-func attachmentDisposition(filename string) string {
-	return mime.FormatMediaType("attachment", map[string]string{"filename": filepath.Base(filename)})
-}
-
-func (session *webSession) confinePath(value *string) error {
-	if value == nil || strings.TrimSpace(*value) == "" {
-		return nil
-	}
-	absolute, err := filepath.Abs(strings.TrimSpace(*value))
-	if err != nil {
-		return err
-	}
-	if err := session.ensureInside(absolute); err != nil {
-		return err
-	}
-	*value = absolute
-	return nil
-}
-
-func (session *webSession) ensureInside(target string) error {
-	root, err := filepath.Abs(session.dir)
-	if err != nil {
-		return err
-	}
-	absolute, err := filepath.Abs(target)
-	if err != nil {
-		return err
-	}
-	rel, err := filepath.Rel(root, absolute)
-	if err != nil || rel == ".." || (rel != "." && !filepath.IsLocal(rel)) {
-		return errors.New("path is outside the web session")
-	}
-	return nil
-}
-
-func (session *webSession) suggestOutputPath(request SaveWorkbookRequest) (string, error) {
-	inputPath, err := existingWorkbookPath(request.InputPath)
-	if err != nil {
-		return "", err
-	}
-	if err := session.ensureInside(inputPath); err != nil {
-		return "", err
-	}
-	fromText, toText := strings.TrimSpace(request.From), strings.TrimSpace(request.To)
-	if fromText == "" {
-		fromText = strings.TrimSpace(request.Date)
-	}
-	if fromText == "" {
-		fromText = time.Now().Format("2006-01-02")
-	}
-	if toText == "" {
-		toText = fromText
-	}
-	name := strings.TrimSuffix(filepath.Base(inputPath), filepath.Ext(inputPath)) + "_filled_" + strings.ReplaceAll(fromText, "-", "")
-	if toText != fromText {
-		name += "-" + strings.ReplaceAll(toText, "-", "")
-	}
-	return filepath.Join(session.dir, name+".xlsx"), nil
-}
-
-func newWebApp(clients clientFactory, events eventSink) (*App, error) {
-	if clients == nil {
-		clients = rtaClientFactory{}
-	}
-	app, err := newApp(appDependencies{
-		profiles:    &memoryProfileRepository{},
-		mancodes:    &memoryManCodeRepository{},
-		credentials: securestore.NewMemoryCredentialStore(),
-		cookies:     newMemoryProfileCookies(),
-		clients:     clients,
-		engine:      newXLSXEngine(),
-		dialogs:     wailsDialogService{},
-		events:      events,
-		runtime:     nativeRuntimeChecker{},
-	})
-	if err != nil {
-		return nil, err
-	}
-	Start(app, context.Background())
-	app.querySessions = make(map[string]querySessionPool)
-	return app, nil
-}
-
-func (session *webSession) discard() {
-	if session == nil {
-		return
-	}
-	if session.hub != nil {
-		session.hub.Close()
-		session.hub = nil
-	}
-	if session.app != nil {
-		if store, ok := session.app.credentials.(*securestore.MemoryCredentialStore); ok {
-			store.Clear()
+func acceptsGzip(value string) bool {
+	for _, entry := range strings.Split(value, ",") {
+		parts := strings.Split(entry, ";")
+		if !strings.EqualFold(strings.TrimSpace(parts[0]), "gzip") {
+			continue
 		}
-		session.app = nil
+		quality := 1.0
+		for _, parameter := range parts[1:] {
+			key, value, found := strings.Cut(strings.TrimSpace(parameter), "=")
+			if found && strings.EqualFold(key, "q") {
+				parsed, err := strconv.ParseFloat(value, 64)
+				if err != nil {
+					quality = 0
+				} else {
+					quality = parsed
+				}
+			}
+		}
+		return quality > 0 && quality <= 1
 	}
-	if session.dir != "" {
-		_ = os.RemoveAll(session.dir)
-		session.dir = ""
+	return false
+}
+
+// evictOldestBucketLocked frees one creation-bucket slot. Callers hold s.sessions.
+func (s *WebServer) evictOldestBucketLocked() {
+	var oldestKey string
+	var oldest time.Time
+	for key, bucket := range s.buckets {
+		if oldestKey == "" || bucket.updated.Before(oldest) {
+			oldestKey, oldest = key, bucket.updated
+		}
+	}
+	if oldestKey != "" {
+		delete(s.buckets, oldestKey)
 	}
 }
 
-func (s *WebServer) reapLoop() {
-	ticker := time.NewTicker(10 * time.Minute)
-	defer ticker.Stop()
-	for range ticker.C {
-		s.touchReap()
-	}
-}
-
-func (s *WebServer) touchReap() {
-	cutoff := time.Now().Add(-webSessionTTL)
-	s.sessions.Lock()
-	defer s.sessions.Unlock()
+func (s *WebServer) reapLocked(now time.Time) {
 	for id, session := range s.byID {
-		session.mu.Lock()
-		idle := session.lastUsed.Before(cutoff)
-		session.mu.Unlock()
-		if idle {
+		if session.active == 0 && now.Sub(session.lastUsed) >= webSessionTTL {
 			delete(s.byID, id)
-			session.discard()
+			session.cancel()
+		}
+	}
+	for key, bucket := range s.buckets {
+		if now.Sub(bucket.updated) > time.Hour {
+			delete(s.buckets, key)
 		}
 	}
 }
-
+func (s *WebServer) reapLoop() {
+	ticker := time.NewTicker(time.Minute)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-s.ctx.Done():
+			return
+		case now := <-ticker.C:
+			s.sessions.Lock()
+			s.reapLocked(now)
+			s.sessions.Unlock()
+		}
+	}
+}
+func (s *WebServer) Close() error {
+	s.sessions.Lock()
+	s.closed = true
+	s.cancel()
+	closing := s.byID
+	s.byID = make(map[string]*webSession)
+	for _, session := range closing {
+		session.cancel()
+	}
+	s.sessions.Unlock()
+	for _, session := range closing {
+		session.wg.Wait()
+	}
+	return nil
+}
 func randomSessionID() (string, error) {
-	var raw [16]byte
+	var raw [32]byte
 	if _, err := rand.Read(raw[:]); err != nil {
 		return "", err
 	}
 	return hex.EncodeToString(raw[:]), nil
 }
-
 func decodeJSONBody(r *http.Request, dest any) error {
 	defer r.Body.Close()
-	limited := io.LimitReader(r.Body, maximumWebRPCBody+1)
-	data, err := io.ReadAll(limited)
-	if err != nil {
-		return err
+	data, err := io.ReadAll(io.LimitReader(r.Body, maximumWebRPCBody+1))
+	if err != nil || len(data) > maximumWebRPCBody {
+		return errors.New("request exceeds size limit")
 	}
-	if len(data) > maximumWebRPCBody {
-		return errors.New("request body is too large")
+	decoder := json.NewDecoder(strings.NewReader(string(data)))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(dest); err != nil {
+		return errors.New("invalid relay request")
 	}
-	if err := json.Unmarshal(data, dest); err != nil {
-		return fmt.Errorf("decode request: %w", err)
+	if decoder.Decode(new(any)) != io.EOF {
+		return errors.New("invalid relay request")
 	}
 	return nil
 }
-
 func writeJSON(w http.ResponseWriter, status int, payload any) {
 	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(payload)
 }
-
-func writeAPIError(w http.ResponseWriter, status int, err error) {
-	writeJSON(w, status, map[string]any{
-		"error": map[string]any{
-			"code":    webErrorCode(err),
-			"message": err.Error(),
-		},
-	})
-}
-
-func webErrorCode(err error) string {
-	if err == nil {
-		return "backend_error"
-	}
-	if errors.Is(err, context.Canceled) {
-		return "cancelled"
-	}
-	if errors.Is(err, ErrSalesAnalysisExpired) {
-		return "analysis_expired"
-	}
-	var auth *rtasales.AuthError
-	if errors.As(err, &auth) {
-		return "rta_auth"
-	}
-	var network net.Error
-	if errors.Is(err, context.DeadlineExceeded) || errors.As(err, &network) && network.Timeout() {
-		return "web_timeout"
-	}
-	var upstream *rtasales.UpstreamError
-	if errors.As(err, &upstream) {
-		if upstream.StatusCode == http.StatusTooManyRequests {
-			return "rta_rate_limit"
-		}
-		return "rta_upstream"
-	}
-	message := strings.ToLower(err.Error())
-	switch {
-	case strings.Contains(message, "already running"), strings.Contains(message, "operation is running"):
-		return "operation_busy"
-	case strings.Contains(message, "cancelled"):
-		return "cancelled"
-	case strings.Contains(message, "credential"):
-		return "credentials_required"
-	case strings.Contains(message, "does not exist"), strings.Contains(message, "not found"):
-		return "profile_not_found"
-	default:
-		return "backend_error"
-	}
+func relayError(w http.ResponseWriter, status int, code, message string) {
+	w.Header().Set("X-RTA-Relay-Error", code)
+	writeJSON(w, status, map[string]any{"error": map[string]string{"code": code, "message": message}})
 }

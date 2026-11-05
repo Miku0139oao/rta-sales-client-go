@@ -69,7 +69,7 @@ Get-Content .\SHA256SUMS.txt
 
 ## 在自己的 Go 程式裡怎麼叫
 
-Go 1.25 以上：
+Go 1.26.10 以上：
 
 ```bash
 go get github.com/Miku0139oao/rta-sales-client-go@latest
@@ -141,7 +141,7 @@ go test ./rtasales/
 
 要裝的：
 
-- Go 1.25 或更新（CI 使用 1.25.13，govulncheck 才不會掃到已修的標準庫漏洞）
+- Go 1.26.10 或更新（CI 使用 1.26.10，govulncheck 才不會掃到已修的標準庫漏洞）
 - [Bun 1.3.14](https://bun.sh)（frontend 指定 Bun，別改用 npm）
 - Git、PowerShell
 - 本機要有 WebView2（Windows 10/11 通常已隨 Edge 安裝），不然視窗開不起來

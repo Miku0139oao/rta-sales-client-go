@@ -71,7 +71,7 @@ Get-Content .\SHA256SUMS.txt
 
 ## Using the library
 
-Go 1.25 or newer:
+Go 1.26.10 or newer:
 
 ```bash
 go get github.com/Miku0139oao/rta-sales-client-go@latest
@@ -143,7 +143,7 @@ Desktop work is Windows-only. Library tests also run on the Linux CI runners.
 
 Install:
 
-- Go 1.25+ (CI installs 1.25.13 so govulncheck matches a patched standard library)
+- Go 1.26.10+ (CI pins 1.26.10 so govulncheck matches a patched standard library)
 - [Bun 1.3.14](https://bun.sh) — the frontend is pinned to Bun, not npm
 - Git and PowerShell
 - WebView2 (normally installed with Edge on Windows 10/11), or the desktop window will not start

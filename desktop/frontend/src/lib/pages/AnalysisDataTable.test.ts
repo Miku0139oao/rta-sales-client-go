@@ -66,3 +66,15 @@ it('keeps 200k rows bounded in the DOM, exposes search and preserves complete ex
   const filtered = filterAnalysisTable(table, '199999');
   expect(workbookSnapshot([filtered], [], 'test.xlsx').sheets[0]?.rows).toEqual([['199999']]);
 });
+
+it('keeps column preferences across languages and resets them for a different column schema', async () => {
+ localStorage.clear(); const original:AnalysisTable={id:'preference',name:'Preference',columns:[{id:'product',label:'Product',format:'text'},{id:'sales',label:'Sales',format:'money'}],rows:[{cells:['A',10]}]};
+ const props={table:original,t:translator('en'),locale:'en',onSort:vi.fn()};
+ let view=render(AnalysisDataTable,{props});
+ await fireEvent.click(screen.getByRole('checkbox',{name:'Sales'}));
+ cleanup();
+ view=render(AnalysisDataTable,{props:{...props,locale:'zh-TW',t:translator('zh-TW'),table:{...original,columns:[{id:'product',label:'商品',format:'text'},{id:'sales',label:'銷售額',format:'money'}]}}});
+ expect(screen.getByRole('checkbox',{name:'銷售額'})).not.toBeChecked();
+ await view.rerender({...props,table:{...original,columns:[{id:'brand',label:'Brand',format:'text'},{id:'returns',label:'Returns',format:'money'}]}});
+ expect(screen.getByRole('checkbox',{name:'Returns'})).toBeChecked();localStorage.clear();
+});

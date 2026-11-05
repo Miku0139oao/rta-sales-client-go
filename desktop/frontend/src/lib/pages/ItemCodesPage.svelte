@@ -1,4 +1,6 @@
 <script lang="ts">
+  import ErrorText from '../ErrorText.svelte';
+  import SubmitBridge from '../SubmitBridge.svelte';
   import { onMount } from 'svelte';
   import { backend } from '../backend';
   import { errorMessage, type Translator } from '../i18n';
@@ -283,11 +285,11 @@
     </div>
     <div class="itemcode-heading-actions">
       <md-outlined-button onclick={exportCatalog} disabled={pageBusy}>
-        <span class="material-symbols-rounded" slot="icon">upload</span>
+        <span class="material-symbols-rounded" slot="icon">download</span>
         {transferKind === 'export' ? t('itemcodes.exporting') : t('itemcodes.export')}
       </md-outlined-button>
       <md-outlined-button onclick={openImport} disabled={pageBusy}>
-        <span class="material-symbols-rounded" slot="icon">download</span>
+        <span class="material-symbols-rounded" slot="icon">upload</span>
         {transferKind === 'import' ? t('itemcodes.importing') : t('itemcodes.import')}
       </md-outlined-button>
       <md-filled-button onclick={openCreate} disabled={pageBusy}>
@@ -306,7 +308,7 @@
   {#if error}
     <div class="notice error-notice" role="alert">
       <span class="material-symbols-rounded" aria-hidden="true">error</span>
-      <div><strong>{t('error.title')}</strong><p>{error}</p></div>
+      <div><strong>{t('error.title')}</strong><div><ErrorText message={error} {t} /></div></div>
     </div>
   {/if}
 
@@ -405,7 +407,7 @@
                   ></textarea>
                   <small class="field-hint">{t('itemcodes.pasteHint')}</small>
                 </div>
-                <md-filled-tonal-button type="submit" disabled={pageBusy || !splitManCodes(pasteDrafts[group.id] ?? '').length} onclick={() => void addCodes(group)}>
+                <md-filled-tonal-button type="submit" disabled={pageBusy || !splitManCodes(pasteDrafts[group.id] ?? '').length}>
                   {codesBusyId === group.id ? t('itemcodes.addingCodes') : t('itemcodes.addCodes')}
                 </md-filled-tonal-button>
               </form>
@@ -426,7 +428,8 @@
       <md-icon-button aria-label={t('common.close')} onclick={closeEditor} disabled={saving}><span class="material-symbols-rounded">close</span></md-icon-button>
     </div>
     <form onsubmit={(event) => { event.preventDefault(); void saveGroup(); }}>
-      {#if dialogError}<div class="dialog-error" role="alert">{dialogError}</div>{/if}
+      <SubmitBridge />
+      {#if dialogError}<div class="dialog-error" role="alert"><ErrorText message={dialogError} {t} /></div>{/if}
       <div class="field-group">
         <label for="itemcodes-group-name">{t('itemcodes.groupName')}</label>
         <input id="itemcodes-group-name" bind:value={groupName} disabled={saving} autocomplete="off" data-autofocus aria-invalid={Boolean(nameError)} aria-describedby={nameError ? 'itemcodes-group-name-error' : undefined} />
@@ -434,7 +437,7 @@
       </div>
       <div class="dialog-actions">
         <md-text-button type="button" onclick={closeEditor} disabled={saving}>{t('common.cancel')}</md-text-button>
-        <md-filled-button type="submit" onclick={saveGroup} disabled={saving}>{saving ? t('common.saving') : t('common.save')}</md-filled-button>
+        <md-filled-button type="submit" disabled={saving}>{saving ? t('common.saving') : t('common.save')}</md-filled-button>
       </div>
     </form>
   </dialog>
@@ -443,12 +446,13 @@
 {#if importingConfirm}
   <dialog use:modal={{ busy: Boolean(transferKind), onClose: closeImport }} class="app-dialog compact-dialog" aria-modal="true" aria-labelledby="itemcodes-import-title" aria-describedby="itemcodes-import-body">
     <form class="confirmation-form" onsubmit={(event) => { event.preventDefault(); void importCatalog(); }}>
+      <SubmitBridge />
       <div class="dialog-symbol danger-symbol"><span class="material-symbols-rounded" aria-hidden="true">download</span></div>
       <h2 id="itemcodes-import-title">{t('itemcodes.importTitle')}</h2>
       <p id="itemcodes-import-body">{t('itemcodes.importBody')}</p>
       <div class="dialog-actions">
         <md-text-button type="button" onclick={closeImport} disabled={pageBusy}>{t('common.cancel')}</md-text-button>
-        <md-filled-button type="submit" class="danger-button" onclick={importCatalog} disabled={pageBusy} data-autofocus>{t('itemcodes.importConfirm')}</md-filled-button>
+        <md-filled-button type="submit" class="danger-button" disabled={pageBusy} data-autofocus>{t('itemcodes.importConfirm')}</md-filled-button>
       </div>
     </form>
   </dialog>
@@ -457,13 +461,14 @@
 {#if deleting}
   <dialog use:modal={{ busy: deletingBusy, onClose: closeDelete }} class="app-dialog compact-dialog" aria-modal="true" aria-labelledby="itemcodes-delete-title" aria-describedby="itemcodes-delete-body">
     <form class="confirmation-form" onsubmit={(event) => { event.preventDefault(); void removeGroup(); }}>
+      <SubmitBridge />
       <div class="dialog-symbol danger-symbol"><span class="material-symbols-rounded" aria-hidden="true">delete_forever</span></div>
       <h2 id="itemcodes-delete-title">{t('itemcodes.deleteTitle')}</h2>
       <p id="itemcodes-delete-body">{t('itemcodes.deleteBody', { name: deleting.name })}</p>
-      {#if dialogError}<div class="dialog-error" role="alert">{dialogError}</div>{/if}
+      {#if dialogError}<div class="dialog-error" role="alert"><ErrorText message={dialogError} {t} /></div>{/if}
       <div class="dialog-actions">
         <md-text-button type="button" onclick={closeDelete} disabled={deletingBusy}>{t('common.cancel')}</md-text-button>
-        <md-filled-button type="submit" class="danger-button" onclick={removeGroup} disabled={deletingBusy} data-autofocus>{deletingBusy ? t('common.deleting') : t('common.delete')}</md-filled-button>
+        <md-filled-button type="submit" class="danger-button" disabled={deletingBusy} data-autofocus>{deletingBusy ? t('common.deleting') : t('common.delete')}</md-filled-button>
       </div>
     </form>
   </dialog>

@@ -17,8 +17,13 @@ import (
 )
 
 const (
-	DefaultSheetName  = "Dairly"
-	defaultMaxQueries = 25
+	// maximumWorkbookBytes rejects oversized archives before the zip/XML parser
+	// expands them. maximumWorkbookRows bounds worksheet dimensions that a
+	// crafted workbook could otherwise use to force an expensive scan.
+	maximumWorkbookBytes = 128 << 20
+	maximumWorkbookRows  = 200000
+	DefaultSheetName     = "Dairly"
+	defaultMaxQueries    = 25
 	// DefaultMaxJobs bounds a normal multi-day analysis while still allowing a
 	// full workbook month to be processed without per-run tuning.
 	DefaultMaxJobs = 2000
@@ -198,25 +203,45 @@ func normalizeAllowedStoreIDs(values []string) (map[string]struct{}, error) {
 	return result, nil
 }
 
-func usedRangeLastRow(book *excelize.File, sheet string) (int, error) {
+func usedRangeLastRowContext(ctx context.Context, book *excelize.File, sheet string, maxRows int) (int, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
 	dimension, err := book.GetSheetDimension(sheet)
 	if err != nil {
 		return 0, fmt.Errorf("read worksheet dimension: %w", err)
 	}
-	parts := strings.Split(dimension, ":")
-	last := parts[len(parts)-1]
-	_, row, err := excelize.CellNameToCoordinates(last)
-	if err != nil {
-		return 0, fmt.Errorf("parse worksheet dimension: %w", err)
+	row := 0
+	if dimension != "" {
+		parts := strings.Split(dimension, ":")
+		last := parts[len(parts)-1]
+		_, row, err = excelize.CellNameToCoordinates(last)
+		if err != nil {
+			return 0, fmt.Errorf("parse worksheet dimension: %w", err)
+		}
 	}
-	rows, err := book.GetRows(sheet, excelize.Options{RawCellValue: true})
+	if row > maxRows {
+		return 0, fmt.Errorf("worksheet covers more than %d rows", maxRows)
+	}
+	rows, err := book.Rows(sheet)
 	if err != nil {
 		return 0, fmt.Errorf("read worksheet rows: %w", err)
 	}
-	if len(rows) > row {
-		row = len(rows)
+	defer func() { _ = rows.Close() }()
+	count := 0
+	for rows.Next() {
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
+		count++
+		if count > maxRows {
+			return 0, fmt.Errorf("worksheet covers more than %d rows", maxRows)
+		}
 	}
-	return row, nil
+	if err := rows.Error(); err != nil {
+		return 0, fmt.Errorf("read worksheet rows: %w", err)
+	}
+	return max(row, count), nil
 }
 
 func rawCell(book *excelize.File, sheet, column string, row int) (string, error) {
