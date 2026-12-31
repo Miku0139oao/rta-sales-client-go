@@ -172,12 +172,14 @@ func TestWebRelayRateLimitAndOrigin(t *testing.T) {
 	relay := NewWebServer()
 	defer relay.Close()
 	handler := relay.Handler()
-	// Pin the bucket to zero tokens so timing cannot refill it mid-test: the
-	// limit itself, not the refill rate, is what this asserts.
+	// Solve first, then pin the bucket to zero tokens immediately before the
+	// request: the limit itself, not the refill rate, is what this asserts,
+	// and solving the puzzle can take several seconds under -race on CI.
+	body := powBodyFor(t, handler)
 	relay.sessions.Lock()
 	relay.buckets["192.0.2.1"] = creationBucket{tokens: 0, updated: time.Now()}
 	relay.sessions.Unlock()
-	request := httptest.NewRequest("POST", "http://localhost/api/rta/session", strings.NewReader(powBodyFor(t, handler)))
+	request := httptest.NewRequest("POST", "http://localhost/api/rta/session", strings.NewReader(body))
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("X-Forwarded-For", "203.0.113.7")
 	request.RemoteAddr = "192.0.2.1:1234"
