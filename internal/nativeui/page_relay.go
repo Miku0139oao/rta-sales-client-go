@@ -17,6 +17,7 @@ import (
 
 func (s *State) renderRelayPage(c *ui.Context, theme *ui.Theme) {
 	running, listen, stats, lastErr := s.relayStatus()
+	check := s.remoteRelayCheckStatus()
 
 	ui.Scroll(c).Fill().Padding(16).Children(func() {
 		ui.Column(c).MaxWidth(820).FillWidth().Gap(14).Children(func() {
@@ -129,7 +130,7 @@ func (s *State) renderRelayPage(c *ui.Context, theme *ui.Theme) {
 					if ui.Button(c, s.tr("套用並儲存", "Apply & Save")).Clicked() {
 						s.applyRelayClientConfig()
 					}
-					if s.relayCheckBusy {
+					if check.Busy {
 						ui.Spinner(c)
 					} else {
 						if ui.PrimaryButton(c, s.tr("測試連線", "Test Health")).Clicked() {
@@ -140,15 +141,15 @@ func (s *State) renderRelayPage(c *ui.Context, theme *ui.Theme) {
 				if s.relayClientApplied != "" {
 					ui.Text(c, fmt.Sprintf("%s %s", s.tr("目前生效：", "Active route:"), s.relayClientApplied)).FontSize(12).TextColor(theme.Accent)
 				}
-				if s.relayCheckErr != "" {
-					noticeBanner(c, theme, theme.Danger, s.relayCheckErr)
+				if check.Err != "" {
+					noticeBanner(c, theme, theme.Danger, check.Err)
 				}
-				if s.relayCheckHasRes {
+				if check.HasRes {
 					color := theme.Success
-					if !s.relayCheckOK {
+					if !check.OK {
 						color = theme.Warning
 					}
-					noticeBanner(c, theme, color, s.relayCheckSummary)
+					noticeBanner(c, theme, color, check.Summary)
 				}
 			}).FillWidth()
 		})
@@ -288,19 +289,23 @@ func (s *State) applyRelayClientConfig() {
 			s.settings.RelayRemoteURL = clean
 		}
 		s.persistSettings()
-		s.relayCheckErr = ""
+		s.setRelayCheck(func() { s.relayCheckErr = "" })
 		s.toast(s.tr("已切換回直連 RTA", "Switched back to direct RTA"))
 		return
 	}
 	clean, err := desktop.ValidateRelayURL(s.relayRemoteInput)
 	if err != nil || clean == "" {
-		s.relayCheckErr = s.tr("請輸入有效的 Relay URL（http:// 或 https://）", "Enter a valid Relay URL (http:// or https://)")
-		s.relayCheckHasRes = false
+		s.setRelayCheck(func() {
+			s.relayCheckErr = s.tr("請輸入有效的 Relay URL（http:// 或 https://）", "Enter a valid Relay URL (http:// or https://)")
+			s.relayCheckHasRes = false
+		})
 		return
 	}
 	if err := desktop.SetRelayURL(s.app, clean); err != nil {
-		s.relayCheckErr = err.Error()
-		s.relayCheckHasRes = false
+		s.setRelayCheck(func() {
+			s.relayCheckErr = err.Error()
+			s.relayCheckHasRes = false
+		})
 		return
 	}
 	s.relayRemoteInput = clean
@@ -308,7 +313,7 @@ func (s *State) applyRelayClientConfig() {
 	s.settings.RelayRemoteURL = clean
 	s.settings.RelayClientEnabled = true
 	s.persistSettings()
-	s.relayCheckErr = ""
+	s.setRelayCheck(func() { s.relayCheckErr = "" })
 	s.toast(s.tr("已啟用 Relay 連線：", "Relay routing enabled: ") + clean)
 }
 
@@ -316,14 +321,18 @@ func (s *State) applyRelayClientConfig() {
 func (s *State) CheckRemoteRelay(rawURL string) {
 	clean, err := validateRelayOriginURL(rawURL)
 	if err != nil {
-		s.relayCheckErr = err.Error()
-		s.relayCheckHasRes = false
+		s.setRelayCheck(func() {
+			s.relayCheckErr = err.Error()
+			s.relayCheckHasRes = false
+		})
 		return
 	}
 	s.relayRemoteInput = clean
-	s.relayCheckBusy = true
-	s.relayCheckErr = ""
-	s.relayCheckHasRes = false
+	s.setRelayCheck(func() {
+		s.relayCheckBusy = true
+		s.relayCheckErr = ""
+		s.relayCheckHasRes = false
+	})
 
 	s.runAsync(func() {
 		start := time.Now()
@@ -331,7 +340,7 @@ func (s *State) CheckRemoteRelay(rawURL string) {
 		defer cancel()
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, clean+"/api/health", nil)
 		if err != nil {
-			s.update(func() {
+			s.queueRelayCheck(func() {
 				s.relayCheckBusy = false
 				s.relayCheckErr = err.Error()
 			})
@@ -340,7 +349,7 @@ func (s *State) CheckRemoteRelay(rawURL string) {
 		resp, err := http.DefaultClient.Do(req)
 		elapsed := time.Since(start).Milliseconds()
 		if err != nil {
-			s.update(func() {
+			s.queueRelayCheck(func() {
 				s.relayCheckBusy = false
 				s.relayCheckErr = fmt.Sprintf("%s (%dms): %v", s.tr("連線失敗", "Connection failed"), elapsed, err)
 			})
@@ -352,7 +361,7 @@ func (s *State) CheckRemoteRelay(rawURL string) {
 		}
 		_ = json.NewDecoder(resp.Body).Decode(&body)
 		ok := resp.StatusCode == http.StatusOK && body.OK
-		s.update(func() {
+		s.queueRelayCheck(func() {
 			s.relayCheckBusy = false
 			s.relayCheckHasRes = true
 			s.relayCheckOK = ok

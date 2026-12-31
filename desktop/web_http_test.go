@@ -137,6 +137,10 @@ func TestWebRelayCookieLanesAndSessionIsolation(t *testing.T) {
 func TestWebRelayAtomicSessionCapacity(t *testing.T) {
 	relay := NewWebServer()
 	defer relay.Close()
+	// Capacity accounting is what this test asserts. Keep the puzzle cheap:
+	// 100 concurrent 22-bit solves under -race on a 2-core CI runner can
+	// outlive the 2-minute challenge TTL and turn valid requests into 400s.
+	relay.pow = newPOWStore(8)
 	handler := relay.Handler()
 	var successes atomic.Int32
 	var wait sync.WaitGroup

@@ -16,7 +16,7 @@ permissions:
 # Keep this pin in lockstep with the go/toolchain directive in go.mod.
 # Earlier 1.26/1.27 patch releases carry stdlib CVEs; do not drop back.
 env:
-  GO_VERSION: "1.27.3"
+  GO_VERSION: "1.27.5"
 
 jobs:
   test:

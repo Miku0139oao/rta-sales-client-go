@@ -138,15 +138,17 @@ func TestLocalRelayStartHealthAndStop(t *testing.T) {
 
 	st.CheckRemoteRelay("http://" + listen)
 	deadline := time.Now().Add(3 * time.Second)
+	check := st.remoteRelayCheckStatus()
 	for time.Now().Before(deadline) {
-		if !st.relayCheckBusy {
+		check = st.remoteRelayCheckStatus()
+		if !check.Busy {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if !st.relayCheckHasRes || !st.relayCheckOK {
+	if !check.HasRes || !check.OK {
 		t.Fatalf("expected remote health check OK, got hasRes=%t ok=%t summary=%q err=%q",
-			st.relayCheckHasRes, st.relayCheckOK, st.relayCheckSummary, st.relayCheckErr)
+			check.HasRes, check.OK, check.Summary, check.Err)
 	}
 
 	st.StopRelay()

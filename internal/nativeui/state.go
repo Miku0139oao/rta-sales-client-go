@@ -158,6 +158,7 @@ type State struct {
 	relayCheckHasRes   bool
 	relayCheckSummary  string
 	relayCheckErr      string
+	relayCheckMu       sync.Mutex
 	relayMu            sync.Mutex
 	relayServer        *desktop.WebServer
 	relayHTTP          *http.Server
@@ -327,6 +328,46 @@ func (s *State) update(fn func()) {
 		return
 	}
 	fn()
+}
+
+// remoteRelayCheckStatus is a consistent snapshot of the remote Relay health
+// check state shared between the UI and the background probe goroutine.
+type remoteRelayCheckStatus struct {
+	Busy    bool
+	HasRes  bool
+	OK      bool
+	Summary string
+	Err     string
+}
+
+// setRelayCheck mutates the remote Relay health-check state under relayCheckMu.
+func (s *State) setRelayCheck(fn func()) {
+	s.relayCheckMu.Lock()
+	defer s.relayCheckMu.Unlock()
+	fn()
+}
+
+// queueRelayCheck applies fn to the health-check state: on the UI thread when
+// a window is attached, or under relayCheckMu directly in headless hosts.
+func (s *State) queueRelayCheck(fn func()) {
+	s.update(func() {
+		s.relayCheckMu.Lock()
+		defer s.relayCheckMu.Unlock()
+		fn()
+	})
+}
+
+// remoteRelayCheckStatus returns a race-safe snapshot of the health-check state.
+func (s *State) remoteRelayCheckStatus() remoteRelayCheckStatus {
+	s.relayCheckMu.Lock()
+	defer s.relayCheckMu.Unlock()
+	return remoteRelayCheckStatus{
+		Busy:    s.relayCheckBusy,
+		HasRes:  s.relayCheckHasRes,
+		OK:      s.relayCheckOK,
+		Summary: s.relayCheckSummary,
+		Err:     s.relayCheckErr,
+	}
 }
 
 func (s *State) runAsync(fn func()) {
