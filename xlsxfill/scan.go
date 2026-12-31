@@ -40,6 +40,19 @@ func ScanWorkbookContext(ctx context.Context, inputPath, sheetName string, from,
 	if inputPath == "" {
 		return scan, &rtasales.InputError{Field: "InputPath", Message: "is required"}
 	}
+	book, err := openWorkbookPath(ctx, inputPath, DesktopWorkbookLimits())
+	if err != nil {
+		return scan, fmt.Errorf("open workbook: %w", err)
+	}
+	defer func() { _ = book.Close() }()
+	return scanWorkbook(ctx, book, sheetName, from, to, maximumWorkbookRows)
+}
+
+func scanWorkbook(ctx context.Context, book *excelize.File, sheetName string, from, to time.Time, maxRows int) (WorkbookScan, error) {
+	var scan WorkbookScan
+	if err := ctx.Err(); err != nil {
+		return scan, err
+	}
 	if !from.IsZero() && !to.IsZero() && calendarKey(to) < calendarKey(from) {
 		return scan, &rtasales.InputError{Field: "To", Message: "must not precede From"}
 	}
@@ -47,11 +60,6 @@ func ScanWorkbookContext(ctx context.Context, inputPath, sheetName string, from,
 		sheetName = DefaultSheetName
 	}
 	scan.Sheet = sheetName
-	book, err := excelize.OpenFile(inputPath, excelize.Options{RawCellValue: true})
-	if err != nil {
-		return scan, fmt.Errorf("open workbook: %w", err)
-	}
-	defer func() { _ = book.Close() }()
 	if err := ctx.Err(); err != nil {
 		return scan, err
 	}
@@ -65,7 +73,7 @@ func ScanWorkbookContext(ctx context.Context, inputPath, sheetName string, from,
 	if err := ctx.Err(); err != nil {
 		return scan, err
 	}
-	maxRow, err := usedRangeLastRow(book, sheetName)
+	maxRow, err := usedRangeLastRowContext(ctx, book, sheetName, maxRows)
 	if err != nil {
 		return scan, err
 	}

@@ -1,6 +1,10 @@
 <script lang="ts">
+  import ErrorText from '../ErrorText.svelte';
+  import SubmitBridge from '../SubmitBridge.svelte';
   import { CONCURRENCY_CHOICES, defaultSettings, normalizeSettings } from '../settings';
+  import { modal } from '../modal';
   import { backend } from '../backend';
+  import { isWebRuntime } from '../runtime';
   import { errorMessage } from '../i18n';
   import type { Translator } from '../i18n';
   import type { AppSettings, ThemePreference } from '../types';
@@ -15,6 +19,28 @@
   let saved = false;
   let browsing = false;
   let mappingError = '';
+  let mappingFileName = '';
+  let clearing = false;
+  let clearConfirm = false;
+  let clearError = '';
+
+  // A persisted mapping handle survives a reload, so restore its display name
+  // (and therefore its validity) without waiting for a fresh browse.
+  $: if (isWebRuntime() && !mappingFileName && draft.mappingPath.startsWith('local:')) {
+    const handle = draft.mappingPath;
+    void backend.mappingFileName?.(handle).then((name) => {
+      if (name && draft.mappingPath === handle) mappingFileName = name;
+    }).catch(() => undefined);
+  }
+
+  async function clearData() {
+    if (clearing) return;
+    clearing = true;
+    clearError = '';
+    try { await backend.clearLocalData(); window.location.reload(); }
+    catch (error) { clearError = errorMessage(settings.locale, error); }
+    finally { clearing = false; }
+  }
 
   $: if (
     settings.theme !== draft.theme
@@ -48,7 +74,11 @@
       mappingError = t('settings.mappingRequired');
       return;
     }
-    if (draft.useLocalMapping && !/\.(json|csv)$/i.test(draft.mappingPath.trim())) {
+    // The web build stores an opaque "local:..." handle rather than a path, so
+    // its extension must be checked against the name remembered at pick time.
+    // Validating the handle itself would reject every browser selection.
+    const mappingName = isWebRuntime() ? mappingFileName : draft.mappingPath.trim();
+    if (draft.useLocalMapping && !/\.(json|csv)$/i.test(mappingName)) {
       mappingError = t('settings.mappingInvalid');
       return;
     }
@@ -66,9 +96,13 @@
     saved = true;
   }
 
+  let resetConfirm = false;
+
   function reset() {
     draft = { ...defaultSettings, locale: settings.locale, theme: settings.theme };
     onChange(draft);
+    resetConfirm = false;
+    mappingError = '';
     saved = true;
   }
 
@@ -83,7 +117,10 @@
     mappingError = '';
     try {
       const path = await backend.openMappingFile();
-      if (path) draft = { ...draft, mappingPath: path };
+      if (path) {
+        draft = { ...draft, mappingPath: path };
+        mappingFileName = isWebRuntime() ? await backend.mappingFileName?.(path) ?? '' : '';
+      }
     } catch (error) {
       mappingError = errorMessage(settings.locale, error);
     } finally {
@@ -214,7 +251,8 @@
             <div class="path-picker">
               <input
                 id="mapping-path"
-                value={draft.mappingPath}
+                value={isWebRuntime() ? (mappingFileName || draft.mappingPath) : draft.mappingPath}
+                readonly={isWebRuntime()}
                 oninput={(event) => { draft = { ...draft, mappingPath: (event.currentTarget as HTMLInputElement).value }; mappingError = ''; saved = false; }}
                 aria-describedby={mappingError ? 'mapping-path-error' : undefined}
                 aria-invalid={Boolean(mappingError)}
@@ -223,15 +261,40 @@
                 <span class="material-symbols-rounded" slot="icon">folder_open</span>{t('settings.browse')}
               </md-outlined-button>
             </div>
-            {#if mappingError}<small id="mapping-path-error" class="field-error">{mappingError}</small>{/if}
+            {#if mappingError}<div id="mapping-path-error" class="field-error"><ErrorText message={mappingError} {t} /></div>{/if}
           </div>
         {/if}
       </div>
     </section>
 
+    <section class="surface-card settings-card">
+      <div class="settings-content"><h2>{t('settings.clearAction')}</h2><p>{t('settings.clearHint')}</p>
+        <md-outlined-button type="button" onclick={() => { clearConfirm = true; clearError = ''; }}>{t('settings.clearAction')}</md-outlined-button>
+      </div>
+    </section>
     <div class="form-actions sticky-actions">
-      <md-text-button type="button" onclick={reset}>{t('settings.reset')}</md-text-button>
+      <md-text-button type="button" onclick={() => (resetConfirm = true)}>{t('settings.reset')}</md-text-button>
       <md-filled-button type="button" onclick={save} disabled={dirty ? undefined : true}><span class="material-symbols-rounded" slot="icon">save</span>{t('common.save')}</md-filled-button>
     </div>
   </form>
 </section>
+
+{#if resetConfirm}
+  <dialog class="app-dialog compact-dialog" use:modal={{ onClose: () => { resetConfirm = false; } }} aria-labelledby="reset-title" aria-describedby="reset-body">
+    <form onsubmit={(event) => { event.preventDefault(); reset(); }}>
+      <SubmitBridge />
+      <h2 id="reset-title">{t('settings.resetTitle')}</h2><p id="reset-body">{t('settings.resetBody')}</p>
+      <div class="dialog-actions"><md-text-button type="button" data-autofocus onclick={() => { resetConfirm = false; }}>{t('common.cancel')}</md-text-button><md-filled-button type="submit">{t('settings.resetAction')}</md-filled-button></div>
+    </form>
+  </dialog>
+{/if}
+{#if clearConfirm}
+  <dialog class="app-dialog compact-dialog" use:modal={{ busy: clearing, onClose: () => { clearConfirm = false; } }} aria-labelledby="clear-title" aria-describedby="clear-body">
+    <form onsubmit={(event) => { event.preventDefault(); void clearData(); }}>
+      <SubmitBridge />
+      <h2 id="clear-title">{t('settings.clearTitle')}</h2><p id="clear-body">{t('settings.clearBody')}</p>
+      {#if clearError}<div class="dialog-error" role="alert"><ErrorText message={clearError} {t} /></div>{/if}
+      <div class="dialog-actions"><md-text-button type="button" data-autofocus disabled={clearing} onclick={() => { clearConfirm = false; }}>{t('common.cancel')}</md-text-button><md-filled-button class="danger-button" type="submit" disabled={clearing}>{t('settings.clearAction')}</md-filled-button></div>
+    </form>
+  </dialog>
+{/if}

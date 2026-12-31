@@ -97,19 +97,19 @@ describe('item code management', () => {
 
     await fireEvent.click(button(container, '新增組別'));
     await fireEvent.input(screen.getByLabelText('組別名稱'), { target: { value: '個護' } });
-    await fireEvent.click(button(container, '儲存'));
+    await fireEvent.submit((button(container, '儲存')).closest('form')!);
     await waitFor(() => expect(screen.getByText('個護')).toBeInTheDocument());
     expect(save).toHaveBeenCalledWith({ name: '個護' });
 
     await fireEvent.click(container.querySelector('[aria-label="重新命名 保健"]')!);
     await fireEvent.input(screen.getByLabelText('組別名稱'), { target: { value: '保健品' } });
-    await fireEvent.click(button(container, '儲存'));
+    await fireEvent.submit((button(container, '儲存')).closest('form')!);
     await waitFor(() => expect(screen.getByText('保健品')).toBeInTheDocument());
     expect(save).toHaveBeenLastCalledWith({ id: health.id, name: '保健品' });
 
     await fireEvent.click(container.querySelector('[aria-label="刪除 保健品"]')!);
     expect(screen.getByText('刪除組別？')).toBeInTheDocument();
-    await fireEvent.click(button(container, '刪除'));
+    await fireEvent.submit((button(container, '刪除')).closest('form')!);
     await waitFor(() => expect(screen.queryByText('保健品')).not.toBeInTheDocument());
     expect(remove).toHaveBeenCalledWith(health.id);
   });
@@ -133,7 +133,7 @@ describe('item code management', () => {
     await waitFor(() => expect(screen.getByLabelText('貼上商品代碼')).toBeInTheDocument());
 
     await fireEvent.input(screen.getByLabelText('貼上商品代碼'), { target: { value: '123456, 999888，888777 999888' } });
-    await fireEvent.click(button(container, '加入代碼'));
+    await fireEvent.submit(button(container, '加入代碼').closest('form')!);
     await waitFor(() => expect(replace).toHaveBeenCalledWith({
       id: health.id, codes: ['123456', '234567', '999888', '888777'],
     }));
@@ -179,7 +179,7 @@ describe('item code management', () => {
     await fireEvent.click(container.querySelector('[aria-label="展開 保健"]')!);
     await waitFor(() => expect(screen.getByLabelText('貼上商品代碼')).toBeInTheDocument());
     await fireEvent.input(screen.getByLabelText('貼上商品代碼'), { target: { value: '999888' } });
-    await fireEvent.click(button(container, '加入代碼'));
+    await fireEvent.submit(button(container, '加入代碼').closest('form')!);
 
     await waitFor(() => expect(screen.getByRole('alert')).toBeInTheDocument());
     expect((screen.getByLabelText('貼上商品代碼') as HTMLTextAreaElement).value).toBe('999888');
@@ -197,8 +197,8 @@ describe('item code management', () => {
       props: { t: translator('zh-TW'), locale: 'zh-TW' },
     });
     await waitFor(() => expect(screen.getByText('保健')).toBeInTheDocument());
-    expect(button(container, '匯出').querySelector('.material-symbols-rounded')).toHaveTextContent('upload');
-    expect(button(container, '匯入').querySelector('.material-symbols-rounded')).toHaveTextContent('download');
+    expect(button(container, '匯出').querySelector('.material-symbols-rounded')).toHaveTextContent('download');
+    expect(button(container, '匯入').querySelector('.material-symbols-rounded')).toHaveTextContent('upload');
 
     await fireEvent.click(button(container, '匯出'));
     await waitFor(() => expect(screen.getByText('已匯出商品代碼目錄。')).toBeInTheDocument());
@@ -228,7 +228,7 @@ describe('item code management', () => {
     await waitFor(() => expect(screen.getByText('保健')).toBeInTheDocument());
 
     await fireEvent.click(button(container, '匯入'));
-    await fireEvent.click(screen.getByText('選擇檔案並匯入'));
+    await fireEvent.submit((screen.getByText('選擇檔案並匯入')).closest('form')!);
     await waitFor(() => expect(screen.getByText('個護')).toBeInTheDocument());
     expect(screen.getByText('已匯入 1 個組別。')).toBeInTheDocument();
     expect(screen.queryByText('保健')).not.toBeInTheDocument();
@@ -236,14 +236,14 @@ describe('item code management', () => {
 
     imported.mockResolvedValueOnce({ cancelled: true });
     await fireEvent.click(button(container, '匯入'));
-    await fireEvent.click(screen.getByText('選擇檔案並匯入'));
+    await fireEvent.submit((screen.getByText('選擇檔案並匯入')).closest('form')!);
     await waitFor(() => expect(imported).toHaveBeenCalledTimes(2));
     expect(screen.getByText('個護')).toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 
     imported.mockRejectedValueOnce(new Error('decode mancode catalog: unexpected end of JSON'));
     await fireEvent.click(button(container, '匯入'));
-    await fireEvent.click(screen.getByText('選擇檔案並匯入'));
+    await fireEvent.submit((screen.getByText('選擇檔案並匯入')).closest('form')!);
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('商品代碼目錄格式不正確，現有資料未變更。'));
     expect(screen.getByText('個護')).toBeInTheDocument();
     expect(screen.queryByText('保健')).not.toBeInTheDocument();

@@ -69,7 +69,7 @@ Get-Content .\SHA256SUMS.txt
 
 ## 在自己的 Go 程式裡怎麼叫
 
-Go 1.25 以上：
+Go 1.26.10 以上：
 
 ```bash
 go get github.com/Miku0139oao/rta-sales-client-go@latest
@@ -141,21 +141,15 @@ go test ./rtasales/
 
 要裝的：
 
-- Go 1.25 或更新（CI 使用 1.25.13，govulncheck 才不會掃到已修的標準庫漏洞）
-- [Bun 1.3.14](https://bun.sh)（frontend 指定 Bun，別改用 npm）
+- Go 1.27.3 或更新（CI 使用 1.27.3，govulncheck 才不會掃到已修的標準庫漏洞；MyGo CLI 已以 `go tool mygo` 釘在 `go.mod`）
+- [Bun 1.3.14](https://bun.sh)（frontend 指定 Bun，別改用 npm；只有網頁版／舊 Wails frontend 需要）
 - Git、PowerShell
-- 本機要有 WebView2（Windows 10/11 通常已隨 Edge 安裝），不然視窗開不起來
-- Microsoft Edge WebView2 Runtime（缺少時手動安裝）；不需要 NSIS。
 
-Wails 釘在 `v3.0.0-beta.8`。不必先手動裝，腳本找不到就會 `go run github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0-beta.8`。想先裝也可以：
-
-```powershell
-go install github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0-beta.8
-```
+桌面版採用 [MyGo](https://github.com/egoist/mygo) 原生介面（`github.com/egoist/mygo v0.11.1`），Windows 以 Direct3D 11 直接繪製，不再需要 WebView2。MyGo CLI 是 `go.mod` 裡的 Go tool，直接 `go tool mygo build` 或 `go tool mygo dev` 即可，不用另外安裝。
 
 不需要 GPU、CGO、Tesseract。測試都是假圖跟本機 HTTP，不會真的打 RTA。
 
-目錄大概是：根目錄是 library；`cmd/rta-excel-filler` 是桌面進入點；`desktop/frontend` 是 Svelte；`cmd/rta-xlsx-fill` 是命令列；`scripts` 是本機腳本。
+目錄大概是：根目錄是 library（`mygo.json` 設定 MyGo 應用程式）；`cmd/rta-native` 是桌面進入點（MyGo 原生介面，也支援 `--mcp` stdio 模式）；`cmd/rta-mcp` 是獨立 MCP 伺服器；`cmd/rta-web` 是 Relay 伺服器；`cmd/rta-excel-filler` 是舊 Wails 進入點；`desktop/frontend` 是 Svelte（網頁版）；`cmd/rta-xlsx-fill` 是命令列；`scripts` 是本機腳本。
 
 ## 從原始碼編出來
 
@@ -165,6 +159,7 @@ go install github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0-beta.8
 git clone https://github.com/Miku0139oao/rta-sales-client-go.git
 cd rta-sales-client-go
 
+# 只有網頁版／舊 Wails frontend 需要建 Svelte：
 cd desktop\frontend
 bun install --frozen-lockfile
 cd ..\..
@@ -191,7 +186,7 @@ go build -o rta-xlsx-fill.exe ./cmd/rta-xlsx-fill
 
 或直接 `go run ./cmd/rta-xlsx-fill ...`。
 
-開發桌面版（改畫面會熱重載，改 Go 綁定會重開視窗）：
+開發桌面版（MyGo dev 會在 Go 變更時重新建置並重開原生視窗）：
 
 ```powershell
 ./scripts/dev.ps1
@@ -203,14 +198,14 @@ go build -o rta-xlsx-fill.exe ./cmd/rta-xlsx-fill
 ./scripts/build-desktop.ps1
 ```
 
-完成後看 `release\`。腳本編譯 frontend，將 `wails.json` productVersion 注入 `internal/buildinfo.Version`、核對 Windows 資源版本，建置並在簽章工具可用時簽署免安裝檔，最後只對本次輸出計算 SHA256。正式簽章建置使用 `-RequireSign`；一般 `go build` 版本為 `dev`，無法更新。CI 未簽章檔只暫存為草稿。正式發佈須在乾淨 checkout 明確執行 `scripts/publish-portable.ps1 -Tag vX.Y.Z -Commit <完整-sha> -PublisherReference <先前可信免安裝檔>`；它會拒絕修改已公開版本，並重新下載草稿驗證後才發佈。詳見[更新安全與簽章沙箱驗證](docs/portable-updates.md)。WebView2 需手動安裝。
+完成後看 `release\`。腳本執行 `go tool mygo build -platform windows/amd64 -skip-installer`，由 `mygo.json` 內嵌圖示、manifest 與版本資源，透過 `MYGO_LDFLAGS` 將 `wails.json` productVersion 注入 `internal/buildinfo.Version`、核對 Windows 資源版本，建置並在簽章工具可用時簽署免安裝檔，最後只對本次輸出計算 SHA256。正式簽章建置使用 `-RequireSign`；一般 `go build` 版本為 `dev`，無法更新。CI 未簽章檔只暫存為草稿。正式發佈須在乾淨 checkout 明確執行 `scripts/publish-portable.ps1 -Tag vX.Y.Z -Commit <完整-sha> -PublisherReference <先前可信免安裝檔>`；它會拒絕修改已公開版本，並重新下載草稿驗證後才發佈。詳見[更新安全與簽章沙箱驗證](docs/portable-updates.md)。不需要 WebView2。
 
-產品名稱跟版本改 `cmd/rta-excel-filler/wails.json` 跟 `cmd/rta-excel-filler/build/windows/info.json`。
+產品版本要同步改 `cmd/rta-excel-filler/wails.json`、`cmd/rta-excel-filler/build/windows/info.json` 與 `mygo.json`（`cmd/rta-excel-filler/installer_meta_test.go` 會檢查）。更改產品名稱要同步改 `wails.json`、`info.json` 與 `mygo.json` 的 `windows.displayName`。
 
 CI 在 Ubuntu 跑測試跟 frontend，在 Windows 再跑一次 Windows 專用測試並呼叫同一個 `build-desktop.ps1`。本機 verify 不含打包跟漏洞掃描。
 
 ## 別提交出去的東西
 
-`.env`、cookie、填過正式數字的對照、`*.filled.xlsx`、`cmd/rta-excel-filler/build/bin/`。Wails 產生的 `desktop/frontend/src/lib/wails/` 跟 `desktop/frontend/bindings/` 也被忽略。
+`.env`、cookie、填過正式數字的對照、`*.filled.xlsx`、`cmd/rta-excel-filler/build/bin/`、`build/`（MyGo 建置輸出）。Wails 產生的 `desktop/frontend/src/lib/wails/` 跟 `desktop/frontend/bindings/` 也被忽略。
 
 桌面版帳密不要改成明文檔。log 裡不要出現 cookie、密碼、完整上游回應或 `SaleItem.Raw`。

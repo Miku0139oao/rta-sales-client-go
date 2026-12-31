@@ -1,4 +1,6 @@
 <script lang="ts">
+  import ErrorText from '../ErrorText.svelte';
+  import SubmitBridge from '../SubmitBridge.svelte';
   import { onMount } from 'svelte';
   import { backend } from '../backend';
   import { errorMessage, type Translator } from '../i18n';
@@ -29,7 +31,7 @@
   let formErrors: { displayName?: string; account?: string; password?: string } = {};
 
   function emptyForm(): ProfileUpsertRequest {
-    return { displayName: '', account: '', password: '', enabled: false };
+    return { displayName: '', account: '', password: '', rememberPassword: false, enabled: false };
   }
 
   function closeEditor() {
@@ -83,6 +85,7 @@
       displayName: profile.displayName,
       account: '',
       password: '',
+      rememberPassword: profile.rememberPassword === true,
       enabled: profile.enabled,
     };
     formErrors = {};
@@ -274,7 +277,7 @@
   {#if error}
     <div class="notice error-notice" role="alert">
       <span class="material-symbols-rounded" aria-hidden="true">error</span>
-      <div><strong>{t('error.title')}</strong><p>{error}</p></div>
+      <div><strong>{t('error.title')}</strong><div><ErrorText message={error} {t} /></div></div>
     </div>
   {/if}
 
@@ -363,7 +366,8 @@
       <md-icon-button aria-label={t('common.close')} onclick={closeEditor} disabled={saving}><span class="material-symbols-rounded">close</span></md-icon-button>
     </div>
     <form onsubmit={(event) => { event.preventDefault(); saveProfile(); }}>
-      {#if dialogError}<div class="dialog-error" role="alert">{dialogError}</div>{/if}
+      <SubmitBridge />
+      {#if dialogError}<div class="dialog-error" role="alert"><ErrorText message={dialogError} {t} /></div>{/if}
       <div class="field-group">
         <label for="profile-name">{t('accounts.displayName')}</label>
         <input id="profile-name" bind:value={form.displayName} disabled={saving} autocomplete="off" data-autofocus aria-invalid={Boolean(formErrors.displayName)} aria-describedby={formErrors.displayName ? 'profile-name-error' : undefined} />
@@ -379,6 +383,12 @@
         <input id="profile-password" type="password" bind:value={form.password} disabled={saving} autocomplete="new-password" aria-invalid={Boolean(formErrors.password)} aria-describedby={formErrors.password ? 'profile-password-error' : undefined} />
         {#if formErrors.password}<small id="profile-password-error" class="field-error">{formErrors.password}</small>{/if}
       </div>
+      {#if isWebRuntime()}
+        <div class="field-group">
+          <label class="remember-password"><input type="checkbox" bind:checked={form.rememberPassword} disabled={saving} aria-describedby="remember-password-warning" />{t('accounts.rememberPassword')}</label>
+          <small id="remember-password-warning" class="field-hint">{t('accounts.rememberWarning')}</small>
+        </div>
+      {/if}
       <div class="setting-row dialog-setting-row">
         <strong>{t('common.enabled')}</strong>
         <md-switch
@@ -390,7 +400,7 @@
       </div>
       <div class="dialog-actions">
         <md-text-button type="button" onclick={closeEditor} disabled={saving}>{t('common.cancel')}</md-text-button>
-        <md-filled-button type="submit" onclick={saveProfile} disabled={saving}>{saving ? t('common.saving') : t('common.save')}</md-filled-button>
+        <md-filled-button type="submit" disabled={saving}>{saving ? t('common.saving') : t('common.save')}</md-filled-button>
       </div>
     </form>
   </dialog>
@@ -399,13 +409,14 @@
 {#if deleting}
   <dialog use:modal={{ busy: deletingBusy, onClose: closeDelete }} class="app-dialog compact-dialog" aria-modal="true" aria-labelledby="delete-dialog-title" aria-describedby="delete-dialog-body">
     <form class="confirmation-form" onsubmit={(event) => { event.preventDefault(); removeProfile(); }}>
+      <SubmitBridge />
       <div class="dialog-symbol danger-symbol"><span class="material-symbols-rounded" aria-hidden="true">delete_forever</span></div>
       <h2 id="delete-dialog-title">{t('accounts.deleteTitle')}</h2>
       <p id="delete-dialog-body">{t('accounts.deleteBody', { name: deleting.displayName })}</p>
-      {#if dialogError}<div class="dialog-error" role="alert">{dialogError}</div>{/if}
+      {#if dialogError}<div class="dialog-error" role="alert"><ErrorText message={dialogError} {t} /></div>{/if}
       <div class="dialog-actions">
         <md-text-button type="button" onclick={closeDelete} disabled={deletingBusy}>{t('common.cancel')}</md-text-button>
-        <md-filled-button type="submit" class="danger-button" onclick={removeProfile} disabled={deletingBusy} data-autofocus>{deletingBusy ? t('common.deleting') : t('common.delete')}</md-filled-button>
+        <md-filled-button type="submit" class="danger-button" disabled={deletingBusy} data-autofocus>{deletingBusy ? t('common.deleting') : t('common.delete')}</md-filled-button>
       </div>
     </form>
   </dialog>

@@ -204,6 +204,8 @@ type batchPlanState struct {
 	resumeProvider SalesProvider
 	resumeRequest  BatchRequest
 	scanComplete   bool
+	memorySource   *memoryWorkbookSource
+	limits         WorkbookLimits
 
 	inputPath   string
 	sheet       string
@@ -276,7 +278,11 @@ type batchJobResult struct {
 // A context error returns the partial, incomplete plan so RetryFailed can resume
 // it later.
 func Analyze(ctx context.Context, provider SalesProvider, request BatchRequest) (Plan, error) {
-	state, err := prepareBatchPlan(ctx, provider, request)
+	return analyzeWithSource(ctx, provider, request, nil)
+}
+
+func analyzeWithSource(ctx context.Context, provider SalesProvider, request BatchRequest, source *memoryWorkbookSource) (Plan, error) {
+	state, err := prepareBatchPlanWithSource(ctx, provider, request, source)
 	if err != nil {
 		if state != nil {
 			state.mu.Lock()
@@ -310,8 +316,9 @@ func RetryFailed(ctx context.Context, plan Plan) (Plan, error) {
 	if !state.scanComplete {
 		provider := state.resumeProvider
 		request := state.resumeRequest
+		source := state.memorySource
 		state.mu.Unlock()
-		return Analyze(ctx, provider, request)
+		return analyzeWithSource(ctx, provider, request, source)
 	}
 	indexes := make([]int, 0)
 	for index := range state.jobs {
@@ -364,6 +371,9 @@ func Apply(ctx context.Context, plan Plan, request ApplyRequest) (Report, error)
 	if !state.complete {
 		return report, &IncompletePlanError{}
 	}
+	if state.memorySource != nil {
+		return report, &rtasales.InputError{Field: "Plan", Message: "use ApplyWriter for a reader-backed workbook"}
+	}
 	outputPath, err := validateDistinctOutput(state.inputPath, request.OutputPath)
 	if err != nil {
 		return report, err
@@ -379,34 +389,41 @@ func Apply(ctx context.Context, plan Plan, request ApplyRequest) (Report, error)
 		return report, &ValidationError{IssueCount: len(report.Issues)}
 	}
 
-	book, err := excelize.OpenFile(state.inputPath, excelize.Options{RawCellValue: true})
+	book, err := openWorkbookPath(ctx, state.inputPath, state.limits)
 	if err != nil {
 		return report, fmt.Errorf("open source workbook: %w", err)
 	}
 	defer func() { _ = book.Close() }()
-	for _, row := range state.rows {
-		if err := ctx.Err(); err != nil {
-			return report, err
-		}
-		if row.status != RowStatusReady {
-			continue
-		}
-		for _, update := range row.updates {
-			if err := book.SetCellValue(state.sheet, update.cell, update.value); err != nil {
-				return report, fmt.Errorf("write worksheet cell: %w", err)
-			}
-		}
-	}
-	if request.ForceRecalculate {
-		if err := forceWorkbookRecalculation(book); err != nil {
-			return report, err
-		}
+	if err := applyWorkbookUpdates(ctx, book, state, request); err != nil {
+		return report, err
 	}
 	if err := publishWorkbook(ctx, book, state.inputPath, outputPath, state.fingerprint); err != nil {
 		return report, err
 	}
 	report.WroteWorkbook = true
 	return report, nil
+}
+
+func applyWorkbookUpdates(ctx context.Context, book *excelize.File, state *batchPlanState, request ApplyRequest) error {
+	for _, row := range state.rows {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if row.status != RowStatusReady {
+			continue
+		}
+		for _, update := range row.updates {
+			if err := book.SetCellValue(state.sheet, update.cell, update.value); err != nil {
+				return fmt.Errorf("write worksheet cell: %w", err)
+			}
+		}
+	}
+	if request.ForceRecalculate {
+		if err := forceWorkbookRecalculation(book); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func forceWorkbookRecalculation(book *excelize.File) error {
@@ -482,6 +499,10 @@ func publishWorkbook(ctx context.Context, book *excelize.File, inputPath, output
 }
 
 func prepareBatchPlan(ctx context.Context, provider SalesProvider, request BatchRequest) (*batchPlanState, error) {
+	return prepareBatchPlanWithSource(ctx, provider, request, nil)
+}
+
+func prepareBatchPlanWithSource(ctx context.Context, provider SalesProvider, request BatchRequest, source *memoryWorkbookSource) (*batchPlanState, error) {
 	if nilSalesProvider(provider) {
 		return nil, &rtasales.InputError{Field: "provider", Message: "is required"}
 	}
@@ -489,14 +510,16 @@ func prepareBatchPlan(ctx context.Context, provider SalesProvider, request Batch
 		return nil, err
 	}
 	request.InputPath = strings.TrimSpace(request.InputPath)
-	if request.InputPath == "" {
+	if request.InputPath == "" && source == nil {
 		return nil, &rtasales.InputError{Field: "InputPath", Message: "is required"}
 	}
-	absoluteInput, err := filepath.Abs(request.InputPath)
-	if err != nil {
-		return nil, fmt.Errorf("resolve input path: %w", err)
+	if source == nil {
+		absoluteInput, err := filepath.Abs(request.InputPath)
+		if err != nil {
+			return nil, fmt.Errorf("resolve input path: %w", err)
+		}
+		request.InputPath = filepath.Clean(absoluteInput)
 	}
-	request.InputPath = filepath.Clean(absoluteInput)
 	if request.From.IsZero() {
 		return nil, &rtasales.InputError{Field: "From", Message: "is required"}
 	}
@@ -548,6 +571,7 @@ func prepareBatchPlan(ctx context.Context, provider SalesProvider, request Batch
 	request.Backoff = backoff
 	state := &batchPlanState{
 		resumeProvider: provider, resumeRequest: request,
+		memorySource: source, limits: DesktopWorkbookLimits(),
 		inputPath: request.InputPath, sheet: request.SheetName,
 		from: request.From, to: request.To,
 		overwrite: request.Overwrite, concurrency: request.Concurrency,
@@ -558,7 +582,13 @@ func prepareBatchPlan(ctx context.Context, provider SalesProvider, request Batch
 			Sheet: request.SheetName,
 		},
 	}
-	fingerprint, err := fingerprintFileContext(ctx, request.InputPath)
+	var fingerprint SourceFingerprint
+	if source == nil {
+		fingerprint, err = fingerprintFileContext(ctx, request.InputPath)
+	} else {
+		state.limits = source.limits
+		fingerprint = source.fingerprint()
+	}
 	if err != nil {
 		if contextErr := ctx.Err(); contextErr != nil {
 			state.rebuildReportLocked()
@@ -567,7 +597,12 @@ func prepareBatchPlan(ctx context.Context, provider SalesProvider, request Batch
 		return nil, fmt.Errorf("fingerprint source workbook: %w", err)
 	}
 	state.fingerprint = fingerprint
-	book, err := excelize.OpenFile(request.InputPath, excelize.Options{RawCellValue: true})
+	var book *excelize.File
+	if source == nil {
+		book, err = openWorkbookPath(ctx, request.InputPath, state.limits)
+	} else {
+		book, err = source.open(ctx)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("open workbook: %w", err)
 	}
@@ -578,7 +613,7 @@ func prepareBatchPlan(ctx context.Context, provider SalesProvider, request Batch
 		}
 		return nil, &rtasales.InputError{Field: "SheetName", Message: "worksheet does not exist"}
 	}
-	maxRow, err := usedRangeLastRow(book, request.SheetName)
+	maxRow, err := usedRangeLastRowContext(ctx, book, request.SheetName, state.limits.MaxRows)
 	if err != nil {
 		return nil, err
 	}
@@ -1059,11 +1094,22 @@ func fingerprintFileContext(ctx context.Context, path string) (SourceFingerprint
 		return SourceFingerprint{}, err
 	}
 	defer func() { _ = file.Close() }()
-	hash := sha256.New()
-	if _, err := io.Copy(hash, contextReader{ctx: ctx, reader: file}); err != nil {
+	info, err := file.Stat()
+	if err != nil {
 		return SourceFingerprint{}, err
 	}
-	info, err := file.Stat()
+	if !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > maximumWorkbookBytes {
+		return SourceFingerprint{}, errors.New("workbook is not a regular file within the compressed size limit")
+	}
+	hash := sha256.New()
+	read, err := io.Copy(hash, io.LimitReader(contextReader{ctx: ctx, reader: file}, maximumWorkbookBytes+1))
+	if err != nil {
+		return SourceFingerprint{}, err
+	}
+	if read > maximumWorkbookBytes {
+		return SourceFingerprint{}, errors.New("workbook exceeds the compressed size limit")
+	}
+	info, err = file.Stat()
 	if err != nil {
 		return SourceFingerprint{}, err
 	}

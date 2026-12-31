@@ -38,8 +38,9 @@ func TestPortableProductMetadataMatchesWailsJSON(t *testing.T) {
 			Product string `json:"product_version"`
 		} `json:"fixed"`
 		Info map[string]struct {
-			Version string `json:"ProductVersion"`
-			Name    string `json:"ProductName"`
+			Version     string `json:"ProductVersion"`
+			Name        string `json:"ProductName"`
+			CompanyName string `json:"CompanyName"`
 		} `json:"info"`
 	}
 	if err := json.Unmarshal(read(filepath.Join(appDir, "build", "windows", "info.json")), &resource); err != nil {
@@ -51,8 +52,36 @@ func TestPortableProductMetadataMatchesWailsJSON(t *testing.T) {
 	if resource.Fixed.File != config.Info.ProductVersion+".0" || resource.Fixed.Product != config.Info.ProductVersion+".0" || resource.Info["0409"].Version != config.Info.ProductVersion || resource.Info["0409"].Name != config.Info.ProductName {
 		t.Fatal("resource/config versions differ")
 	}
+	var mygoConfig struct {
+		Name       string `json:"name"`
+		Version    string `json:"version"`
+		Main       string `json:"main"`
+		Icon       string `json:"icon"`
+		Publisher  string `json:"publisher"`
+		Copyright  string `json:"copyright"`
+		Identifier string `json:"identifier"`
+		Windows    struct {
+			DisplayName string `json:"displayName"`
+		} `json:"windows"`
+	}
+	if err := json.Unmarshal(read(filepath.Join(appDir, "..", "..", "mygo.json")), &mygoConfig); err != nil {
+		t.Fatal(err)
+	}
+	if mygoConfig.Name != "RTA-Excel-Filler" || mygoConfig.Version != config.Info.ProductVersion || mygoConfig.Main != "./cmd/rta-native" {
+		t.Fatal("mygo.json must describe the native desktop app with the shared product version")
+	}
+	if mygoConfig.Windows.DisplayName != config.Info.ProductName || mygoConfig.Publisher != resource.Info["0409"].CompanyName {
+		t.Fatal("mygo.json Windows metadata differs from resource metadata")
+	}
+	if mygoConfig.Identifier == "" || mygoConfig.Copyright == "" || mygoConfig.Icon == "" {
+		t.Fatal("mygo.json is missing identifier, copyright or icon")
+	}
+	iconPath := filepath.Join(appDir, "..", "..", filepath.FromSlash(mygoConfig.Icon))
+	if info, err := os.Stat(iconPath); err != nil || info.IsDir() || info.Size() == 0 {
+		t.Fatal("mygo.json icon must exist")
+	}
 	script := string(read(filepath.Join(appDir, "..", "..", "scripts", "build-desktop.ps1")))
-	for _, required := range []string{"sign-windows.ps1", "internal/buildinfo.Version=$Version", "Get-FileHash -Algorithm SHA256 -LiteralPath $portablePath"} {
+	for _, required := range []string{"sign-windows.ps1", "internal/buildinfo.Version=$Version", "Get-FileHash -Algorithm SHA256 -LiteralPath $portablePath", "go tool mygo build", "-platform windows/amd64", "windows-amd64\\RTA-Excel-Filler.exe"} {
 		if !strings.Contains(script, required) {
 			t.Errorf("missing %s", required)
 		}

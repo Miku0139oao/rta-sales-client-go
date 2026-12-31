@@ -319,7 +319,7 @@ md-icon-button {
   display: inline-block;
   overflow: hidden;
   font-family: "Material Symbols Rounded";
-  font-size: 24px;
+  --icon-size: 24px;
   font-style: normal;
   font-weight: 400;
   letter-spacing: normal;
@@ -617,7 +617,7 @@ main:focus {
 }
 
 .workflow-index .material-symbols-rounded {
-  font-size: 14px;
+  --icon-size: 14px;
   font-variation-settings: "FILL" 1, "wght" 600, "GRAD" 0, "opsz" 20;
 }
 
@@ -685,7 +685,7 @@ main:focus {
 .notice > .material-symbols-rounded {
   flex: 0 0 auto;
   margin-top: 1px;
-  font-size: 22px;
+  --icon-size: 22px;
 }
 
 .notice strong {
@@ -790,7 +790,7 @@ main:focus {
 }
 
 .drop-instruction .material-symbols-rounded {
-  font-size: 22px;
+  --icon-size: 22px;
 }
 
 .file-illustration {
@@ -862,7 +862,7 @@ main:focus {
 
 .source-icon .material-symbols-rounded,
 .section-icon .material-symbols-rounded {
-  font-size: 26px;
+  --icon-size: 26px;
 }
 
 .source-copy {
@@ -1019,7 +1019,7 @@ main:focus {
 }
 
 .range-hint .material-symbols-rounded {
-  font-size: 16px;
+  --icon-size: 16px;
 }
 
 .divider {
@@ -1066,7 +1066,7 @@ main:focus {
 }
 
 .summary-grid dt .material-symbols-rounded {
-  font-size: 16px;
+  --icon-size: 16px;
 }
 
 .summary-grid dd {
@@ -1510,7 +1510,7 @@ th.proposed-column {
 }
 
 .inline-blocker .material-symbols-rounded {
-  font-size: 19px;
+  --icon-size: 19px;
 }
 
 .success-card {
@@ -1537,7 +1537,7 @@ th.proposed-column {
 
 .success-symbol .material-symbols-rounded,
 .dialog-symbol .material-symbols-rounded {
-  font-size: 30px;
+  --icon-size: 30px;
   font-variation-settings: "FILL" 1, "wght" 500, "GRAD" 0, "opsz" 30;
 }
 
@@ -1684,7 +1684,7 @@ th.proposed-column {
 }
 
 .profile-meta .material-symbols-rounded {
-  font-size: 16px;
+  --icon-size: 16px;
 }
 
 .profile-meta .success {
@@ -1830,7 +1830,7 @@ th.proposed-column {
   border-radius: 24px;
   color: var(--md-sys-color-primary);
   background: var(--md-sys-color-primary-container);
-  font-size: 38px;
+  --icon-size: 38px;
 }
 
 .empty-state h2 {
@@ -1928,7 +1928,7 @@ th.proposed-column {
 }
 
 .theme-options .material-symbols-rounded {
-  font-size: 19px;
+  --icon-size: 19px;
 }
 
 .settings-fields {
@@ -2138,7 +2138,7 @@ th.proposed-column {
     width: 52px;
     padding: 4px;
     border-radius: 999px;
-    font-size: 22px;
+    --icon-size: 22px;
   }
 
   .bottom-navigation button.active {

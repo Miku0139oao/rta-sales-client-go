@@ -38,8 +38,9 @@ async function confirmExport(files: 'combined' | 'all' = 'combined') {
   await fireEvent.click(screen.getByText('匯出 PDF'));
   await waitFor(() => expect(screen.getByRole('heading', { name: '匯出篩選' })).toBeInTheDocument());
   if (files === 'all') await fireEvent.click(screen.getByLabelText('全選門店'));
-  const confirm = screen.getByText('選資料夾並匯出').closest('md-filled-button') ?? screen.getByText('選資料夾並匯出');
-  await fireEvent.click(confirm);
+  // Material Web buttons are form-associated custom elements; jsdom does not
+  // register them, so submit the form the button belongs to.
+  await fireEvent.submit(screen.getByText('選資料夾並匯出').closest('form')!);
 }
 
 function requestedPeriod(runSalesAnalysis: ReturnType<typeof vi.fn>, key: string) {
@@ -371,7 +372,7 @@ describe('sales analysis page', () => {
     expect(screen.getByText('佔比是本表篩選後，該期間各分類淨銷售額合計的比例，不是未篩選的全店佔比。')).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: '分類商品銷售排行' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: '分類商品銷量排行' })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: '去年下月' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '去年下月' })).toBeInTheDocument();
     expect(screen.getAllByText('商品部門').length).toBeGreaterThan(0);
     expect(screen.getAllByText('商品種類').length).toBeGreaterThan(0);
     expect(screen.getAllByText('四級類目').length).toBeGreaterThan(0);
@@ -533,7 +534,10 @@ describe('sales analysis page', () => {
     expect(scroll?.parentElement).toBe(body);
     expect(actions).toHaveClass('dialog-actions', 'export-dialog-actions');
     expect(actions?.parentElement).toBe(body);
-    expect(body?.firstElementChild).toBe(scroll);
+    // The first child is the invisible native submit bridge that makes Enter
+    // submit the dialog; the scroll pane must stay directly after it.
+    expect(body?.firstElementChild).toHaveClass('submit-bridge');
+    expect(body?.children[1]).toBe(scroll);
     expect(body?.lastElementChild).toBe(actions);
     expect(scroll?.contains(actions ?? null)).toBe(false);
     expect(grid).toBeInTheDocument();
@@ -587,8 +591,7 @@ describe('sales analysis page', () => {
     expect(screen.getByText('所有門店合在一份 PDF')).toBeInTheDocument();
     expect(screen.getByText('分店報告')).toBeInTheDocument();
     expect(screen.getByLabelText('全選門店')).toBeInTheDocument();
-    const confirm = screen.getByText('選資料夾並匯出').closest('md-filled-button') ?? screen.getByText('選資料夾並匯出');
-    await fireEvent.click(confirm);
+    await fireEvent.submit(screen.getByText('選資料夾並匯出').closest('form')!);
     await waitFor(() => expect(writeSalesAnalysisPDF).toHaveBeenCalledTimes(1));
     expect(writeSalesAnalysisPDF.mock.calls[0]?.[0]).toMatchObject({ filename: 'RTA-Sales-all-20260801-20260831.pdf' });
   });
@@ -652,8 +655,7 @@ describe('sales analysis page', () => {
     await fireEvent.click(screen.getByLabelText('家居組 · 1 個 Item Code'));
     await fireEvent.click(screen.getByLabelText('全選門店'));
     expect(screen.getAllByText('3 個檔案').length).toBeGreaterThan(0);
-    const confirm = screen.getByText('選資料夾並匯出').closest('md-filled-button') ?? screen.getByText('選資料夾並匯出');
-    await fireEvent.click(confirm);
+    await fireEvent.submit(screen.getByText('選資料夾並匯出').closest('form')!);
 
     await waitFor(() => expect(writeSalesAnalysisPDF).toHaveBeenCalledTimes(3));
     expect(getSalesAnalysisReportMemo.mock.calls.map((call) => call[0])).toEqual([
@@ -714,8 +716,7 @@ describe('sales analysis page', () => {
     await fireEvent.click(screen.getByText('匯出 PDF'));
     await waitFor(() => expect(screen.getByRole('heading', { name: '群組報告' })).toBeInTheDocument());
     expect(screen.getByLabelText('我的護膚 · 1 個 Item Code')).not.toBeChecked();
-    const confirm = screen.getByText('選資料夾並匯出').closest('md-filled-button') ?? screen.getByText('選資料夾並匯出');
-    await fireEvent.click(confirm);
+    await fireEvent.submit(screen.getByText('選資料夾並匯出').closest('form')!);
     await waitFor(() => expect(writeSalesAnalysisPDF).toHaveBeenCalledTimes(1));
     expect(writeSalesAnalysisPDF.mock.calls[0]?.[0]).toMatchObject({ filename: 'RTA-Sales-all-20260801-20260831.pdf' });
     expect(vi.mocked(generateSalesAnalysisPDF).mock.calls[0]![7]).toEqual([]);
@@ -752,8 +753,7 @@ describe('sales analysis page', () => {
     await fireEvent.click(screen.getByLabelText('我的護膚 · 1 個 Item Code'));
     await fireEvent.click(screen.getByRole('radio', { name: '詳細（獨立匯出 PDF）' }));
     expect(screen.getAllByText('2 個檔案').length).toBeGreaterThan(0);
-    const confirm = screen.getByText('選資料夾並匯出').closest('md-filled-button') ?? screen.getByText('選資料夾並匯出');
-    await fireEvent.click(confirm);
+    await fireEvent.submit(screen.getByText('選資料夾並匯出').closest('form')!);
     await waitFor(() => expect(writeSalesAnalysisPDF).toHaveBeenCalledTimes(2));
     expect(writeSalesAnalysisPDF.mock.calls.map((call) => call[0])).toEqual([
       expect.objectContaining({ filename: 'RTA-Sales-all-20260801-20260831.pdf' }),
@@ -803,8 +803,7 @@ describe('sales analysis page', () => {
     await waitFor(() => expect(screen.getByRole('heading', { name: '匯出格式' })).toBeInTheDocument());
     await fireEvent.click(screen.getByLabelText(/匯出給 AI 分析/));
     expect(screen.getAllByText('2 個檔案').length).toBeGreaterThan(0);
-    const confirm = screen.getByText('選資料夾並匯出').closest('md-filled-button') ?? screen.getByText('選資料夾並匯出');
-    await fireEvent.click(confirm);
+    await fireEvent.submit(screen.getByText('選資料夾並匯出').closest('form')!);
     await waitFor(() => expect(writeSalesAnalysisTextExport).toHaveBeenCalledTimes(1));
     expect(writeSalesAnalysisPDF).toHaveBeenCalledTimes(1);
     const briefing = writeSalesAnalysisTextExport.mock.calls[0]![0] as { filename: string; dataBase64: string };
@@ -857,8 +856,7 @@ describe('sales analysis page', () => {
     expect(screen.getByText('小分類 · 1 項')).toBeInTheDocument();
     expect(screen.getAllByText('MASQUE').length).toBeGreaterThan(0);
     await fireEvent.click(screen.getByLabelText(/匯出給 AI 分析/));
-    const confirm = screen.getByText('選資料夾並匯出').closest('md-filled-button') ?? screen.getByText('選資料夾並匯出');
-    await fireEvent.click(confirm);
+    await fireEvent.submit(screen.getByText('選資料夾並匯出').closest('form')!);
 
     await waitFor(() => expect(getSalesAnalysisReportMemo).toHaveBeenCalled());
     expect(getSalesAnalysisReportMemo.mock.calls.at(0)?.at(0)).toEqual(expect.objectContaining({

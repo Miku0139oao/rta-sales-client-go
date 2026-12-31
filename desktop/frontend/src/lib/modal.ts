@@ -56,7 +56,11 @@ export function modal(node: HTMLDialogElement, initial: ModalOptions) {
   }
 
   queueMicrotask(() => {
-    const target = node.querySelector<HTMLElement>('[data-autofocus], input:not([disabled]), button:not([disabled]), [tabindex="0"]');
+    // The submit bridge is a hidden native button that must never take focus;
+    // it is excluded here as well as from the tab order.
+    const target = node.querySelector<HTMLElement>(
+      '[data-autofocus], input:not([disabled]):not([tabindex="-1"]), button:not([disabled]):not([tabindex="-1"]), [tabindex="0"]',
+    );
     target?.focus({ preventScroll: true });
   });
 

@@ -1,6 +1,12 @@
+import { writable } from 'svelte/store';
 import type { ManCodeGroup, Profile, SalesAnalysisResult } from './types';
 
 export const WEB_STORAGE_KEY = 'rta-sales-web-v1';
+export const webStorageStatus = writable<{
+  error?: boolean;
+  operation?: 'load' | 'save' | 'clear';
+  migrated?: boolean;
+}>({});
 
 export interface StoredProfileSecret {
   account: string;
@@ -22,10 +28,8 @@ const emptySnapshot = (): WebSnapshot => ({
   analysis: null,
   articleNames: {},
 });
-
-function canUseStorage(): boolean {
-  return typeof localStorage !== 'undefined';
-}
+let memorySnapshot: WebSnapshot | undefined;
+let storedSecretIDs = new Set<string>();
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -56,6 +60,7 @@ function normalizeProfile(value: unknown): Profile | undefined {
     enabled: asBoolean(value.enabled),
     priority: Math.max(1, asNumber(value.priority, 1)),
     hasCredentials: asBoolean(value.hasCredentials),
+    rememberPassword: asBoolean(value.rememberPassword),
     accountHint: asString(value.accountHint) || undefined,
     lastTestStatus: lastTestStatus === 'success' || lastTestStatus === 'failed' || lastTestStatus === 'untested'
       ? lastTestStatus
@@ -74,7 +79,7 @@ function normalizeGroup(value: unknown): ManCodeGroup | undefined {
 
 function normalizeSecrets(value: unknown): Record<string, StoredProfileSecret> {
   if (!isRecord(value)) return {};
-  const secrets: Record<string, StoredProfileSecret> = {};
+  const secrets: Record<string, StoredProfileSecret> = Object.create(null);
   for (const [id, secret] of Object.entries(value)) {
     if (!isRecord(secret)) continue;
     secrets[id] = { account: asString(secret.account), password: asString(secret.password) };
@@ -84,7 +89,7 @@ function normalizeSecrets(value: unknown): Record<string, StoredProfileSecret> {
 
 function normalizeArticleNames(value: unknown): Record<string, string> {
   if (!isRecord(value)) return {};
-  const names: Record<string, string> = {};
+  const names: Record<string, string> = Object.create(null);
   for (const [code, name] of Object.entries(value)) {
     if (typeof name === 'string' && name.trim()) names[code] = name;
   }
@@ -118,9 +123,17 @@ function normalizeSnapshot(value: unknown): WebSnapshot {
       return next ? [next] : [];
     })
     : [];
+  const rawSecrets = normalizeSecrets(raw.secrets);
+  const secrets = Object.fromEntries(profiles.flatMap((profile) => {
+    const secret = Object.hasOwn(rawSecrets, profile.id) ? rawSecrets[profile.id] : undefined;
+    return secret ? [[profile.id, secret]] : [];
+  }));
   return {
-    profiles,
-    secrets: normalizeSecrets(raw.secrets),
+    profiles: profiles.map((profile) => ({
+      ...profile,
+      hasCredentials: Boolean(secrets[profile.id]?.account && secrets[profile.id]?.password),
+    })),
+    secrets,
     manCodeGroups,
     analysis: normalizeAnalysis(raw.analysis),
     articleNames: normalizeArticleNames(raw.articleNames),
@@ -128,20 +141,62 @@ function normalizeSnapshot(value: unknown): WebSnapshot {
 }
 
 export function loadWebSnapshot(): WebSnapshot {
-  if (!canUseStorage()) return emptySnapshot();
+  if (memorySnapshot) return normalizeSnapshot(memorySnapshot);
   try {
     const raw = localStorage.getItem(WEB_STORAGE_KEY);
-    if (!raw) return emptySnapshot();
-    return normalizeSnapshot(JSON.parse(raw) as unknown);
+    if (!raw) {
+      memorySnapshot = emptySnapshot();
+      return normalizeSnapshot(memorySnapshot);
+    }
+    const parsed: unknown = JSON.parse(raw);
+    memorySnapshot = normalizeSnapshot(parsed);
+    storedSecretIDs = new Set(isRecord(parsed) && isRecord(parsed.secrets) ? Object.keys(parsed.secrets) : []);
+    const optedIn = new Set(memorySnapshot.profiles.filter((profile) => profile.rememberPassword).map((profile) => profile.id));
+    const mustMigrate = !isRecord(parsed) || parsed.storageVersion !== 2 || [...storedSecretIDs].some((id) => !optedIn.has(id));
+    if (mustMigrate) persistSnapshot(memorySnapshot, 'load', true);
+    return normalizeSnapshot(memorySnapshot);
   } catch {
-    return emptySnapshot();
+    memorySnapshot = emptySnapshot();
+    webStorageStatus.set({ error: true, operation: 'load' });
+    return normalizeSnapshot(memorySnapshot);
+  }
+}
+
+function persistSnapshot(snapshot: WebSnapshot, operation: 'load' | 'save', migrated = false): void {
+  const secrets = Object.fromEntries(snapshot.profiles.flatMap((profile) => {
+    const secret = snapshot.secrets[profile.id];
+    return profile.rememberPassword === true && secret?.account && secret.password ? [[profile.id, secret]] : [];
+  }));
+  const profiles = snapshot.profiles.map((profile) => ({
+    ...profile,
+    hasCredentials: Boolean(secrets[profile.id]),
+  }));
+  try {
+    // Reports belong to the transactional IndexedDB cache. A legacy analysis
+    // remains readable in this page while its duplicate local copy is retired.
+    localStorage.setItem(WEB_STORAGE_KEY, JSON.stringify({ ...snapshot, profiles, secrets, analysis: null, storageVersion: 2 }));
+    storedSecretIDs = new Set(Object.keys(secrets));
+    webStorageStatus.set(migrated ? { migrated: true } : {});
+  } catch {
+    // Revoking permission to remember a password must not leave its previous
+    // plaintext copy behind merely because rewriting the snapshot hit quota.
+    if ([...storedSecretIDs].some((id) => !Object.hasOwn(secrets, id))) {
+      try {
+        localStorage.removeItem(WEB_STORAGE_KEY);
+        storedSecretIDs.clear();
+      } catch {
+        // The error remains visible; no promise of persistent deletion is made.
+      }
+    }
+    webStorageStatus.set({ error: true, operation });
   }
 }
 
 export function saveWebSnapshot(snapshot: WebSnapshot): WebSnapshot {
-  const normalized = normalizeSnapshot(snapshot);
-  if (canUseStorage()) localStorage.setItem(WEB_STORAGE_KEY, JSON.stringify(normalized));
-  return normalized;
+  if (!memorySnapshot) loadWebSnapshot();
+  memorySnapshot = normalizeSnapshot(snapshot);
+  persistSnapshot(memorySnapshot, 'save');
+  return normalizeSnapshot(memorySnapshot);
 }
 
 export function updateWebSnapshot(patch: Partial<WebSnapshot>): WebSnapshot {
@@ -156,6 +211,28 @@ export function saveWebAnalysisSnapshot(analysis: SalesAnalysisResult | null): v
   updateWebSnapshot({ analysis });
 }
 
+/**
+ * Drops this page's cached snapshot without touching storage. Used when
+ * another tab already cleared the persistent copy, so the next save cannot
+ * write stale accounts or passwords back over the cleared state.
+ */
+export function discardWebSnapshotMemory(): void {
+  memorySnapshot = emptySnapshot();
+  storedSecretIDs.clear();
+  webStorageStatus.set({});
+}
+
 export function clearWebSnapshot(): void {
-  if (canUseStorage()) localStorage.removeItem(WEB_STORAGE_KEY);
+  // Clear this page even if persistent storage is blocked. Keep an empty
+  // memory snapshot on failure so another load cannot rehydrate old secrets.
+  memorySnapshot = emptySnapshot();
+  try {
+    localStorage.removeItem(WEB_STORAGE_KEY);
+    storedSecretIDs.clear();
+    memorySnapshot = undefined;
+    webStorageStatus.set({});
+  } catch (error) {
+    webStorageStatus.set({ error: true, operation: 'clear' });
+    throw error;
+  }
 }

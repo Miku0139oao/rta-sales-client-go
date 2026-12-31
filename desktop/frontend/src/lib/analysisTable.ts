@@ -1,6 +1,7 @@
+import { numberFormatter } from './formatters';
 export type CellValue = string | number | null;
 export type CellFormat = 'text' | 'number' | 'money' | 'percent' | 'share';
-export interface TableColumn { label: string; format: CellFormat }
+export interface TableColumn { id?: string; label: string; format: CellFormat }
 export interface TableRow { cells: CellValue[]; secondary?: Record<number, string>; product?: { column: number; code: string; name: string }; fixed?: boolean; group?: string; exportCells?: CellValue[] }
 export interface AnalysisTable { id: string; name: string; columns: TableColumn[]; rows: TableRow[]; exportColumns?: TableColumn[] }
 export interface TableSort { column: number; direction: 'ascending' | 'descending' }
@@ -29,7 +30,7 @@ export function sortAnalysisTable(table: AnalysisTable, sort: TableSort | undefi
 export function formatTableCell(value: CellValue, format: CellFormat, locale: string): string {
   if (value === null) return '—';
   if (typeof value === 'string') return value;
-  return new Intl.NumberFormat(locale, format === 'money'
+  return numberFormatter(locale, format === 'money'
     ? { style: 'currency', currency: 'HKD', maximumFractionDigits: 2 }
     : format === 'percent' ? { style: 'percent', signDisplay: 'always', maximumFractionDigits: 1 }
       : format === 'share' ? { style: 'percent', minimumFractionDigits: 1, maximumFractionDigits: 1 }

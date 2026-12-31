@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	standardjar "net/http/cookiejar"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -270,6 +271,12 @@ func (c *Client) roundTrip(ctx context.Context, operation string, build requestB
 	}
 	response, err := c.httpClient.Do(request)
 	if err != nil {
+		// url.Error includes the full request URL. RTA's login query contains a
+		// replayable password digest, so preserve its cause without that URL.
+		var requestError *url.Error
+		if errors.As(err, &requestError) {
+			err = requestError.Err
+		}
 		return nil, 0, 0, &UpstreamError{Operation: operation, Err: err}
 	}
 	defer func() { _ = response.Body.Close() }()

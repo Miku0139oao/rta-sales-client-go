@@ -20,9 +20,8 @@ permissions:
   contents: read
 
 env:
-  GO_VERSION: "1.25.13"
+  GO_VERSION: "1.27.5"
   BUN_VERSION: "1.3.14"
-  WAILS_VERSION: "v3.0.0-beta.8"
 
 jobs:
   portable-draft:
@@ -39,6 +38,9 @@ jobs:
         with:
           go-version: ${{ env.GO_VERSION }}
           cache: true
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22.23.4'
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: ${{ env.BUN_VERSION }}
@@ -62,8 +64,6 @@ jobs:
           bun install --frozen-lockfile
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           bun run verify
-      - name: Install pinned Wails CLI
-        run: go install github.com/wailsapp/wails/v3/cmd/wails3@${{ env.WAILS_VERSION }}
       - name: Build unsigned portable artifact
         shell: pwsh
         env:

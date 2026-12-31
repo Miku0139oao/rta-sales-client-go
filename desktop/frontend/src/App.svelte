@@ -5,6 +5,7 @@
   import AnalysisActivityNotice from './lib/AnalysisActivityNotice.svelte';
   import { translator } from './lib/i18n';
   import { isWebRuntime } from './lib/runtime';
+  import { webStorageStatus } from './lib/webStorage';
   import { loadSettings, saveSettings } from './lib/settings';
   import { readWebBannerAck, writeWebBannerAck } from './lib/webBannerAck';
   import { applyTheme, resolveTheme, systemPrefersDark, watchSystemTheme } from './lib/theme';
@@ -38,7 +39,7 @@
   $: applyTheme(resolvedTheme);
   $: navigationBusy = updateBusy;
   $: if (typeof document !== 'undefined') {
-    document.documentElement.lang = settings.locale === 'en' ? 'en' : 'zh-Hant';
+    document.documentElement.lang = t('ui.App.1');
     document.title = t('app.name');
   }
 
@@ -163,8 +164,6 @@
 
     <md-icon-button
       class="theme-toggle"
-      role="button"
-      tabindex="0"
       aria-label={resolvedTheme === 'dark' ? t('theme.switchToLight') : t('theme.switchToDark')}
       title={resolvedTheme === 'dark' ? t('theme.switchToLight') : t('theme.switchToDark')}
       onclick={toggleTheme}
@@ -183,13 +182,14 @@
     <main id="main-content" bind:this={mainContent} tabindex="-1" onwheel={relayMainWheel}>
       <AnalysisActivityNotice locale={settings.locale} onOpen={() => void navigateTo('analysis')} onCancel={() => window.dispatchEvent(new Event('rta:cancel-query'))} />
       <UpdateNotice {settings} details={activePage === 'settings'} busy={excelBusy || analysisBusy || accountsBusy || itemcodesBusy} onChange={updateSettings} onBusyChange={(busy) => (updateBusy = busy)} />
+      {#if isWebRuntime() && $webStorageStatus.error}<div class="notice warning-notice" role="status">{t('storage.unsaved')}</div>{/if}
       {#if webBannerVisible}
         <div class="notice warning-notice web-preview-notice" role="status">
           <span class="material-symbols-rounded" aria-hidden="true">language</span>
           <div class="web-banner-copy">
             <strong>{t('web.bannerTitle')}</strong>
             <p>{t('web.bannerBody')}</p>
-          <details class="web-banner-details"><summary>{settings.locale === 'en' ? 'Data and privacy details' : '資料與隱私說明'}</summary><ul class="web-notice-list">
+          <details class="web-banner-details"><summary>{t('ui.App.2')}</summary><ul class="web-notice-list">
               <li>{t('web.noticeStore')}</li>
               <li>{t('web.noticeRecord')}</li>
               <li>{t('web.noticeSession')}</li>
@@ -212,7 +212,7 @@
         </div>
       {/if}
       {#if mounted.excel}
-        {#await import('./lib/pages/ExcelPage.svelte') then { default: ExcelPage }}
+        {#await Promise.all([import('./lib/pages/ExcelPage.svelte'), import('@material/web/checkbox/checkbox.js')]).then(([page]) => page) then { default: ExcelPage }}
           <div class="page-host" hidden={activePage !== 'excel'} inert={activePage !== 'excel' ? true : undefined}>
             <ExcelPage
               {t}
@@ -225,21 +225,21 @@
         {/await}
       {/if}
       {#if mounted.accounts}
-        {#await import('./lib/pages/AccountsPage.svelte') then { default: AccountsPage }}
+        {#await Promise.all([import('./lib/pages/AccountsPage.svelte'), import('@material/web/switch/switch.js')]).then(([page]) => page) then { default: AccountsPage }}
           <div class="page-host" hidden={activePage !== 'accounts'} inert={activePage !== 'accounts' ? true : undefined}>
             <AccountsPage {t} locale={settings.locale} onBusyChange={(busy) => (accountsBusy = busy)} />
           </div>
         {/await}
       {/if}
       {#if mounted.itemcodes}
-        {#await import('./lib/pages/ItemCodesPage.svelte') then { default: ItemCodesPage }}
+        {#await Promise.all([import('./lib/pages/ItemCodesPage.svelte'), import('@material/web/button/filled-tonal-button.js')]).then(([page]) => page) then { default: ItemCodesPage }}
           <div class="page-host" hidden={activePage !== 'itemcodes'} inert={activePage !== 'itemcodes' ? true : undefined}>
             <ItemCodesPage {t} locale={settings.locale} onBusyChange={(busy) => (itemcodesBusy = busy)} />
           </div>
         {/await}
       {/if}
       {#if mounted.settings}
-        {#await import('./lib/pages/SettingsPage.svelte') then { default: SettingsPage }}
+        {#await Promise.all([import('./lib/pages/SettingsPage.svelte'), import('@material/web/switch/switch.js')]).then(([page]) => page) then { default: SettingsPage }}
           <div class="page-host" hidden={activePage !== 'settings'} inert={activePage !== 'settings' ? true : undefined}>
             <SettingsPage {t} {settings} onChange={updateSettings} onThemeChange={updateThemePreference} onDirtyChange={(dirty) => (settingsDirty = dirty)} />
           </div>

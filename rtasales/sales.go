@@ -259,69 +259,43 @@ func (c *Client) Sales(ctx context.Context, query SalesQuery) (*SalesResult, err
 }
 
 func (c *Client) fetchSalesWindows(ctx context.Context, query SalesQuery, store storeRecord) ([]SaleItem, trendTotals, error) {
+	// Requests on one client share a serialized cookie lane. Launching Trend
+	// first can occupy that lane before Article fails, delaying cancellation by
+	// an entire upstream timeout. Complete required Article work before Trend.
 	windows := splitSalesDateRange(query.StartDate, query.EndDate)
-	type trendFetch struct {
-		trend trendTotals
-		err   error
-	}
-	workCtx := ctx
-	var cancel context.CancelFunc
-	if !query.SkipTrend && !query.SkipArticle {
-		workCtx, cancel = context.WithCancel(ctx)
-		defer cancel()
-	}
-	var trendDone chan trendFetch
-	if !query.SkipTrend {
-		trendDone = make(chan trendFetch, 1)
-		go func() {
-			var trend trendTotals
-			var err error
-			if query.SkipTrendLookback {
-				trend, err = c.fetchTrendTotals(workCtx, query, store)
-			} else {
-				trend, err = c.fetchTrendSeries(workCtx, query, store)
-			}
-			trendDone <- trendFetch{trend: trend, err: err}
-		}()
-	}
-	if query.SkipArticle {
-		if trendDone == nil {
-			return nil, trendTotals{}, &InputError{Field: "SkipArticle", Message: "requires Trend View"}
-		}
-		fetched := <-trendDone
-		return nil, fetched.trend, fetched.err
-	}
 	var items []SaleItem
-	for _, window := range windows {
-		windowQuery := query
-		windowQuery.StartDate = window.start
-		windowQuery.EndDate = window.end
-		payload := newSalesPayload(windowQuery)
-		payload.StoreID = store.upstreamID
-		payload.StoreIDString = store.filterText
-		windowItems, err := c.fetchArticleItems(ctx, payload, query.Compact)
-		if err != nil {
-			if cancel != nil {
-				cancel()
+	if !query.SkipArticle {
+		for _, window := range windows {
+			windowQuery := query
+			windowQuery.StartDate = window.start
+			windowQuery.EndDate = window.end
+			payload := newSalesPayload(windowQuery)
+			payload.StoreID = store.upstreamID
+			payload.StoreIDString = store.filterText
+			rows, err := c.fetchArticleItems(ctx, payload, query.Compact)
+			if err != nil {
+				return nil, trendTotals{}, err
 			}
-			if trendDone != nil {
-				<-trendDone
-			}
-			return nil, trendTotals{}, err
+			items = append(items, rows...)
 		}
-		items = append(items, windowItems...)
+		if len(windows) > 1 {
+			items = mergeSaleItems(items)
+		}
 	}
-	if len(windows) > 1 {
-		items = mergeSaleItems(items)
-	}
-	if trendDone == nil {
+	if query.SkipTrend {
 		return items, trendTotals{}, nil
 	}
-	fetched := <-trendDone
-	if fetched.err != nil {
-		return nil, trendTotals{}, fetched.err
+	var trend trendTotals
+	var err error
+	if query.SkipTrendLookback {
+		trend, err = c.fetchTrendTotals(ctx, query, store)
+	} else {
+		trend, err = c.fetchTrendSeries(ctx, query, store)
 	}
-	return items, fetched.trend, nil
+	if err != nil {
+		return nil, trendTotals{}, err
+	}
+	return items, trend, nil
 }
 
 func (c *Client) fetchArticleItems(ctx context.Context, payload salesQueryPayload, compact bool) ([]SaleItem, error) {

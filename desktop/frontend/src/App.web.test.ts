@@ -22,7 +22,7 @@ describe('web privacy banner', () => {
     render(App);
     expect(screen.getByText('使用者需知')).toBeInTheDocument();
     expect(screen.getByText(/伺服器不持久儲存帳號與密碼/)).toBeInTheDocument();
-    expect(screen.getByText(/本機完整報表使用 localStorage 或 IndexedDB/)).toBeInTheDocument();
+    expect(screen.getByText(/完整報表保存在此瀏覽器的 IndexedDB/)).toBeInTheDocument();
     await fireEvent.click(screen.getByText('我已知曉'));
     expect(screen.queryByText('我已知曉')).not.toBeInTheDocument();
     expect(localStorage.getItem(WEB_BANNER_ACK_KEY)).toBe('1');

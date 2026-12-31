@@ -29,24 +29,21 @@ func (a *App) persistSalesReport() {
 	for key, packed := range a.salesPacked {
 		document.Packed[key] = packed
 	}
-	a.salesResultMu.Unlock()
 	if document.SavedAt.IsZero() {
 		document.SavedAt = time.Now()
 	}
-	if !store.beginPersist() {
-		return
-	}
-	go func() {
-		defer store.endPersist()
-		_ = store.saveSalesReport(document)
-	}()
+	store.enqueueSalesReport(document)
+	a.salesResultMu.Unlock()
 }
 
 func (a *App) clearPersistedSalesReport() {
 	if a.reportCache == nil {
 		return
 	}
-	_ = a.reportCache.clearSalesReport()
+	a.salesResultMu.Lock()
+	done := a.reportCache.enqueueClearSalesReport()
+	a.salesResultMu.Unlock()
+	_ = <-done
 }
 
 // LoadSalesAnalysisSnapshot returns the last finished report, restoring the

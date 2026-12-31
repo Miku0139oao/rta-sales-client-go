@@ -71,7 +71,7 @@ Get-Content .\SHA256SUMS.txt
 
 ## Using the library
 
-Go 1.25 or newer:
+Go 1.26.10 or newer:
 
 ```bash
 go get github.com/Miku0139oao/rta-sales-client-go@latest
@@ -143,21 +143,15 @@ Desktop work is Windows-only. Library tests also run on the Linux CI runners.
 
 Install:
 
-- Go 1.25+ (CI installs 1.25.13 so govulncheck matches a patched standard library)
-- [Bun 1.3.14](https://bun.sh) — the frontend is pinned to Bun, not npm
+- Go 1.27.3+ (CI pins 1.27.3 so govulncheck matches a patched standard library; the MyGo CLI is pinned as `go tool mygo` in `go.mod`)
+- [Bun 1.3.14](https://bun.sh) — the frontend is pinned to Bun, not npm (needed only for the web edition / legacy Wails frontend)
 - Git and PowerShell
-- WebView2 (normally installed with Edge on Windows 10/11), or the desktop window will not start
-- Microsoft Edge WebView2 Runtime (install manually if absent); NSIS is not required.
 
-Wails is pinned at `v3.0.0-beta.8`. You do not have to install it yourself; the scripts `go run` that version. To install it globally:
-
-```powershell
-go install github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0-beta.8
-```
+The desktop app uses the [MyGo](https://github.com/egoist/mygo) native UI (`github.com/egoist/mygo v0.11.1`) and renders with Direct3D 11 on Windows, so WebView2 is no longer required. The MyGo CLI is a Go tool in `go.mod`; run `go tool mygo build` or `go tool mygo dev` directly, no separate install.
 
 No GPU, CGO, or Tesseract. Tests use synthetic images and a local HTTP fixture. They never call RTA.
 
-Layout: repo root is the library; `cmd/rta-excel-filler` is the desktop entry; `desktop/frontend` is Svelte; `cmd/rta-xlsx-fill` is the CLI; `scripts` is the local tooling.
+Layout: repo root is the library (`mygo.json` configures the MyGo app); `cmd/rta-native` is the desktop entry (MyGo native UI, also `--mcp` stdio mode); `cmd/rta-mcp` is the standalone MCP server; `cmd/rta-web` is the Relay server; `cmd/rta-excel-filler` is the legacy Wails entry; `desktop/frontend` is Svelte (web edition); `cmd/rta-xlsx-fill` is the CLI; `scripts` is the local tooling.
 
 ## Build from source
 
@@ -167,6 +161,7 @@ Clone, then work from the repo root.
 git clone https://github.com/Miku0139oao/rta-sales-client-go.git
 cd rta-sales-client-go
 
+# Only the web edition / legacy Wails frontend needs the Svelte build:
 cd desktop\frontend
 bun install --frozen-lockfile
 cd ..\..
@@ -193,7 +188,7 @@ go build -o rta-xlsx-fill.exe ./cmd/rta-xlsx-fill
 
 `go run ./cmd/rta-xlsx-fill ...` is fine too.
 
-Desktop with hot reload (UI reloads; Go binding changes restart the window):
+Desktop with hot reload (MyGo dev rebuilds and restarts the native window on Go changes):
 
 ```powershell
 ./scripts/dev.ps1
@@ -205,14 +200,14 @@ Build the Windows portable executable only:
 ./scripts/build-desktop.ps1
 ```
 
-Output lands in `release\`. The script builds the frontend, injects `wails.json` productVersion into `internal/buildinfo.Version`, checks Windows resource versions, builds and signs the portable executable when signing tools are available, then hashes that exact output only. Use `-RequireSign` for signed builds. Ordinary `go build` uses `dev` and cannot update. CI stages unsigned artifacts as draft only. For explicit signed publication from a clean checkout, use `scripts/publish-portable.ps1 -Tag vX.Y.Z -Commit <full-sha> -PublisherReference <previous-trusted-portable.exe>`; it refuses historical published releases and validates downloaded draft copies before publishing. See [update safety and signed sandbox validation](docs/portable-updates.md). WebView2 installation is manual.
+Output lands in `release\`. The script runs `go tool mygo build -platform windows/amd64 -skip-installer`, which embeds the icon, manifest and version resources from `mygo.json`; it injects the `wails.json` productVersion into `internal/buildinfo.Version` through `MYGO_LDFLAGS`, checks Windows resource versions, signs the portable executable when signing tools are available, then hashes that exact output only. Use `-RequireSign` for signed builds. Ordinary `go build` uses `dev` and cannot update. CI stages unsigned artifacts as draft only. For explicit signed publication from a clean checkout, use `scripts/publish-portable.ps1 -Tag vX.Y.Z -Commit <full-sha> -PublisherReference <previous-trusted-portable.exe>`; it refuses historical published releases and validates downloaded draft copies before publishing. See [update safety and signed sandbox validation](docs/portable-updates.md). WebView2 is not required.
 
-Change the product name or version in `cmd/rta-excel-filler/wails.json` and `cmd/rta-excel-filler/build/windows/info.json`.
+Keep the product version in sync in `cmd/rta-excel-filler/wails.json`, `cmd/rta-excel-filler/build/windows/info.json` and `mygo.json` (the test in `cmd/rta-excel-filler/installer_meta_test.go` enforces it). Change the product name in `wails.json`, `info.json` and `mygo.json`'s `windows.displayName`.
 
 CI tests on Ubuntu, then builds on Windows with the same `build-desktop.ps1`. Local verify does not package the app or run `govulncheck`.
 
 ## Do not commit
 
-`.env`, cookies, populated mappings, `*.filled.xlsx`, `cmd/rta-excel-filler/build/bin/`. Generated Wails files under `desktop/frontend/src/lib/wails/` and `desktop/frontend/bindings/` are ignored too.
+`.env`, cookies, populated mappings, `*.filled.xlsx`, `cmd/rta-excel-filler/build/bin/`, `build/` (MyGo build output). Generated Wails files under `desktop/frontend/src/lib/wails/` and `desktop/frontend/bindings/` are ignored too.
 
 Do not log cookies, passwords, full upstream bodies, or `SaleItem.Raw`.

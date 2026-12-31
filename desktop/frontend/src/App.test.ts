@@ -83,6 +83,7 @@ describe('desktop application shell', () => {
     await fireEvent.click(accountsNav);
     await waitFor(() => expect(screen.getByText('主要帳號')).toBeInTheDocument());
 
+    await waitFor(() => expect(container.querySelector('[aria-label^="編輯"]')).not.toBeNull());
     const editButton = container.querySelector('[aria-label^="編輯"]');
     expect(editButton).not.toBeNull();
     await fireEvent.click(editButton!);
@@ -131,11 +132,11 @@ describe('desktop application shell', () => {
   it('toggles the effective theme from the top bar and persists the choice', async () => {
     render(App);
     expect(document.documentElement.dataset.theme).toBe('light');
-    await fireEvent.click(screen.getByRole('button', { name: '切換為深色主題' }));
+    await fireEvent.click(document.querySelector('md-icon-button[aria-label="切換為深色主題"]')!);
 
     expect(document.documentElement.dataset.theme).toBe('dark');
     expect(JSON.parse(localStorage.getItem('rta-sales-desktop-settings-v2') ?? '{}')).toMatchObject({ theme: 'dark' });
-    expect(screen.getByRole('button', { name: '切換為亮色主題' })).toBeInTheDocument();
+    expect(document.querySelector('md-icon-button[aria-label="切換為亮色主題"]')!).toBeInTheDocument();
   });
 
   it('follows live system theme changes until the quick toggle pins a preference', async () => {
@@ -152,7 +153,7 @@ describe('desktop application shell', () => {
       change?.({ matches: true } as MediaQueryListEvent);
       await waitFor(() => expect(document.documentElement.dataset.theme).toBe('dark'));
 
-      await fireEvent.click(screen.getByRole('button', { name: '切換為亮色主題' }));
+      await fireEvent.click(document.querySelector('md-icon-button[aria-label="切換為亮色主題"]')!);
       expect(JSON.parse(localStorage.getItem('rta-sales-desktop-settings-v2') ?? '{}')).toMatchObject({ theme: 'light' });
       change?.({ matches: true } as MediaQueryListEvent);
       expect(document.documentElement.dataset.theme).toBe('light');

@@ -116,7 +116,7 @@ describe('account safety workflow', () => {
     await fireEvent.input(screen.getByLabelText('顯示名稱'), { target: { value: 'Editable profile' } });
     await fireEvent.input(screen.getByLabelText('帳號'), { target: { value: 'account' } });
     await fireEvent.input(screen.getByLabelText('密碼'), { target: { value: 'password' } });
-    await fireEvent.click(button(container, '儲存'));
+    await fireEvent.submit((button(container, '儲存')).closest('form')!);
 
     await waitFor(() => expect(screen.getByText('Editable profile')).toBeInTheDocument());
     const card = screen.getByText('Editable profile').closest('.profile-card')!;
@@ -127,7 +127,7 @@ describe('account safety workflow', () => {
 
     await fireEvent.click(editButton);
     await fireEvent.input(screen.getByLabelText('顯示名稱'), { target: { value: 'Renamed profile' } });
-    await fireEvent.click(button(container, '儲存'));
+    await fireEvent.submit((button(container, '儲存')).closest('form')!);
     await waitFor(() => expect(screen.getByText('Renamed profile')).toBeInTheDocument());
     expect(save).toHaveBeenLastCalledWith(expect.objectContaining({
       id: 'profile-added', displayName: 'Renamed profile', account: '', password: '',
@@ -182,7 +182,7 @@ describe('account safety workflow', () => {
     await fireEvent.input(screen.getByLabelText('新密碼（留空表示不變）'), { target: { value: 'replacement-password' } });
     expect(activationSwitch).toHaveAttribute('selected', 'false');
     expect(activationSwitch).toHaveAttribute('disabled', 'true');
-    await fireEvent.click(button(container, '儲存'));
+    await fireEvent.submit((button(container, '儲存')).closest('form')!);
 
     await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
     expect(save).toHaveBeenCalledWith(expect.objectContaining({
@@ -261,8 +261,8 @@ describe('account safety workflow', () => {
     await waitFor(() => expect(screen.getByText('Primary')).toBeInTheDocument());
     await fireEvent.click(container.querySelector('.danger-action')!);
     const deleteButton = button(container, '刪除');
-    await fireEvent.click(deleteButton);
-    await fireEvent.click(deleteButton);
+    await fireEvent.submit(deleteButton.closest('form')!);
+    await fireEvent.submit(deleteButton.closest('form')!);
 
     expect(remove).toHaveBeenCalledTimes(1);
     expect(remove).toHaveBeenCalledWith({ profileId: profile.id });
@@ -283,10 +283,10 @@ describe('account safety workflow', () => {
     const { container } = render(AccountsPage, { props: { t: translator('zh-TW'), locale: 'zh-TW' } });
     await waitFor(() => expect(screen.getByText('Primary')).toBeInTheDocument());
     await fireEvent.click(container.querySelector('.danger-action')!);
-    await fireEvent.click(button(container, '刪除'));
+    await fireEvent.submit((button(container, '刪除')).closest('form')!);
 
     const dialog = container.querySelector('.app-dialog')!;
-    await waitFor(() => expect(dialog.querySelector('[role="alert"]')).toHaveTextContent('無法完成操作。原因如下： failed'));
+    await waitFor(() => expect(dialog.querySelector('[role="alert"]')).toHaveTextContent('failed'));
     expect(dialog).toBeInTheDocument();
   });
 

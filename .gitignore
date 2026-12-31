@@ -16,6 +16,7 @@ cookies.json
 
 # Build and test output
 bin/
+/build/
 release/
 release-ci-*/
 output/
@@ -59,3 +60,5 @@ scripts/deploy-web-preview.ps1
 .vscode/
 .DS_Store
 Thumbs.db
+
+desktop/frontend/.web-assets/

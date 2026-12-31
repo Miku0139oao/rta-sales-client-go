@@ -2,19 +2,36 @@
 
 English | [繁體中文](README.zh-TW.md)
 
-**RTA 銷售分析** (English name: **RTA Sales Analyzer**) is a desktop application for reviewing store sales, exporting PDF reports, and writing figures into the company's Excel workbook. A live web edition is at [rtasales.com](https://rtasales.com). Current desktop releases are Windows 64-bit portable-only; Linux and macOS desktop builds are no longer published.
+**RTA 銷售分析** (English name: **RTA Sales Analyzer**) is a desktop application for reviewing store sales, exporting reports, and writing daily figures into the company's Excel workbook. A live web edition is at [rtasales.com](https://rtasales.com). Current desktop releases are Windows 64-bit portable-only; Linux and macOS desktop builds are no longer published.
 
-After installation, the application is operated with the mouse. Programming knowledge and command-line use are not required.
+The desktop UI is built with **MyGo**, a pure-Go native desktop framework (`cmd/rta-native`, `github.com/egoist/mygo v0.11.1`, configured by `mygo.json`). It renders natively without **WebView2**. The Start menu / window title is **RTA 銷售分析**, and the distributed file is `RTA-Excel-Filler-portable.exe` (Windows 64-bit, no installer).
 
 The application can:
 
-1. **Sign in to RTA** and complete the captcha automatically
-2. **Display store sales**, compared with the previous month and the same month of the previous year
-3. **Export PDF reports** (one combined report and one report per store, suitable for meetings)
-4. **Write the day's sales amount and transaction count** into the company's existing Excel workbook
+1. **Sign in to RTA** and handle the captcha automatically (directly or through a Relay Server)
+2. **Analyze store sales** across periods, stores, categories (L1–L5), line-item products, weekly comparisons, and local history
+3. **Export reports** as AI-ready Markdown (`.md`), JSON (`.json`), and Excel (`.xlsx`) in the native desktop app; **CJK PDF reports** are exported locally in the browser via the web edition ([rtasales.com](https://rtasales.com))
+4. **Write daily sales amount and transaction count** into the company's existing `.xlsx` workbook without ever modifying the source file
+5. **Expose backend workflows to AI agents via MCP** (stdio or local Streamable HTTP) and **host or route through a Relay Server**
 
-The Start menu shortcut is named **RTA 銷售分析**.  
-The supported distribution is `RTA-Excel-Filler-portable.exe` (Windows 64-bit, no installer). Historical releases remain unchanged.
+---
+
+## Native desktop UI (MyGo)
+
+Starting from the MyGo migration, the Windows portable app (`RTA-Excel-Filler-portable.exe`) is built from `cmd/rta-native` with `go tool mygo build` via `scripts/build-desktop.ps1` and requires **no WebView2 runtime**.
+
+The sidebar provides six pages:
+
+- **Sales Analysis** — Run month comparisons or date ranges, inspect Overview (with KPI cards, period chart, and top products), Stores, Categories (L1–L5), searchable/paginated Products, Weekly comparison, and saved History; export `.md`, `.json`, or `.xlsx`.
+- **Excel Fill** — Scan, preview, retry failed rows, and save a new `.xlsx` copy with updated sales amount (column L) and transaction count (column AB).
+- **Accounts** — Add, edit, test sign-in, enable/disable, reorder priority (**Move up** / **Move down**), and delete RTA accounts stored in Windows Credential Manager.
+- **Item Codes** — Manage item-code (`man-code`) groups and import/export JSON catalogs.
+- **Relay** — Start/stop the built-in local Relay Server (`desktop.NewWebServer()`, default `127.0.0.1:8787`), view active session/lane counts, test remote Relay health, and toggle Relay client routing.
+- **Settings** — Switch UI language (**繁體中文 / English**) and theme (**System / Light / Dark**), configure query limits and local mapping, start/stop the local HTTP MCP server, view data folder and version, and clear local data with confirmation.
+
+The header bar displays the active Relay status badges, a live **MCP** toggle switch for the local HTTP MCP server, and quick language/theme buttons. Only one window instance can run at a time (second launches focus the existing window).
+
+Legacy Wails source remains in `cmd/rta-excel-filler` and `desktop/frontend` (which also builds the web edition).
 
 ---
 
@@ -24,70 +41,32 @@ New builds read version and changelog metadata from a fixed [GitHub Pages manife
 
 **0.4.8 and earlier API-based clients need a one-time manual upgrade to a Pages-enabled release.** Finish work, close the app, keep a backup, then replace it at the same path and filename. Old clients cannot learn this endpoint automatically and may encounter GitHub API rate limits. See [update safety and deployment](docs/portable-updates.md).
 
-## v0.4.15 (current stable)
+---
 
-The web edition saves the latest complete report and all period details on this browser, using localStorage for small reports and IndexedDB for larger reports. Reopening restores the original account and query without depending on an expired server report. Saved reports show their timestamp and offer explicit refresh and clear actions; failed or incomplete queries retain the previous saved report.
+## Release highlights
+
+### v0.4.15 (current stable)
+
+The web edition runs query scheduling, embedded OCR, report calculations and Excel filling in a Web Worker using Go WebAssembly. PDF generation (with CJK support) also runs locally in the browser. The server relays only allowlisted RTA requests and keeps short-lived login cookies in memory; workbooks and reports are not uploaded for server storage. Completed reports use IndexedDB. Legacy localStorage reports migrate only after a successful commit, and failed saves keep the previous completed report.
+
+Passwords stay in page memory by default. Users may explicitly enable “Remember password on this browser”; saved passwords are not encrypted. Previously saved passwords are used only for the current page until the user opts in again. Settings offers a confirmed action to clear this application’s accounts, login state, reports, history and settings without removing downloaded files.
 
 Mobile analysis uses touch-friendly navigation and paginated product cards, with full-table and full-column export options. Old summary-only reports whose server details have expired need one new query.
 
 [v0.4.15 release notes (Traditional Chinese)](docs/releases/v0.4.15.zh-TW.md) · [Browser report storage](docs/browser-report-cache.md) · [Validation and publication](docs/releases/v0.4.15.validation.md).
 
-## v0.4.14
+### Earlier milestones
 
-Sales analysis now has cross-page task progress, failed-job-only retry, report scope/freshness, searchable configurable tables, local history comparison, and saved one-click query/export workflows. PDF/Excel/AI files can be bundled into one ZIP. Historical summaries stay on the device and are limited to 20 records without automatic deletion.
+- **v0.4.14** — Cross-page task progress, failed-job-only retry, report scope/freshness, searchable configurable tables, local history comparison (up to 20 summaries), saved one-click query/export workflows, and ZIP bundles. [Release notes](docs/releases/v0.4.14.zh-TW.md) · [Workflows and storage](docs/report-workflows.md).
+- **v0.4.13** — Portable updates support ordinary local installation folders, preserving private staging, signed publisher/version/hash checks, locks, and backup recovery. [Release notes](docs/releases/v0.4.13.zh-TW.md).
+- **v0.4.12** — Pre-flight executable and ancestor-folder permission checks with localized recovery instructions and manual download fallback. [Release notes](docs/releases/v0.4.12.zh-TW.md).
+- **v0.4.11** — Category share denominator based on filtered same-period category net sales, separate amount/share columns in analysis Excel/TSV exports, unencrypted gzip-compressed desktop report cache (`sales-report.json.gz`), and workbook session restore (path and sheet only). [Release notes](docs/releases/v0.4.11.zh-TW.md).
+- **v0.4.9** — Version metadata and changelogs moved to GitHub Pages manifest (`latest.json`). [Release notes](docs/releases/v0.4.9.zh-TW.md).
+- **v0.4.8** — Fullscreen update/Settings alignment and in-app changelog viewer. [Release notes](docs/releases/v0.4.8.zh-TW.md).
+- **v0.4.7** — Redesigned update controls and confirmation dialog. [Release notes](docs/releases/v0.4.7.zh-TW.md).
+- **v0.4.6** — Initial GitHub Releases signed portable self-update support (with backup and restart; validated at that time on the earlier Wails portable fixture pair). [Release notes](docs/releases/v0.4.6.zh-TW.md).
 
-[v0.4.14 release notes (Traditional Chinese)](docs/releases/v0.4.14.zh-TW.md) · [Report workflows and storage](docs/report-workflows.md).
-
-## v0.4.13
-
-Updates now support ordinary local installation folders, including inherited Modify permissions and different disk/folder owners. Private staging, signed publisher/version/hash checks, file identities, locks and backup recovery remain. Local accounts allowed to modify installation folders are trusted; no folder ACL is changed.
-
-If v0.4.12 or an older updater already blocks your path, close the app and manually replace it once, preserving its filename and a backup. Later updates can use the same folder.
-
-[v0.4.13 release notes (Traditional Chinese)](docs/releases/v0.4.13.zh-TW.md).
-
-## v0.4.12
-
-Portable updates now check the executable and ancestor folders before offering automatic installation. Rejected owners or permissions show the affected path, localized recovery instructions, and a manual Release download link. Installation repeats the safety checks; no folder permissions are changed automatically.
-
-[v0.4.12 release notes (Traditional Chinese)](docs/releases/v0.4.12.zh-TW.md).
-
-## v0.4.11
-
-Queries continue while navigating between pages, errors retain their causes, and repeated sales analysis reuses short-lived login sessions and authorized-store caches.
-
-- **Category share:** each category's net sales divided by the **sum of filtered category net sales for the same period**, not unfiltered whole-store sales or just the displayed Top N. Each period has its own denominator. Incomplete/missing period data, missing values, or a zero denominator leave the share blank (PDF uses `-`), not 0%. Valid negative net sales are not forced to zero.
-- **Display and export:** category comparison shares appear below amounts on screen and in the PDF category performance panel. Analysis-table Excel exports and copied TSV use separate amount/share columns: Excel stores numeric ratios with percentage formatting; TSV represents them as percentage text, separate from amounts. This is distinct from the daily Excel-fill workflow.
-- **Desktop report restore:** a finished sales report is saved asynchronously as **unencrypted gzip-compressed JSON**. With a usable cache, restarting restores the previous report and its saved-time notice; it is the old query result, **not a fresh RTA query**. Run analysis again for current figures. Pending reports are not saved, and a failed cache write or unusable cache can prevent restoration; export important work yourself.
-- **Excel and navigation:** desktop restart remembers only the workbook path and sheet selection and rescans the existing file. It does not restore pre-restart analysis previews or write results. Switching pages within the same session retains page state; this is not a promise to persist all state across restarts. Settings drafts remain when switching pages, and unsaved changes are marked on the Settings page and navigation; click **Save** to apply workload/mapping changes.
-
-[v0.4.11 release notes (Traditional Chinese)](docs/releases/v0.4.11.zh-TW.md).
-
-## What's new in 0.4.9
-
-Version metadata and changelogs now come from GitHub Pages, without a login, token or anonymous GitHub API quota. Startup caching and failure backoff reduce requests. Executables remain signed GitHub Release assets.
-
-**Users of 0.4.8 or older affected by API rate limits should download 0.4.9 manually once.** [Release notes and migration instructions (Traditional Chinese)](docs/releases/v0.4.9.zh-TW.md).
-
-## Fullscreen and changelog improvements in 0.4.8
-
-Fullscreen update and Settings cards now share the same centered width. A version-labelled Changelog reads GitHub Release notes even when the app is already up to date.
-
-[Release notes and screenshots (Traditional Chinese)](docs/releases/v0.4.8.zh-TW.md). Users of 0.4.6/0.4.7 can upgrade from Settings → Check for updates.
-
-## UI improvements in 0.4.7
-
-Update controls now match the existing desktop Settings UI: version badges, switches, primary/secondary actions, collapsible release notes and a redesigned confirmation dialog, with light/dark and narrow-screen support.
-
-[Release notes and screenshots (Traditional Chinese)](docs/releases/v0.4.7.zh-TW.md). Users of 0.4.6 can upgrade from Settings → Check for updates.
-
-## Updates introduced in 0.4.6
-
-GitHub Releases now powers in-app update checks, release notes and explicitly confirmed, verified downloads with backup and restart. Startup checks can be disabled; downloads never start automatically. Future Windows releases are portable-only, with no separate update server.
-
-**Users of 0.4.5 and older must first download 0.4.6 manually.** Close the old app, retain a backup and replace it at the same path and filename to preserve settings. Subsequent upgrades can use the in-app updater.
-
-[Release notes and update screenshots (Traditional Chinese)](docs/releases/v0.4.6.zh-TW.md). Those screenshots show the earlier isolated signed fixture pair, not the final 0.4.7 UI.
+---
 
 ## Runtime architecture
 
@@ -101,11 +80,9 @@ Explore the repository's high-level runtime architecture, primary workbook path,
 
 ## Requirements
 
-- **Windows 10 or 11 (64-bit)** for the supported desktop, or the web edition in a current browser
-- A network connection that can reach RTA
+- **Windows 10 or 11 (64-bit)** for the supported desktop portable executable (**no WebView2 runtime required**), or a current browser for the web edition
+- A network connection that can reach RTA directly or via a configured Relay Server
 - One or more RTA accounts with access to the stores you need to review
-
-Use the Windows portable executable. If Microsoft Edge WebView2 Runtime is missing, install it manually from Microsoft before launching.
 
 ---
 
@@ -117,20 +94,20 @@ Use the Windows portable executable. If Microsoft Edge WebView2 Runtime is missi
 
 Only one window may run at a time. If a launch appears to do nothing, check the taskbar; the application may already be open.
 
-A silent walkthrough with captions, updated for 0.4.4 filters and export:
+A silent walkthrough with captions (recorded on v0.4.4 filters and export):
 
 [Tutorial video](https://github.com/Miku0139oao/rta-sales-client-go/releases/download/v0.4.4/RTA-Sales-Analyzer-tutorial.mp4)
 
 A longer written guide (Traditional Chinese): [docs/tutorial.zh-TW.md](docs/tutorial.zh-TW.md)
 
-### Other release files
+### Release files
 
 | File | When to use it |
 | --- | --- |
-| `RTA-Excel-Filler-portable.exe` | Windows 64-bit, no installation. Requires [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/) |
-| `SHA256SUMS.txt` | Used by IT to verify that a file has not been altered. Everyday users may ignore it |
+| `RTA-Excel-Filler-portable.exe` | Windows 64-bit portable executable (MyGo native UI; built via `go tool mygo build` and `scripts/build-desktop.ps1`). No installer and no WebView2 needed |
+| `SHA256SUMS.txt` | Used by IT to verify file integrity with SHA-256. Everyday users may ignore it |
 
-The release workflow stages unsigned Windows portable artifacts as a **draft only**. Signed publication requires explicit local validation with `scripts/publish-portable.ps1`; see [portable update safety and limitations](docs/portable-updates.md). Settings can check for newer stable releases (startup checks can be disabled); checks never download executables. Trusted signed Windows portable builds offer **Download and restart** after an explicit warning: finish/export your work first. The v0.4.11 build can restore a cached finished report, but pending work and Excel analysis/write results are not restored; do not rely on the cache as a backup. Accounts, saved settings and the old executable backup are preserved. Development, unsigned or unsupported builds explain why installation is unavailable; update those manually with the app closed, preserving its path, filename and an old backup. An isolated signed fixture pair passed real Wails upgrade and settings-preservation checks. HTTP was fixture-backed; see the documented validation scope and limits.
+The release workflow stages unsigned Windows portable artifacts as a **draft only**. Signed publication requires explicit local validation with `scripts/publish-portable.ps1`; see [portable update safety and limitations](docs/portable-updates.md). Signed Windows portable builds include self-update lifecycle support via the GitHub Pages manifest and verified GitHub Release assets; development or unsigned builds report installation as unsupported. Always finish and export your work before updating.
 
 ---
 
@@ -141,10 +118,10 @@ Open **Accounts** on the left, then choose **Add account**.
 Complete the following fields:
 
 - **Display name** — a label for your own use, such as “Main” or “North”
-- **Account** — the RTA login
+- **RTA account** — the RTA login
 - **Password** — the RTA password
 
-**Test and enable** is the recommended action. The application signs in to RTA, so the captcha and store access are verified.  
+Enable the account and click **Test** on the row to verify sign-in, captcha handling, and authorized store count.  
 Disabled accounts are ignored by Sales analysis and Excel fill.
 
 ![Accounts](docs/images/account-pool-desktop-verified.png)
@@ -154,25 +131,24 @@ Disabled accounts are ignored by Sales analysis and Excel fill.
 The list order is the priority, from top to bottom.  
 If two enabled accounts can access the same store, the account higher in the list is used.
 
-Use **Move up** / **Move down** on each row to change the order.
+Use **Up / Down** (**Move up** / **Move down**) on each row to change the order.
 
-Passwords are stored in Windows Credential Manager. They are not stored as plain text.  
-Deleting an account also deletes its password.
+Passwords and login names are stored in **Windows Credential Manager** (`RTA Excel Filler/profile/<id>`). They are not stored as plain text in profile files.  
+Deleting an account also deletes its saved credentials and encrypted cookie file.
 
 ---
 
 ## Sales analysis
 
-Use this page to review a month, compare it with the previous year, and export PDFs.
+Use this page to review a month or custom date range, inspect store/category/product performance, and export reports.
 
-1. Open **Sales analysis**.
-2. Select an enabled account.
-3. Select the stores (Select all is acceptable).
+1. Open **Sales Analysis**.
+2. Select an enabled account, or keep **All enabled accounts (auto)** to route automatically by priority.
+3. Click the store selector button to pick specific stores (or leave unselected for all authorized stores).
 4. Choose a period:
-   - **Month comparison** (the usual choice): select one month
-   - **Date range**: set your own start and end dates
-   - **Week comparison**: set a date range and compare matching weekdays; useful for weekend or fixed-weekday activity
-5. Click **Run analysis** and wait for the query to finish.
+   - **Month** (`YYYY-MM`): runs the standard 5-period month comparison
+   - **Date range** (`YYYY-MM-DD ~ YYYY-MM-DD`): queries your chosen start and end dates
+5. Click **Run analysis** and wait for the query to finish. If some stores fail, click **Retry failed**.
 
 ![Sales analysis overview](docs/images/sales-analysis-overview.png)
 
@@ -186,35 +162,32 @@ If you select August, the application loads five periods:
 | Previous | The month before that |
 | Two periods ago | The month before previous |
 | Same month last year | August of the previous year |
-| Following month last year | September of the previous year (useful when planning what to restock or promote next) |
+| Following month last year | September of the previous year (useful for restock or promotion planning) |
 
-If the selected month is still in progress, the first four periods end on today's day of the month, so the comparison remains aligned.  
-On 16 August, previous ends on 16 July, and last year ends on 16 August of the previous year.  
-Last year's following month is always the full month.
+If the selected month is still in progress, the first four periods end on today's day of the month, so the comparison remains aligned. Last year's following month is always the full month.
 
-### After the query
+### After the query (tabs)
 
-- **Overview** — net sales, sales amount, returns, transactions, basket value, top products
-- **Weekly** — how each week and store moved inside the current period
-- **Focus** — products that sold well in last year's following month
-- **Categories** — how each category moved across periods
-- **Products** — line items; narrow them with the category filters or search
-- **Store comparison** — each store's current, previous, and year-ago totals
+- **Overview** — Net sales, sales amount, returns, net quantity, transactions, basket value, net sales by period bar chart, and top products (by amount, top 25)
+- **Stores** — Each store's sales, returns, net quantity, transactions, and basket value
+- **Categories** — Category hierarchy selector (**L1–L5**) with net sales, share (of filtered same-period category net sales), and net quantity
+- **Products** — Paginated line items (50 rows/page) with keyword search (code/name/brand/category), sort (**Amount / Qty / Code**), and toggles to exclude $0 gifts or stamps
+- **Weekly** — Weekly sales and customer counts (this week vs. last week, weekday vs. weekend) when present in the report
+- **History** — Saved local report summaries (click **Save to history** on a complete report, or delete entries)
 
-Transactions and basket value are whole-store figures.  
-If you filter to one category or one product, those two numbers are hidden, because the source has no figure at that grain.
+Transactions and basket value are whole-store figures. If you filter to a single category or product, those two numbers are omitted because the source has no figure at that grain.
 
-### Export PDF and AI files
+### Exporting reports
 
-Click **Export PDF**. If category filters or search are active, the dialog defaults to **Use the current analysis filters** and lists what you selected.
+In the **MyGo native desktop app**, the export strip above the report tabs supports:
 
-- **PDF report** and **Export for AI analysis** share that same filter. You do not pick categories again.
-- Choose **Ignore on-screen filters** if you want whole-store figures.
-- The AI file is Markdown: drop it into any AI and it writes the report. No extra prompt.
-- If you have item-code groups, the main PDF keeps a one-page summary per group unless you ask for a separate detailed PDF.
+- **Export Markdown (`.md`)** — AI-ready summary briefing you can drop into any AI tool
+- **Export JSON (`.json`)** — Structured briefing JSON
+- **Export Excel (`.xlsx`)** — Multi-sheet analysis workbook export
 
-Pick a folder to write the files. If a name already exists, a number is added. **Existing files are not overwritten.**  
-The full walkthrough is in [docs/tutorial.zh-TW.md](docs/tutorial.zh-TW.md).
+Choose a destination folder. Existing files are **never overwritten** (a numeric suffix is added if the name already exists).
+
+> **PDF export note:** CJK PDF report generation (`匯出 PDF`) is currently performed locally in the browser in the **web edition** ([rtasales.com](https://rtasales.com)). In the MyGo native desktop app, pure-Go CJK PDF export is planned for a follow-up update.
 
 ---
 
@@ -236,42 +209,218 @@ The default sheet name is `Dairly` (that spelling is used in the actual workbook
 
 **1. Select the range**
 
-- Click **Open Excel file**, or drop an `.xlsx` onto the window (`.xls` is not supported)
-- Select the sheet and the inclusive dates
-- Review the scan summary: store count, date count, and available accounts
+- Click **Open Excel (`.xlsx`)**, or drop an `.xlsx` file onto the window (`.xls` is not supported)
+- Select the sheet and inclusive **From / To** dates (click **Rescan** after changing them if needed)
+- Review the scan summary: rows, stores, jobs, and available accounts
 - Click **Start analysis**
 
 ![Select Excel range](docs/images/excel-range-desktop.png)
 
 **2. Review the results**
 
-Each row is marked:
+Filter rows with **All / Change / Same / Issues**:
 
-- **Will change** — a new number will be written
-- **Unchanged** — already matches RTA
-- **Issue / Query failed** — this row will not be written until you resolve or skip it
+- **Change** — a new number will be written
+- **Same** — already matches RTA
+- **Issues / failed** — this row will not be written until you resolve or skip it
 
 ![Review Excel results](docs/images/excel-results-desktop.png)
 
 **3. Save a copy**
 
-When the preview is correct, click **Save and write** and choose where the new file should be saved.  
-The success card shows the **file name** and **folder** separately.  
-Click **Open file** to open it in Excel, or **Show in folder**.
+When the analysis is complete and the preview is correct, click **Save and write** and choose where the new file should be saved.  
+The completion bar displays the saved copy path with the **file name**, and provides **Open file** and **Show in folder**.
 
 ![Save finished](docs/images/excel-success-desktop.png)
 
 ### Before you write
 
 - **The source file is never overwritten.**
-- If a cell already contains a different number, turn on **Overwrite all differing values**, or those rows remain issues.
+- If a cell already contains a different number, turn on **Overwrite differing**, or those rows remain issues.
 - Formula cells are left unchanged.
-- If some queries fail, use **Retry failed items**.
-- If you cancelled before sign-in finished, run **Start analysis** again.
+- If some queries fail, use **Retry failed**.
 - An unfinished analysis cannot be saved.
-- To skip issue rows and write the rest: wait until analysis has finished, then turn on **Skip all issue rows and write the rest**. The application asks for confirmation.
+- To skip issue rows and write the rest, turn on **Skip issues** before saving.
 
-If column C is not an RTA store id, enable the local mapping file in Settings (JSON or CSV). Do not share a mapping that contains real store codes.
+If column C is not an RTA store id, set a local mapping file (JSON or CSV) in **Settings**. Do not share a mapping that contains real store codes.
+
+---
+
+## Item code groups
+
+Open **Item Codes** to manage groups of item codes (`man-codes`) used for focused sales analysis.
+
+- Create, edit, and delete named groups
+- Enter item codes one per line or separated by commas
+- Use **Import JSON** and **Export JSON** to back up or share group definitions (stored locally in `mancodes.json`)
+
+---
+
+## MCP server (Model Context Protocol)
+
+`internal/mcpserver` exposes the desktop backend over the [Model Context Protocol](https://modelcontextprotocol.io) so AI assistants and agents can query sales reports, inspect line items, fill Excel workbooks, and manage item-code groups using your configured accounts.
+
+### Ways to start the MCP server
+
+| Mode | Command / UI | Default endpoint |
+| --- | --- | --- |
+| **Standalone stdio** | `rta-mcp` (or `rta-mcp --transport stdio`) | stdin / stdout |
+| **Standalone Streamable HTTP** | `rta-mcp --transport http --addr 127.0.0.1:8788 --path /mcp --auth-token <token>` | `http://127.0.0.1:8788/mcp` (plus `/healthz`) |
+| **Native app headless stdio** | `RTA-Excel-Filler-portable.exe --mcp` (or `rta-native --mcp`) | stdin / stdout |
+| **Native app + HTTP sidecar** | `RTA-Excel-Filler-portable.exe --mcp-http --mcp-addr 127.0.0.1:8788` | `http://127.0.0.1:8788/mcp` |
+| **Native UI toggle** | Flip the **MCP** switch in the MyGo header bar, or start/stop in **Settings → MCP Server** | Uses configured address (default `127.0.0.1:8788/mcp`) |
+
+Common flags supported by `rta-mcp`:
+
+- `--transport` — `stdio` (default) or `http`
+- `--addr` — listen address for HTTP mode (default `127.0.0.1:8788`)
+- `--path` — HTTP endpoint path (default `/mcp`)
+- `--auth-token` — bearer token for HTTP mode (defaults to env `RTA_MCP_TOKEN`)
+- `--relay-url` — optional Relay Server origin URL (defaults to env `RTA_RELAY_URL`)
+- `--data-dir` — override the application data directory
+
+`rta-native` also accepts `--mcp`, `--mcp-http`, `--mcp-addr`, `--relay-url` (env `RTA_RELAY_URL`), and `--data-dir`.
+
+### Client configuration examples
+
+**stdio (recommended for local desktop AI clients):**
+
+```json
+{
+  "mcpServers": {
+    "rta-sales": {
+      "command": "C:\\path\\to\\RTA-Excel-Filler-portable.exe",
+      "args": ["--mcp"]
+    }
+  }
+}
+```
+
+Or using the standalone `rta-mcp` binary (with optional Relay routing):
+
+```json
+{
+  "mcpServers": {
+    "rta-sales": {
+      "command": "C:\\path\\to\\rta-mcp.exe",
+      "args": ["--transport", "stdio"],
+      "env": {
+        "RTA_RELAY_URL": "https://rtasales.com"
+      }
+    }
+  }
+}
+```
+
+**Streamable HTTP:**
+
+Start the server first:
+
+```powershell
+$env:RTA_MCP_TOKEN = "replace-with-a-strong-random-token"
+.\rta-mcp.exe --transport http --addr 127.0.0.1:8788 --path /mcp
+```
+
+Then configure your MCP client:
+
+```json
+{
+  "mcpServers": {
+    "rta-sales-http": {
+      "url": "http://127.0.0.1:8788/mcp",
+      "headers": {
+        "Authorization": "Bearer replace-with-a-strong-random-token"
+      }
+    }
+  }
+}
+```
+
+### Available tools, resources, and prompt
+
+**Tools (20):**
+
+| Area | Tools |
+| --- | --- |
+| Runtime & accounts | `check_runtime`, `list_profiles`, `list_stores` |
+| Sales analysis | `run_sales_analysis`, `retry_sales_analysis`, `cancel_sales_analysis`, `get_last_sales_report`, `get_sales_report_memo`, `get_sales_analysis_items`, `export_sales_report` (`md`, `json`, or `xlsx`), `clear_sales_analysis` |
+| Excel workbook fill | `scan_workbook`, `analyze_workbook`, `retry_failed_workbook`, `apply_workbook` |
+| Item-code groups | `list_man_code_groups`, `save_man_code_group`, `delete_man_code_group`, `replace_man_code_codes` |
+| History | `list_report_history` |
+
+**Resources (2):**
+
+- `rta://report/latest/summary` (`text/markdown`) — Markdown summary of the current or last cached sales report
+- `rta://profiles` (`application/json`) — safe metadata for configured account profiles
+
+**Prompt (1):**
+
+- `sales_analysis_briefing` — generates an executive briefing from the latest report (optional argument: `focus`)
+
+### MCP security notes
+
+- **No credential values exposed:** `list_profiles` and `rta://profiles` return safe metadata only; RTA login names and passwords are never returned.
+- **No destructive wipe tool:** `ClearLocalData` is intentionally **not** exposed over MCP.
+- **No overwriting source or existing files:** `apply_workbook` requires a new `.xlsx` `outputPath` different from the source workbook; `export_sales_report` creates a unique filename when writing to disk and never overwrites existing files.
+- **HTTP bearer token auth:** When a token is set (`--auth-token`, `RTA_MCP_TOKEN`, or Settings), requests must include `Authorization: Bearer <token>` (checked with constant-time comparison). `rta-mcp` **refuses to bind a non-loopback address without a token**; place any non-loopback HTTP listener behind HTTPS.
+
+---
+
+## Relay server & client routing
+
+The Relay Server (`desktop.NewWebServer()`) forwards only allowlisted RTA requests with short-lived in-memory sessions and cookies. It has **no** report storage, credential repository, workbook access, or business-operation RPCs.
+
+### Hosting a Relay Server
+
+**Option A — Built-in Relay in the MyGo desktop UI:**
+
+1. Open the **Relay** page.
+2. Enter a **Listen Address** (default `127.0.0.1:8787`) and an optional **Static Web Dir** (leave blank for API relay only).
+3. Click **Start Relay**. Active session and lane counts appear in the KPI cards.
+4. Click **Use this local Relay** to route this desktop app's own queries through it, or **Stop Relay** to shut it down.
+
+**Option B — Standalone `cmd/rta-web` binary:**
+
+```powershell
+$env:RTA_WEB_LISTEN = "127.0.0.1:8787"
+$env:RTA_WEB_STATIC = "/srv/pre-rtasales" # optional static web bundle directory
+# Optional comma-separated CIDR list for X-Forwarded-For behind a reverse proxy:
+# $env:RTA_WEB_TRUSTED_PROXY_CIDRS = "127.0.0.1/32"
+go run ./cmd/rta-web
+```
+
+**Relay HTTP endpoints:**
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` | `/api/health` | Health probe (`{"ok":true}`) |
+| `GET` | `/api/rta/challenge` | Issue a proof-of-work challenge (default 22 leading zero bits, 2 min TTL) |
+| `POST` | `/api/rta/session` | Redeem a PoW solution (or refresh an existing session cookie) |
+| `DELETE` | `/api/rta/session` | Close the current relay session |
+| `POST` | `/api/rta/request` | Forward one allowlisted RTA request on a lane |
+| `DELETE` | `/api/rta/lane/{id}` | Close and drop cookies for a single lane |
+
+### Routing desktop UI and MCP clients through a Relay Server
+
+- **In the MyGo UI:** Open **Relay → Connect to Relay Server**, enable **Route RTA requests through Relay Server**, enter the Relay origin URL (e.g. `https://rtasales.com` or `http://127.0.0.1:8787`), click **Apply & Save**, and optionally click **Test Health**.
+- **Via CLI / environment:** Pass `--relay-url https://...` or set `RTA_RELAY_URL` when launching `rta-native` / `RTA-Excel-Filler-portable.exe` or `rta-mcp`.
+- Leaving the Relay URL empty (or unchecking the option) switches immediately back to **direct RTA** connections and clears cached query sessions.
+- The Go relay client automatically solves the proof-of-work challenge, maintains the session cookie jar, and transparently refreshes expired sessions once per request.
+
+### Topology & limits
+
+```text
+[MyGo UI / rta-mcp / Browser WASM]
+        │  (empty URL = direct to RTA)
+        ▼  (HTTPS when non-loopback; auto PoW + session cookie)
+[Relay Server: UI built-in or rta-web]
+        │  (allowlisted RTA requests + per-lane cookies in memory)
+        ▼
+[Upstream RTA]
+```
+
+- Pool limits: up to **64** concurrent sessions, **160** lanes per session, **32** concurrent relay request slots, **2-hour** idle session TTL, and per-IP creation rate limiting (burst 10, refill 10/min).
+- Non-loopback listeners should **always** be placed behind an HTTPS reverse proxy (same-origin checks and `Secure` cookies apply off-loopback).
 
 ---
 
@@ -281,55 +430,79 @@ Open **Settings**.
 
 | Setting | Typical use |
 | --- | --- |
-| Theme and language | Switch to Traditional Chinese, or change light / dark. **Applies immediately** — no Save click is required |
-| Max jobs per run | Default 2,000. A very wide date range combined with many stores will stop at this limit |
-| Query concurrency | Default 160, for one account querying many stores at once. If the network is unstable, try 32 or 8 |
-| Local mapping | Required only if Excel store codes are not RTA store ids |
+| Theme & language | **System / Light / Dark** and **繁體中文 / English**. Applies immediately |
+| Max jobs per run | `1–100000`, default `2000`. Wide date ranges combined with many stores stop at this limit |
+| Query concurrency | `1–512`, default `160`. If the network is unstable, try `32` or `8` |
+| Local mapping | Optional JSON/CSV file, needed only if Excel column C codes differ from RTA store IDs |
+| MCP Server | HTTP listen address (default `127.0.0.1:8788`), optional Bearer Token, Start/Stop, and auto-start toggle |
+| Local Data | Shows data directory path and current version; **Open folder** and confirmed **Clear local data** |
 
-After changing workload or mapping settings, click **Save**. In the v0.4.11 build, unsaved drafts are retained across page switches and marked on both Settings and its navigation button; switching pages does not save them.
+After changing workload, mapping, or MCP address settings, click **Save settings**.
 
 ---
 
 ## Frequently asked questions
 
 **The application will not start, or the window flashes and disappears**  
-Windows 10 and Windows 11 normally already include Edge WebView2. If it is missing, install [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) manually; the portable app does not install system components.
+The native desktop app renders directly with MyGo and does **not** need WebView2. Confirm that the executable is in a writable local folder, has a valid digital signature, and that no other copy is already running. On machines without a Direct3D 11 capable graphics driver, updating Windows or the graphics driver resolves most startup failures.
 
 **A second window closes immediately**  
-This is expected. Only one instance can run.
+This is expected. Only one instance can run; the existing window is restored and focused.
 
 **Account testing keeps failing on the captcha**  
-Wait one minute and test again. If it still fails, confirm the password, and try signing in to RTA in a browser.
+Wait one minute and test again. If it still fails, confirm the password and try signing in to RTA in a browser.
 
 **Sales analysis reports that there are no stores**  
-On Accounts, confirm that the profile is enabled and that the last test succeeded. Some logins genuinely have no store access.
+On **Accounts**, confirm that the profile is enabled and that the last test succeeded. Some logins genuinely have no store access.
+
+**Where is PDF export?**  
+The MyGo native app exports Markdown (`.md`), JSON (`.json`), and Excel (`.xlsx`). CJK PDF export currently runs locally in the browser on the web edition ([rtasales.com](https://rtasales.com)), and pure-Go PDF export for the desktop app is planned as a follow-up.
 
 **Many Excel rows report that the store could not be mapped**  
-Column C does not match an RTA store id. Correct the workbook, or add a mapping file in Settings.
+Column C does not match an RTA store id. Correct the workbook, or configure a mapping file in **Settings**.
 
 **Save reports that the source file changed**  
-Do not edit the source workbook in Excel after analysis starts. Scan and analyze again.
-
-**After uninstall, the accounts are still present on the next install**  
-Uninstall retains accounts by design. To remove them, delete each profile on the Accounts page first.
+Do not edit the source workbook in Excel after analysis starts. Rescan and analyze again.
 
 **Are passwords stored securely?**  
-Passwords are stored by Windows Credential Manager. This does not encrypt sales report caches: the v0.4.11 desktop build saves finished reports as unencrypted gzip JSON on disk. Excel analysis previews and write results are not saved for restoration after restart; only the workbook path and sheet selection are remembered.
+Login names and passwords are stored in **Windows Credential Manager**. Sales report caches are different: `sales-report.json.gz` is compressed but **not encrypted** on disk. Treat the data folder as sensitive business data.
 
 ---
 
 ## Data location
 
-Saved accounts and encrypted login state are stored here (the folder still uses the previous product name, so existing data continues to load):
+Application data lives in the OS user config directory (keeping the folder name `RTA Excel Filler` so existing data continues to load):
 
-`C:\Users\<your user name>\AppData\Roaming\RTA Excel Filler`
+`%APPDATA%\RTA Excel Filler`  
+(typically `C:\Users\<your user name>\AppData\Roaming\RTA Excel Filler`)
 
-The v0.4.11 desktop build also stores `sales-report.json.gz` (finished report data, compressed but **not encrypted**) and `workbook-session.json` (workbook path, sheet and save metadata, not workbook contents or analysis/write results) in this folder. Treat it as sensitive business data; do not share it casually.
+Key files stored here:
 
-To clear these local application data, **first delete every account on the Accounts page, then fully close the app, and only then delete this folder**. Deleting an account removes its credentials/login state, **not the saved sales report**. Closing first avoids background cache writes recreating files. Separately exported reports, source workbooks and saved Excel copies are outside this cleanup; remove those separately if needed.
+- `profiles.json` — non-sensitive account metadata (display name, enabled, priority)
+- `mancodes.json` — item-code groups
+- `cookies\<profileID>.bin` — encrypted login cookies (Windows DPAPI)
+- `sales-report.json.gz` — last completed sales report (gzip-compressed, **not encrypted**)
+- `workbook-session.json` — last workbook path and sheet selection (not workbook contents or previews)
+- `report-history-v1\` — saved historical report summaries
+- `native-ui-settings.json` — MyGo native UI preferences (theme, language, query, MCP, and Relay settings)
+
+RTA login names and passwords live in **Windows Credential Manager** under `RTA Excel Filler/profile/<profileID>`, not in these files.
+
+To clear all local application data, use **Settings → Clear local data** (after confirmation it removes accounts, credentials, cookies, report cache, workbook session, history, and item-code groups without touching exported files or source workbooks). You can also delete each account on **Accounts**, close the app completely, and remove the folder manually.
 
 ---
 
 ## For developers
 
-CLI usage, the Go library, and instructions for building from source are in [DEVELOPMENT.md](DEVELOPMENT.md).
+CLI usage, Go library documentation, and build instructions are in [DEVELOPMENT.md](DEVELOPMENT.md).
+
+Key entry points in this repository:
+
+- `cmd/rta-native` — MyGo native desktop app (`RTA-Excel-Filler-portable.exe`, `mygo.json`, `scripts/build-desktop.ps1`)
+- `cmd/rta-mcp` — standalone MCP server (`stdio` / Streamable `http`)
+- `cmd/rta-web` — standalone Relay Server (`desktop.NewWebServer()`)
+- `cmd/rta-browser` & `desktop/frontend` — Go WebAssembly web edition ([rtasales.com](https://rtasales.com))
+- `cmd/rta-excel-filler` — legacy Wails desktop source (retained alongside the web frontend)
+- `internal/mcpserver` — MCP tools, resources, and prompt definitions
+- `internal/nativeui` — pure-Go MyGo UI pages
+- `internal/reportexport` — Markdown, JSON, TSV, and Excel report export logic

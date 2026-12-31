@@ -1,4 +1,6 @@
 <script lang="ts">
+  import ErrorText from '../ErrorText.svelte';
+  import SubmitBridge from '../SubmitBridge.svelte';
   import { onMount, tick } from 'svelte';
   import { backend } from '../backend';
   import { defaultWorkbookEndDate, initialPreviewFilter, splitSavedPath } from '../excelWorkflow';
@@ -148,7 +150,9 @@
     try {
       const selected = await backend.openWorkbook();
       if (requestGeneration === generation) opening = false;
-      await acceptWorkbook(selected, requestGeneration);
+      // The web adapter returns an opaque handle whose real name was already
+      // checked by the picker, so skip the extension test on that path only.
+      await acceptWorkbook(selected, requestGeneration, isWebRuntime());
     } catch (error) {
       if (requestGeneration === generation) await showOperationError(errorMessage(settings.locale, error));
     } finally {
@@ -168,22 +172,18 @@
     const list = Array.from(files);
     const file = list.find((item) => item.name.toLowerCase().endsWith('.xlsx')) ?? list[0];
     if (!file) return;
+    // The engine stores a file under an opaque handle, so the extension has to
+    // be validated here from the real name; the handle itself never ends .xlsx.
+    if (!file.name.toLowerCase().endsWith('.xlsx')) {
+      await showOperationError(t('excel.xlsxOnly'));
+      return;
+    }
     const requestGeneration = ++generation;
     opening = true;
     operationError = '';
     try {
-      const { uploadWebFile, syncWebSession } = await import('../webApi');
-      const { loadWebSnapshot } = await import('../webStorage');
-      const snapshot = loadWebSnapshot();
-      await syncWebSession({
-        profiles: snapshot.profiles.map((profile) => ({
-          id: profile.id, displayName: profile.displayName, enabled: profile.enabled, priority: profile.priority,
-        })),
-        secrets: snapshot.secrets,
-        groups: snapshot.manCodeGroups,
-      });
-      const uploaded = await uploadWebFile(file);
-      await acceptWorkbook(uploaded.path, requestGeneration);
+      const { importBrowserFile } = await import('../webBackend');
+      await acceptWorkbook(await importBrowserFile(file), requestGeneration, true);
     } catch (error) {
       if (requestGeneration === generation) await showOperationError(errorMessage(settings.locale, error));
     } finally {
@@ -191,9 +191,9 @@
     }
   }
 
-  async function acceptWorkbook(selected: string, requestGeneration: number) {
+  async function acceptWorkbook(selected: string, requestGeneration: number, alreadyValidated = false) {
     if (requestGeneration !== generation || !selected) return;
-    if (!isXlsxPath(selected)) {
+    if (!alreadyValidated && !isXlsxPath(selected)) {
       await showOperationError(t('excel.xlsxOnly'));
       return;
     }
@@ -528,7 +528,7 @@
   {#if operationError}
     <div bind:this={errorNotice} class="notice error-notice" role="alert" tabindex="-1">
       <span class="material-symbols-rounded" aria-hidden="true">error</span>
-      <div><strong>{t('error.title')}</strong><p>{operationError}</p></div>
+      <div><strong>{t('error.title')}</strong><div><ErrorText message={operationError} {t} /></div></div>
     </div>
   {/if}
 
@@ -822,10 +822,11 @@
 {#if partialDialog}
   <dialog use:modal={{ busy: workflowBusy, onClose: () => (partialDialog = false) }} class="app-dialog compact-dialog" aria-modal="true" aria-labelledby="partial-title" aria-describedby="partial-body">
     <form class="confirmation-form" onsubmit={(event) => { event.preventDefault(); confirmPartial(); }}>
+      <SubmitBridge />
       <div class="dialog-symbol warning-symbol"><span class="material-symbols-rounded" aria-hidden="true">rule</span></div>
       <h2 id="partial-title">{t('excel.partialConfirmTitle')}</h2>
       <p id="partial-body">{t('excel.partialConfirmBody')}</p>
-      <div class="dialog-actions"><md-text-button type="button" onclick={() => (partialDialog = false)}>{t('common.cancel')}</md-text-button><md-filled-button type="submit" onclick={confirmPartial} data-autofocus>{t('common.confirm')}</md-filled-button></div>
+      <div class="dialog-actions"><md-text-button type="button" onclick={() => (partialDialog = false)}>{t('common.cancel')}</md-text-button><md-filled-button type="submit" data-autofocus>{t('common.confirm')}</md-filled-button></div>
     </form>
   </dialog>
 {/if}

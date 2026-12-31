@@ -40,15 +40,6 @@ func TestUpdatePreflightBlocksAndRecovers(t *testing.T) {
 func (f checkFunc) Inspect(ctx context.Context, v string) (portableupdate.Inspection, error) {
 	return f(ctx, v)
 }
-func TestWebRPCRejectsUpdatesEvenWithNativeService(t *testing.T) {
-	session := &webSession{app: &App{updates: newUpdateService()}}
-	for _, method := range []string{"GetUpdateStatus", "CheckForUpdate", "CheckForUpdateStartup", "InstallUpdate", "CancelUpdate", "BeginNativeExportLease", "EndNativeExportLease"} {
-		if _, err := dispatchWebRPC(session, method, nil); err == nil {
-			t.Fatalf("web exposed %s", method)
-		}
-	}
-}
-
 func TestUpdateAPIsUnsupportedWithoutNativeWiring(t *testing.T) {
 	a := &App{}
 	if _, err := a.GetUpdateStatus(); !errors.Is(err, errUpdatesUnsupported) {

@@ -31,6 +31,7 @@ type appDependencies struct {
 	runtime     runtimeChecker
 	// reportCache is optional; nil disables on-disk report persistence.
 	reportCache *reportCacheStore
+	relayPool   *relayClientPool
 }
 
 // App is the Wails-bound desktop backend. All plans, providers, store routing,
@@ -48,33 +49,38 @@ type App struct {
 	launcher    pathLauncher
 	updates     *updateService
 	reportCache *reportCacheStore
+	relayPool   *relayClientPool
 
-	contextMu              sync.RWMutex
-	ctx                    context.Context
-	profileMu              sync.Mutex
-	manCodeMu              sync.Mutex
-	operationMu            sync.Mutex
-	workAdmissions         int
-	updateReserved         bool
-	shuttingDown           bool
-	exportLeases           map[string]struct{}
-	active                 *operationState
-	profileMutationRunning bool
-	profileTestRunning     bool
-	profileTestID          string
-	profileTestCancel      context.CancelFunc
-	salesAnalysisRunning   bool
-	salesAnalysisID        string
-	salesAnalysisCancel    context.CancelFunc
-	salesResultMu          sync.Mutex
-	salesResult            *SalesAnalysisResult
-	salesRetry             *salesRetryState
-	salesPacked            map[string]SalesAnalysisPackedItems
-	salesProfileID         string
-	salesSavedAt           time.Time
-	salesAnalysisBackoff   func(context.Context, time.Duration) error
-	querySessionMu         sync.Mutex
-	querySessions          map[string]querySessionPool
+	contextMu               sync.RWMutex
+	ctx                     context.Context
+	profileMu               sync.Mutex
+	manCodeMu               sync.Mutex
+	operationMu             sync.Mutex
+	workAdmissions          int
+	updateReserved          bool
+	shuttingDown            bool
+	localDataClearing       bool
+	shutdownDone            chan struct{}
+	exportLeases            map[string]struct{}
+	active                  *operationState
+	profileMutationRunning  bool
+	profileTestRunning      bool
+	profileTestID           string
+	profileTestCancel       context.CancelFunc
+	salesAnalysisRunning    bool
+	salesAnalysisID         string
+	salesAnalysisCancel     context.CancelFunc
+	salesAnalysisDone       chan struct{}
+	salesAnalysisCancelling bool
+	salesResultMu           sync.Mutex
+	salesResult             *SalesAnalysisResult
+	salesRetry              *salesRetryState
+	salesPacked             map[string]SalesAnalysisPackedItems
+	salesProfileID          string
+	salesSavedAt            time.Time
+	salesAnalysisBackoff    func(context.Context, time.Duration) error
+	querySessionMu          sync.Mutex
+	querySessions           map[string]querySessionPool
 }
 
 type operationState struct {
@@ -107,7 +113,9 @@ func newApp(dependencies appDependencies) (*App, error) {
 		events:               dependencies.events,
 		runtime:              dependencies.runtime,
 		reportCache:          dependencies.reportCache,
+		relayPool:            dependencies.relayPool,
 		ctx:                  context.Background(),
+		shutdownDone:         make(chan struct{}),
 		querySessions:        make(map[string]querySessionPool),
 		salesAnalysisBackoff: waitForSalesAnalysisRetry,
 	}, nil

@@ -1,5 +1,7 @@
 import type { jsPDF } from 'jspdf';
 import notoSansTCURL from './assets/NotoSansTC-Regular.ttf?url';
+import commonFontURL from './assets/NotoSansTC-Common.ttf?url';
+import commonCoverage from './assets/report-font-coverage.json';
 import { buildFocusGroups, FOCUS_GROUP_PREFIXES, type FocusGroup, type FocusProduct } from './analysisFocus';
 import {
   defaultSalesReportFilter,
@@ -190,6 +192,8 @@ const COLORS = {
 };
 
 let fontBytesPromise: Promise<Uint8Array> | undefined;
+let fontFlavor: string | undefined;
+const commonCodepoints = new Set(commonCoverage.codepoints);
 
 export async function prepareSalesAnalysisFont(
   result: SalesAnalysisResult,
@@ -200,9 +204,9 @@ export async function prepareSalesAnalysisFont(
   extraScopes: SalesReportScope[] = [],
 ): Promise<string> {
   try {
-    const [fontBytes, subsetter] = await Promise.all([loadFontBytes(), import('./subsetReportFont')]);
+    const glyphs = collectReportGlyphs(result, categoryLevel, locale, filter, scope, extraScopes);
+    const [fontBytes, subsetter] = await Promise.all([loadFontBytes(glyphs), import('./subsetReportFont')]);
     try {
-      const glyphs = collectReportGlyphs(result, categoryLevel, locale, filter, scope, extraScopes);
       return bytesToBase64(await subsetter.subsetReportFont(fontBytes, glyphs));
     } finally {
       releaseLoadedReportFont();
@@ -216,21 +220,21 @@ export async function prepareSalesAnalysisFont(
 
 export async function prepareSalesAnalysisFontFromText(text: string, locale: Locale = 'zh-TW'): Promise<string> {
   try {
-    const [fontBytes, subsetter] = await Promise.all([loadFontBytes(), import('./subsetReportFont')]);
+    const glyphs = new Set(REQUIRED_GLYPHS);
+    const add = (value: string | undefined) => {
+      if (!value) return;
+      for (const character of value) glyphs.add(character);
+    };
+    add(text);
+    add('RTA SALES');
+    add('RTA Sales Analysis');
+    add('Page');
+    for (const limit of [16, 24, 32] as const) {
+      for (const value of Object.values(reportLabels(locale, limit))) add(value);
+      for (const value of Object.values(reportLabels(locale === 'en' ? 'zh-TW' : 'en', limit))) add(value);
+    }
+    const [fontBytes, subsetter] = await Promise.all([loadFontBytes([...glyphs].join('')), import('./subsetReportFont')]);
     try {
-      const glyphs = new Set(REQUIRED_GLYPHS);
-      const add = (value: string | undefined) => {
-        if (!value) return;
-        for (const character of value) glyphs.add(character);
-      };
-      add(text);
-      add('RTA SALES');
-      add('RTA Sales Analysis');
-      add('Page');
-      for (const limit of [16, 24, 32] as const) {
-        for (const value of Object.values(reportLabels(locale, limit))) add(value);
-        for (const value of Object.values(reportLabels(locale === 'en' ? 'zh-TW' : 'en', limit))) add(value);
-      }
       return bytesToBase64(await subsetter.subsetReportFont(fontBytes, [...glyphs].join('')));
     } finally {
       releaseLoadedReportFont();
@@ -570,11 +574,15 @@ export function bytesToBase64(bytes: Uint8Array): string {
 
 function releaseLoadedReportFont(): void {
   fontBytesPromise = undefined;
+  fontFlavor = undefined;
 }
 
-async function loadFontBytes(): Promise<Uint8Array> {
-  if (!fontBytesPromise) {
-    fontBytesPromise = fetchReportFontBytes().catch((error) => {
+async function loadFontBytes(text: string): Promise<Uint8Array> {
+  const common = [...text].every(character => commonCodepoints.has(character.codePointAt(0)!));
+  const flavor = common ? 'common' : 'full';
+  if (!fontBytesPromise || fontFlavor !== flavor) {
+    fontFlavor = flavor;
+    fontBytesPromise = fetchReportFontBytes(common ? commonFontURL : notoSansTCURL, common ? 'NotoSansTC-Common.ttf' : 'NotoSansTC-Regular.ttf').catch((error) => {
       fontBytesPromise = undefined;
       throw error;
     });
@@ -582,12 +590,12 @@ async function loadFontBytes(): Promise<Uint8Array> {
   return fontBytesPromise;
 }
 
-async function fetchReportFontBytes(): Promise<Uint8Array> {
-  const candidates = [notoSansTCURL];
+async function fetchReportFontBytes(fontURL: string, fileName: string): Promise<Uint8Array> {
+  const candidates = [fontURL];
   if (typeof document !== 'undefined' && document.baseURI) {
-    try { candidates.push(new URL(notoSansTCURL, document.baseURI).href); } catch { /* ignore */ }
+    try { candidates.push(new URL(fontURL, document.baseURI).href); } catch { /* ignore */ }
   }
-  try { candidates.push(new URL(notoSansTCURL, import.meta.url).href); } catch { /* ignore */ }
+  try { candidates.push(new URL(fontURL, import.meta.url).href); } catch { /* ignore */ }
   let lastError: unknown;
   for (const url of [...new Set(candidates)]) {
     try {
@@ -604,7 +612,7 @@ async function fetchReportFontBytes(): Promise<Uint8Array> {
   try {
     const { readFileSync } = await import('node:fs');
     const { resolve } = await import('node:path');
-    return new Uint8Array(readFileSync(resolve(process.cwd(), 'src/lib/assets/NotoSansTC-Regular.ttf')));
+    return new Uint8Array(readFileSync(resolve(process.cwd(), 'src/lib/assets/' + fileName)));
   } catch (error) {
     lastError = lastError ?? error;
   }

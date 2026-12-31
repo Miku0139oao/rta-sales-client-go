@@ -1,8 +1,11 @@
 <script lang="ts">
+  import ErrorText from '../ErrorText.svelte';
+  import { numberFormatter } from '../formatters';
   import { onMount } from 'svelte';
   import { modal } from '../modal';
   import { compareHistory, listHistory, deleteHistory, saveHistory, type HistoryReport } from '../reportHistory';
   import { downloadText } from '../webDownloads';
+  import { translator, errorMessage } from '../i18n';
   export let locale: string;
   export let current: HistoryReport | undefined;
   export let onClose: () => void;
@@ -13,11 +16,11 @@
     error = '',
     notice = '',
     deleting = '';
-  $: en = locale === 'en';
+  $: t = translator(locale === 'en' ? 'en' : 'zh-TW');
   $: a = left === '__current' ? current : reports.find((report) => report.id === left);
   $: b = reports.find((report) => report.id === right);
   $: comparison = a && b ? compareHistory(a, b) : undefined;
-  const money = (value: number) => new Intl.NumberFormat(locale, { style: 'currency', currency: 'HKD' }).format(value);
+  const money = (value: number) => numberFormatter(locale, { style: 'currency', currency: 'HKD' }).format(value);
   async function reload() {
     reports = await listHistory();
     if (!current && !reports.some((report) => report.id === left)) left = reports[0]?.id ?? '';
@@ -32,7 +35,7 @@
       await task();
       await reload();
     } catch (cause) {
-      error = cause instanceof Error ? cause.message : String(cause);
+      error = errorMessage(locale === 'en' ? 'en' : 'zh-TW', cause);
     } finally {
       busy = false;
     }
@@ -41,7 +44,7 @@
     if (!current) return;
     await action(async () => {
       await saveHistory(current!);
-      notice = en ? 'Report saved locally' : '報表已儲存於本機';
+      notice = t('history.saved');
     });
   }
   onMount(() => {
@@ -51,41 +54,33 @@
 
 <dialog class="app-dialog history-dialog" use:modal={{ busy, onClose }} aria-labelledby="history-title">
   <div class="dialog-header">
-    <h2 id="history-title">{en ? 'Report history and comparison' : '歷史報表與比較'}</h2>
-    <button type="button" disabled={busy} onclick={onClose}>{en ? 'Close' : '關閉'}</button>
+    <h2 id="history-title">{t('history.title')}</h2>
+    <button type="button" disabled={busy} onclick={onClose}>{t('history.close')}</button>
   </div>
   <div class="body">
-    <p>
-      {en
-        ? 'Saved summaries stay on this device. Maximum 20 reports. Clearing browser data removes web history.'
-        : '摘要僅儲存於目前裝置，上限 20 份；清除瀏覽器資料會刪除網頁版歷史。'}
-    </p>
+    <p>{t('history.intro')}</p>
     {#if error}<div class="notice error-notice" role="alert">
-        {error}<button type="button" onclick={() => void action(async () => {})}>{en ? 'Retry' : '重試'}</button>
+        <ErrorText message={error} {t} /><button type="button" onclick={() => void action(async () => {})}>{t('history.retry')}</button>
       </div>{/if}
     {#if notice}<p role="status">{notice}</p>{/if}
     <button
       type="button"
       disabled={busy || !current || reports.some((report) => report.id === current?.id)}
-      onclick={() => void save()}>{en ? 'Save current finished report' : '儲存目前完整報表'}</button
+      onclick={() => void save()}>{t('history.saveCurrent')}</button
     >
-    {#if !current}<p>
-        {en
-          ? 'Finish a query to save its report. Existing reports can still be compared.'
-          : '完成查詢後即可儲存；仍可比較已存報表。'}
-      </p>{/if}
+    {#if !current}<p>{t('history.finishHint')}</p>{/if}
     <div class="selection">
       <label
-        >{en ? 'Report A' : '報表 A'}<select bind:value={left} disabled={busy}
+        >{t('history.reportA')}<select bind:value={left} disabled={busy}
           >{#if current}<option value="__current"
-              >{en ? 'Current report' : '目前報表'} · {current.from} — {current.to}</option
+              >{t('history.current')} · {current.from} — {current.to}</option
             >{/if}{#each reports as report}<option value={report.id}
               >{report.name} · {new Date(report.savedAt).toLocaleString(locale)}</option
             >{/each}</select
         ></label
       ><label
-        >{en ? 'Report B' : '報表 B'}<select bind:value={right} disabled={busy}
-          ><option value="">{en ? 'Choose a report' : '選擇報表'}</option>{#each reports as report}<option
+        >{t('history.reportB')}<select bind:value={right} disabled={busy}
+          ><option value="">{t('history.choose')}</option>{#each reports as report}<option
               value={report.id}>{report.name} · {new Date(report.savedAt).toLocaleString(locale)}</option
             >{/each}</select
         ></label
@@ -98,26 +93,22 @@
         <div class="metrics">
           <span>A <strong>{money(a.totals.netSalesAmount)}</strong></span><span
             >B <strong>{money(b.totals.netSalesAmount)}</strong></span
-          ><span>{en ? 'Difference' : '差額'} <strong>{money(comparison.difference!)}</strong></span><span
-            >{en ? 'Change' : '變化'}
+          ><span>{t('history.difference')} <strong>{money(comparison.difference!)}</strong></span><span
+            >{t('history.change')}
             <strong
               >{comparison.percent === undefined
                 ? '—'
-                : new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 2 }).format(
+                : numberFormatter(locale, { style: 'percent', maximumFractionDigits: 2 }).format(
                     comparison.percent,
                   )}</strong
             ></span
           >
         </div>
-        <p>
-          {en
-            ? 'A minus B; percentage uses absolute B. A zero baseline has no percentage.'
-            : '差額為 A 減 B，百分比以 B 的絕對值為基準；基準為零時不顯示百分比。'}
-        </p>
+        <p>{t('history.compareHint')}</p>
         <div class="table-scroll">
           <table>
             <thead
-              ><tr><th>{en ? 'Store' : '門店'}</th><th>A</th><th>B</th><th>{en ? 'Difference' : '差額'}</th></tr></thead
+              ><tr><th>{t('history.store')}</th><th>A</th><th>B</th><th>{t('history.difference')}</th></tr></thead
             ><tbody
               >{#each a.stores as store}{@const prior = b.stores.find((row) => row.businessId === store.businessId)}<tr
                   ><td>{store.label}</td><td>{money(store.totals.netSalesAmount)}</td><td
@@ -127,13 +118,9 @@
             >
           </table>
         </div>
-      {:else}<div class="notice warning-notice">
-          {en
-            ? 'Store/account/filter scope differs or data is incomplete. Totals cannot be compared.'
-            : '帳號、門店或篩選範圍不同，或資料不完整，因此不計算比較差額。'}
-        </div>{/if}
+      {:else}<div class="notice warning-notice">{t('history.incomparable')}</div>{/if}
     {/if}
-    <h3>{en ? 'Saved reports' : '已儲存報表'} ({reports.length}/20)</h3>
+    <h3>{t('history.savedReports')} ({reports.length}/20)</h3>
     {#each reports as report}<div class="record">
         <div>
           <strong>{report.name}</strong><small
@@ -143,18 +130,18 @@
         <button
           type="button"
           onclick={() => downloadText(`RTA-history-${report.from}-${report.id}.json`, JSON.stringify(report, null, 2))}
-          >{en ? 'Export backup' : '匯出備份'}</button
-        ><button type="button" disabled={busy} onclick={() => (deleting = report.id)}>{en ? 'Delete' : '刪除'}</button
-        >{#if deleting === report.id}<span>{en ? 'Delete this saved report?' : '刪除此份歷史報表？'}</span><button
+          >{t('history.exportBackup')}</button
+        ><button type="button" disabled={busy} onclick={() => (deleting = report.id)}>{t('history.delete')}</button
+        >{#if deleting === report.id}<span>{t('history.deleteConfirm')}</span><button
             type="button"
             disabled={busy}
             onclick={() =>
               void action(async () => {
                 await deleteHistory(report.id);
                 deleting = '';
-              })}>{en ? 'Confirm deletion' : '確認刪除'}</button
-          ><button type="button" onclick={() => (deleting = '')}>{en ? 'Cancel' : '取消'}</button>{/if}
-      </div>{:else}<p>{en ? 'No saved reports yet.' : '尚未儲存報表。'}</p>{/each}
+              })}>{t('history.deleteConfirmAction')}</button
+          ><button type="button" onclick={() => (deleting = '')}>{t('history.cancel')}</button>{/if}
+      </div>{:else}<p>{t('history.empty')}</p>{/each}
   </div>
 </dialog>
 

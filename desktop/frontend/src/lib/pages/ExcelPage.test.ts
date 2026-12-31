@@ -212,7 +212,7 @@ describe('Excel safety workflow', () => {
 
     expect(screen.getByRole('heading', { name: '確認部分寫入' })).toBeInTheDocument();
     expect(screen.getByText('問題列會保留原值，只寫入其餘列。')).toBeInTheDocument();
-    await fireEvent.click(container.querySelector('.app-dialog md-filled-button')!);
+    await fireEvent.submit(container.querySelector('.app-dialog form')!);
     await waitFor(() => expect(apply).toHaveBeenCalledTimes(1));
     expect(saveWorkbook).toHaveBeenCalledTimes(1);
     expect(apply).toHaveBeenCalledWith(expect.objectContaining({

@@ -12,11 +12,14 @@ import {
   type SalesAnalysisRequest,
   type SalesAnalysisResult,
   type SalesAnalysisPackedItems,
+  type SalesAnalysisPeriodResult,
 } from './types';
-import { downloadWebPath, listenWebEvents, syncWebSession, uploadWebFile, webRPC } from './webApi';
-import { downloadBase64, downloadText, pickBinaryFile, pickTextFile } from './webDownloads';
+import { ensureRelaySession, destroyRelaySession, invalidateRelaySession } from './webApi';
+import { browserCall, onBrowserWorkerEvent, resetBrowserWorker } from './browserWorker';
+import { clearLocalBrowserData, onLocalDataCleared } from './localData';
+import { downloadBase64, downloadBytes, downloadText, pickBinaryFile, pickTextFile } from './webDownloads';
 import { buildWebReportMemo, collectReportGlyphs } from './webReportMemo';
-import { loadWebSnapshot, saveWebSnapshot, type StoredProfileSecret, type WebSnapshot } from './webStorage';
+import { loadWebSnapshot, saveWebSnapshot, clearWebSnapshot, discardWebSnapshotMemory, type StoredProfileSecret, type WebSnapshot } from './webStorage';
 
 const WEB_DOWNLOADS = 'downloads';
 
@@ -24,9 +27,13 @@ let snapshot = loadWebSnapshot();
 let syncedPayload = '';
 let syncedAt = 0;
 let syncQueue: Promise<void> = Promise.resolve();
-let stopEvents: (() => void) | undefined;
+let generation = 0;
+const savedWorkbooks = new Map<string, Uint8Array>();
+// The browser stores opaque handles, so keep the picked display names too.
+const importedFileNames = new Map<string, string>();
 let cachedReport: BrowserReport | null = null;
 let cacheReady: Promise<void> = Promise.resolve();
+const recentUpdates = new Map<string, SalesAnalysisResult>();
 const listeners = new Map<string, Set<(payload: unknown) => void>>();
 
 function emit(name: string, payload: unknown): void {
@@ -77,54 +84,117 @@ function normalizeSnapshotIDs(value: WebSnapshot): WebSnapshot {
 }
 
 async function syncLiveSession(): Promise<void> {
-  const payload = {
-    profiles: snapshot.profiles.map((profile) => ({
-      id: profile.id,
-      displayName: profile.displayName,
-      enabled: profile.enabled,
-      priority: profile.priority,
-    })),
-    secrets: snapshot.secrets,
-    groups: snapshot.manCodeGroups,
-  };
+  const payload = { profiles: snapshot.profiles, secrets: snapshot.secrets };
   const identity = JSON.stringify(payload);
   const sync = syncQueue.catch(() => undefined).then(async () => {
-    // Revalidate periodically so expired server sessions are recreated. Report
-    // hydration calls share one sync instead of repeatedly replacing credentials.
-    if (identity === syncedPayload && Date.now() - syncedAt < 5 * 60_000) return;
-    await syncWebSession(payload);
+    if (identity === syncedPayload) return;
+    await browserCall('Configure', payload);
     syncedPayload = identity;
-    syncedAt = Date.now();
-    // Establish the HttpOnly session cookie before opening SSE. Parallel
-    // initial requests without a cookie can otherwise create different apps.
-    stopEvents?.();
-    stopEvents = listenWebEvents((name, payload) => {
-      if (name === 'rta:sales-analysis-update' && payload && typeof payload === 'object') {
-        const next=payload as SalesAnalysisResult;
-        // Other tabs may have a different active report in the same session.
-        if (cachedReport?.result.operationId === next.operationId) {
-          rememberArticleNames(next);
-          rememberReport(next);
-        }
-      }
-      emit(name, payload);
-    });
   });
   syncQueue = sync;
   await sync;
 }
 
 async function liveRPC<T>(method: string, arg?: unknown): Promise<T> {
+  if (method === 'Cancel' || method === 'CancelSalesAnalysis') return (await browserCall<T>(method, arg)).result;
   await syncLiveSession();
-  const call = () => arg === undefined ? webRPC<T>(method) : webRPC<T>(method, arg);
-  try { return await call(); } catch (error) {
-    // The origin may restart before the periodic sync. Recreate its session
-    // only for failures that indicate missing profile state, then retry once.
-    if (!(error instanceof AppError) || !['credentials_required', 'profile_not_found'].includes(error.code)) throw error;
-    syncedPayload = '';
-    await syncLiveSession();
-    return call();
+  if (['TestProfile', 'ListSalesAnalysisStores', 'RunSalesAnalysis', 'RetrySalesAnalysis', 'Analyze', 'RetryFailed'].includes(method)) await ensureRelaySession();
+  let reply;
+  try { reply = await browserCall<T>(method, arg); }
+  catch (error) {
+    if (!(error instanceof AppError) || error.code !== 'web_session_expired') throw error;
+    invalidateRelaySession(); await ensureRelaySession();
+    reply = await browserCall<T>(method, arg);
   }
+  if (method === 'BuildSalesAnalysisWorkbook' && reply.bytes) return bytesBase64(reply.bytes) as T;
+  if (method === 'Apply' && reply.bytes) {
+    const result = reply.result as { outputPath: string };
+    const filename = result.outputPath || 'RTA-filled.xlsx';
+    savedWorkbooks.clear(); savedWorkbooks.set(filename, reply.bytes);
+    downloadBytes(filename, reply.bytes, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  }
+  return reply.result;
+}
+
+function bytesBase64(bytes: Uint8Array): string {
+  let result = ''; for (let i = 0; i < bytes.length; i += 8192) result += String.fromCharCode(...bytes.subarray(i, i + 8192));
+  return btoa(result);
+}
+export async function importBrowserFile(file: File): Promise<string> {
+  if (file.size > 32 * 1024 * 1024) throw new AppError('backend_error', 'File exceeds 32 MiB');
+  // The handle carries the file name so settings persisted across a reload can
+  // still show and validate it; the worker is keyed by the same value.
+  const id = 'local:' + encodeURIComponent(file.name) + ':' + newId('file');
+  await syncLiveSession();
+  await browserCall('PutFile', { id, name: file.name }, new Uint8Array(await file.arrayBuffer()));
+  importedFileNames.set(id, file.name);
+  return id;
+}
+
+/** Recovers the display name from a handle this module issued. */
+export function browserFileName(handle: string): string {
+  const remembered = importedFileNames.get(handle);
+  if (remembered) return remembered;
+  const rest = handle.startsWith('local:') ? handle.slice('local:'.length) : '';
+  const separator = rest.lastIndexOf(':');
+  if (separator <= 0) return '';
+  try {
+    return decodeURIComponent(rest.slice(0, separator));
+  } catch {
+    return '';
+  }
+}
+function downloadSaved(path: string): void {
+  const bytes = savedWorkbooks.get(path);
+  if (bytes) downloadBytes(path, bytes, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+}
+/**
+ * True when the packed batch covers every row the period reports. A batch can
+ * exist yet be truncated (a pending progress update saved it first), so mere
+ * presence is not enough before building a report memo.
+ */
+function packedComplete(batch: SalesAnalysisPackedItems | undefined, period: SalesAnalysisPeriodResult): boolean {
+  if (!batch) return false;
+  return (batch.r ?? batch.rows ?? []).length >= (period.itemCount ?? 0);
+}
+
+async function hydrateSavedReport(result: SalesAnalysisResult, epoch = generation): Promise<void> {
+  if (result.pending || !result.complete) return;
+  for (const period of result.periods ?? []) {
+    if (epoch !== generation || cachedReport?.result.operationId !== result.operationId) return;
+    if (packedComplete(cachedReport.packed[period.key], period)) continue;
+    let batch: SalesAnalysisPackedItems | undefined;
+    try {
+      batch = (await browserCall<SalesAnalysisPackedItems>('GetSalesAnalysisItems', { operationId: result.operationId, periodKey: period.key })).result;
+    } catch {
+      // The worker may already have dropped the operation (cancel, retry or a
+      // clear). Persisted details then simply stay incomplete; callers hydrate
+      // from the packed cache or report that the analysis expired.
+      continue;
+    }
+    if (epoch !== generation || cachedReport?.result.operationId !== result.operationId) return;
+    cachedReport = { ...cachedReport, packed: { ...cachedReport.packed, [period.key]: batch } };
+  }
+  if (epoch === generation && cachedReport?.result.operationId === result.operationId) await saveBrowserReport(cachedReport);
+}
+
+/**
+ * Loads missing packed details for a persisted report before a report memo or
+ * font-subset glyph list is built. `expandedCachedReport` only returns a result
+ * once every period is present, so without this a reloaded report silently
+ * falls back to the slim live snapshot, which has no product rows.
+ */
+async function hydrateCachedReport(operationId: string, epoch = generation): Promise<SalesAnalysisResult | undefined> {
+  const cache = cachedReport;
+  if (!cache || cache.result.operationId !== operationId) return undefined;
+  if ((cache.result.periods ?? []).every((period) => packedComplete(cache.packed[period.key], period))) return expandedCachedReport(operationId);
+  if (cache.result.pending || !cache.result.complete) return undefined;
+  try {
+    await hydrateSavedReport(cache.result, epoch);
+  } catch {
+    return expandedCachedReport(operationId);
+  }
+  return expandedCachedReport(operationId);
 }
 
 function currentAnalysis(operationId?: string): SalesAnalysisResult {
@@ -181,6 +251,7 @@ function rememberReport(
     localQuery: localQuery ?? previous?.localQuery,
   };
   void saveBrowserReport(cachedReport).catch(() => undefined);
+  void hydrateSavedReport(result).catch(() => { browserReportStatus.update(status => ({ ...status, error: true })); });
 }
 
 function expandedCachedReport(operationId: string): SalesAnalysisResult | undefined {
@@ -197,8 +268,30 @@ function expandedCachedReport(operationId: string): SalesAnalysisResult | undefi
 }
 
 export function installWebBackend(): void {
-  stopEvents?.();
-  stopEvents = undefined;
+  resetBrowserWorker();
+  invalidateRelaySession();
+  generation++;
+  recentUpdates.clear();
+  // Another tab cleared this application's data: drop the in-memory copy so a
+  // later save cannot resurrect accounts, passwords or the report.
+  onLocalDataCleared(() => {
+    generation++;
+    cachedReport = null;
+    discardWebSnapshotMemory();
+    snapshot = loadWebSnapshot();
+    syncedPayload = '';
+    resetBrowserWorker();
+    invalidateRelaySession();
+  });
+  onBrowserWorkerEvent((name, payload) => {
+    if (name === 'rta:sales-analysis-update' && payload && typeof payload === 'object') {
+      const next = payload as SalesAnalysisResult;
+      if(recentUpdates.size > 8) recentUpdates.clear();
+      recentUpdates.set(next.operationId, next);
+      if (cachedReport?.result.operationId === next.operationId) { rememberArticleNames(next); rememberReport(next); }
+    }
+    emit(name, payload);
+  });
   syncedPayload = '';
   syncedAt = 0;
   syncQueue = Promise.resolve();
@@ -206,22 +299,26 @@ export function installWebBackend(): void {
   persist(snapshot);
   cachedReport = null;
   browserReportStatus.set({});
-  cacheReady=loadBrowserReport().then(report=>{cachedReport=report;});
+  const epoch=generation;
+  cacheReady=loadBrowserReport().then(report=>{if(epoch===generation)cachedReport=report;});
   configureBackend({
     methods: {
       OpenWorkbook: async () => {
         const file = await pickBinaryFile('.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
         if (!file) return '';
-        await syncLiveSession();
-        return (await uploadWebFile(file)).path;
+        // accept= is only a hint; the page validates paths by extension and it
+        // receives an opaque handle, so reject the wrong type here instead.
+        if (!file.name.toLowerCase().endsWith('.xlsx')) throw new AppError('backend_error', 'Only .xlsx workbooks are supported');
+        return importBrowserFile(file);
       },
       OpenMappingFile: async () => {
         const file = await pickBinaryFile('.json,.csv,application/json,text/csv');
         if (!file) return '';
-        await syncLiveSession();
-        return (await uploadWebFile(file)).path;
+        return importBrowserFile(file);
       },
-      SaveWorkbook: async (value: unknown) => liveRPC<string>('SaveWorkbook', value),
+      mappingFileName: async (handle: unknown) => browserFileName(String(handle ?? '')),
+      SaveWorkbook: async (value: unknown) => { const request = asRecord(value); return `RTA-${String(request.from || request.date || 'sales')}-filled.xlsx`; },
+      LoadLastWorkbook: async () => ({ inputPath: '', sheetName: '' }),
       ScanWorkbook: async (value: unknown) => liveRPC('ScanWorkbook', value),
       Analyze: async (value: unknown) => liveRPC('Analyze', value),
       RetryFailed: async (value: unknown) => liveRPC('RetryFailed', value),
@@ -229,15 +326,15 @@ export function installWebBackend(): void {
       Cancel: async (value: unknown) => liveRPC('Cancel', value),
       OpenSavedWorkbook: async (value: unknown) => {
         const path = String(asRecord(value).path ?? '');
-        if (path) downloadWebPath(path);
+        if (path) downloadSaved(path);
       },
       RevealSavedWorkbook: async (value: unknown) => {
         const path = String(asRecord(value).path ?? '');
-        if (path) downloadWebPath(path);
+        if (path) downloadSaved(path);
       },
       OpenSavedFolder: async (value: unknown) => {
         const path = String(asRecord(value).path ?? '');
-        if (path) downloadWebPath(path);
+        if (path) downloadSaved(path);
       },
       TestProfile: async (value: unknown) => {
         const profileId = String(asRecord(value).profileId ?? '');
@@ -281,7 +378,8 @@ export function installWebBackend(): void {
           displayName: request.displayName.trim(),
           enabled: request.enabled,
           priority: current?.priority ?? snapshot.profiles.length + 1,
-          hasCredentials: Boolean(nextSecret?.account && nextSecret?.password) || current?.hasCredentials === true,
+          hasCredentials: Boolean(nextSecret?.account && nextSecret?.password),
+          rememberPassword: request.rememberPassword === true,
           accountHint: nextSecret?.account ? accountHint(nextSecret.account) : current?.accountHint,
           lastTestStatus: incomingAccount || incomingPassword ? 'untested' : current?.lastTestStatus ?? 'untested',
         };
@@ -290,13 +388,34 @@ export function installWebBackend(): void {
           : [...snapshot.profiles, saved];
         if (nextSecret) secrets[saved.id] = nextSecret;
         persist({ ...snapshot, profiles, secrets });
+        syncedPayload = '';
+        if (current && (incomingAccount || incomingPassword)) await destroyRelaySession();
         return cloneProfile(saved);
+      },
+
+      ClearLocalData: async () => {
+        generation++;
+        // Drop in-memory state first: any step below can fail (a blocked
+        // IndexedDB delete in another tab, storage quota), and leaving the
+        // cache intact lets the next save resurrect what was just cleared.
+        cachedReport = null;
+        discardWebSnapshotMemory();
+        syncedPayload = '';
+        savedWorkbooks.clear();
+        resetBrowserWorker();
+        await destroyRelaySession(true);
+        await clearBrowserReport();
+        clearWebSnapshot();
+        await clearLocalBrowserData();
+        snapshot = loadWebSnapshot();
       },
 
       DeleteProfile: async (value: unknown) => {
         const profileId = String(asRecord(value).profileId ?? '');
         const secrets = { ...snapshot.secrets };
         delete secrets[profileId];
+        await destroyRelaySession();
+        syncedPayload = '';
         persist({
           ...snapshot,
           profiles: snapshot.profiles.filter((profile) => profile.id !== profileId)
@@ -403,6 +522,7 @@ export function installWebBackend(): void {
       RetrySalesAnalysis: async (value: unknown) => {
         await cacheReady;
         const previous=cachedReport;
+        recentUpdates.clear();
         // A retry may change amounts without changing row counts. Invalidate
         // packed details before progress updates can save an old batch.
         if (cachedReport?.result.operationId === String(asRecord(value).operationId ?? ''))
@@ -410,14 +530,17 @@ export function installWebBackend(): void {
         let result:SalesAnalysisResult;
         try { result = await liveRPC<SalesAnalysisResult>('RetrySalesAnalysis', value); }
         catch(error) { cachedReport=previous; throw error; }
+        result = recentUpdates.get(result.operationId) ?? result;
         rememberArticleNames(result);
         rememberReport(result);
         return result;
       },
       RunSalesAnalysis: async (value: unknown) => {
         await cacheReady;
+        recentUpdates.clear();
         const {localQuery,...request}=value as SalesAnalysisRequest;
-        const result = await liveRPC<SalesAnalysisResult>('RunSalesAnalysis', request);
+        let result = await liveRPC<SalesAnalysisResult>('RunSalesAnalysis', request);
+        result = recentUpdates.get(result.operationId) ?? result;
         rememberArticleNames(result);
         rememberReport(result,request.profileId ?? '',localQuery);
         return result;
@@ -429,17 +552,19 @@ export function installWebBackend(): void {
         const operationId=String(request.operationId ?? '');
         const periodKey=String(request.periodKey ?? '');
         const storeId=String(request.storeId ?? '');
-        const local=cachedReport?.result.operationId === operationId ? cachedReport.packed[periodKey] : undefined;
+        const cache=cachedReport;
+        const local=cache?.result.operationId === operationId ? cache.packed[periodKey] : undefined;
         if (local) {
           if (!storeId) return local;
-          const period=cachedReport!.result.periods?.find(period=>period.key===periodKey);
-          const stores=period?.stores ?? cachedReport!.result.stores;
+          const period=cache!.result.periods?.find(period=>period.key===periodKey);
+          const stores=period?.stores ?? cache!.result.stores;
           return packSalesAnalysisItems(periodKey,unpackSalesAnalysisItems(local,stores).filter(item=>item.storeId===storeId),stores);
         }
         try {
           const packed=await liveRPC<SalesAnalysisPackedItems>('GetSalesAnalysisItems', value);
-          if (!storeId && cachedReport?.result.operationId === operationId) {
-            cachedReport={...cachedReport,packed:{...cachedReport.packed,[periodKey]:packed}};
+          const current=cachedReport;
+          if (!storeId && current?.result.operationId === operationId) {
+            cachedReport={...current,packed:{...current.packed,[periodKey]:packed}};
             // A quota failure must not turn a successful query into an error.
             await saveBrowserReport(cachedReport).catch(()=>undefined);
           }
@@ -458,7 +583,7 @@ export function installWebBackend(): void {
 
       GetSalesAnalysisReportGlyphs: async (value: unknown) => {
         await cacheReady;
-        const local=expandedCachedReport(String(asRecord(value).operationId ?? ''));
+        const local=await hydrateCachedReport(String(asRecord(value).operationId ?? ''));
         if (local) return collectReportGlyphs(local,snapshot.manCodeGroups);
         try {
           return await liveRPC<string>('GetSalesAnalysisReportGlyphs', value);
@@ -469,7 +594,7 @@ export function installWebBackend(): void {
 
       GetSalesAnalysisReportMemo: async (value: unknown) => {
         await cacheReady;
-        const local=expandedCachedReport(String(asRecord(value).operationId ?? ''));
+        const local=await hydrateCachedReport(String(asRecord(value).operationId ?? ''));
         if (local) return buildWebReportMemo(local,value as SalesAnalysisReportMemoRequest,snapshot.manCodeGroups);
         try {
           return await liveRPC('GetSalesAnalysisReportMemo', value);

@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/Miku0139oao/rta-sales-client-go/internal/analysiscore"
 	rtasales "github.com/Miku0139oao/rta-sales-client-go/rtasales"
 	"github.com/Miku0139oao/rta-sales-client-go/securestore"
 	"github.com/Miku0139oao/rta-sales-client-go/xlsxfill"
@@ -525,33 +526,9 @@ func selectionCoversAccount(ctx context.Context, group []selectedStore) (bool, e
 }
 
 func mergeSelectedTrendResults(results []*rtasales.SalesResult) *rtasales.SalesResult {
-	merged := &rtasales.SalesResult{Store: rtasales.Store{Label: "全部"}}
-	if len(results) == 0 {
-		return merged
-	}
-	var sales, tickets float64
-	hasSales, hasTickets := false, false
-	for _, result := range results {
-		if result == nil {
-			continue
-		}
-		if result.TrendGrossSaleAmount != nil {
-			sales += *result.TrendGrossSaleAmount
-			hasSales = true
-		}
-		if result.TotalTransactionCount != nil {
-			tickets += *result.TotalTransactionCount
-			hasTickets = true
-		}
-		merged.TrendDays = append(merged.TrendDays, result.TrendDays...)
-	}
-	if hasSales {
-		merged.TrendGrossSaleAmount = &sales
-	}
-	if hasTickets {
-		merged.TotalTransactionCount = &tickets
-	}
-	return merged
+	// Delegate so the desktop and browser apps can never drift apart on how a
+	// subset of store trends is combined.
+	return analysiscore.MergeTrends(results)
 }
 
 func (a *App) querySalesAnalysisWithRateLimitRetry(
@@ -685,44 +662,16 @@ func assembleArticlePeriod(
 	selected []selectedStore,
 	outcomes []storeOutcome,
 ) (SalesAnalysisPeriodResult, SalesAnalysisPackedItems) {
-	periodResult := SalesAnalysisPeriodResult{
-		Key: period.key, Label: period.label,
-		From: period.from.Format("2006-01-02"), To: period.to.Format("2006-01-02"),
-		Stores: make([]SalesAnalysisStoreSummary, 0, len(selected)),
-		Issues: make([]SalesAnalysisIssue, 0),
+	stores := make([]rtasales.Store, len(selected))
+	for i, value := range selected {
+		stores[i] = value.route.store
 	}
-	builder := newPackedPeriodBuilder()
-	articleCount := min(len(outcomes), len(selected))
-	for storeIndex := 0; storeIndex < articleCount; storeIndex++ {
-		store := selected[storeIndex].route.store
-		outcome := outcomes[storeIndex]
-		if outcome.err != nil {
-			periodResult.Issues = append(periodResult.Issues, SalesAnalysisIssue{
-				PeriodKey: period.key, StoreID: store.BusinessID, StoreLabel: store.Label, Message: outcome.err.Error(),
-			})
-			continue
-		}
-		totals, added, conversionErr := builder.appendStore(store, articleOnlyResult(outcome.result))
-		if conversionErr != nil {
-			periodResult.Issues = append(periodResult.Issues, SalesAnalysisIssue{
-				PeriodKey: period.key, StoreID: store.BusinessID, StoreLabel: store.Label, Message: conversionErr.Error(),
-			})
-			continue
-		}
-		periodResult.SuccessfulStores++
-		periodResult.ItemCount += added
-		periodResult.Stores = append(periodResult.Stores, SalesAnalysisStoreSummary{
-			BusinessID: store.BusinessID, Label: store.Label, Totals: totals,
-		})
-		addSalesAnalysisTotals(&periodResult.Totals, totals)
+	values := make([]analysiscore.Outcome, len(outcomes))
+	for i, value := range outcomes {
+		values[i] = analysiscore.Outcome{Result: value.result, Err: value.err}
 	}
-	if trend, ok := periodTrendOutcome(outcomes, len(selected)); ok {
-		applyAllStoresTrend(&periodResult, trend)
-	}
-	periodResult.Complete = len(periodResult.Issues) == 0
-	packed := builder.finish(period.key)
-	attachPeriodSummary(&periodResult, packed)
-	return periodResult, packed
+	return analysiscore.BuildPeriod(analysiscore.Period{Key: period.key, Label: period.label, From: period.from, To: period.to, IncludeTrend: period.includeTrend}, stores, values)
+
 }
 
 func periodTrendOutcome(outcomes []storeOutcome, storeCount int) (storeOutcome, bool) {
@@ -819,43 +768,16 @@ func (a *App) mergeSalesAnalysisSupplement(
 }
 
 func normalizeSalesAnalysisPeriods(request SalesAnalysisRequest) ([]normalizedSalesAnalysisPeriod, error) {
-	if len(request.Periods) == 0 {
-		from, to, err := parseRequiredRange(strings.TrimSpace(request.From), strings.TrimSpace(request.To))
-		if err != nil {
-			return nil, err
-		}
-		return []normalizedSalesAnalysisPeriod{{key: "current", label: "current", from: from, to: to}}, nil
+	periods, err := analysiscore.NormalizePeriods(request)
+	if err != nil {
+		return nil, err
 	}
-	if len(request.Periods) > 6 {
-		return nil, errors.New("sales analysis supports at most 6 periods")
+	result := make([]normalizedSalesAnalysisPeriod, len(periods))
+	for i, value := range periods {
+		result[i] = normalizedSalesAnalysisPeriod{key: value.Key, label: value.Label, from: value.From, to: value.To, includeTrend: value.IncludeTrend}
 	}
-	seen := make(map[string]struct{}, len(request.Periods))
-	periods := make([]normalizedSalesAnalysisPeriod, 0, len(request.Periods))
-	for index, source := range request.Periods {
-		key := strings.TrimSpace(source.Key)
-		if key == "" || len(key) > 40 {
-			return nil, fmt.Errorf("period %d has an invalid key", index+1)
-		}
-		if _, exists := seen[key]; exists {
-			return nil, fmt.Errorf("period key %q is duplicated", key)
-		}
-		seen[key] = struct{}{}
-		label := strings.TrimSpace(source.Label)
-		if label == "" {
-			label = key
-		}
-		if len(label) > 80 {
-			return nil, fmt.Errorf("period %q label is too long", key)
-		}
-		from, to, err := parseRequiredRange(strings.TrimSpace(source.From), strings.TrimSpace(source.To))
-		if err != nil {
-			return nil, fmt.Errorf("period %q: %w", key, err)
-		}
-		periods = append(periods, normalizedSalesAnalysisPeriod{
-			key: key, label: label, from: from, to: to, includeTrend: source.IncludeTrend,
-		})
-	}
-	return periods, nil
+	return result, nil
+
 }
 
 func finalizeSalesAnalysisTrendTotals(totals *SalesAnalysisTotals, stores []SalesAnalysisStoreSummary) {
@@ -899,33 +821,73 @@ func (a *App) CancelSalesAnalysis(request OperationRequest) error {
 		return errors.New("sales analysis operation does not exist")
 	}
 	a.salesAnalysisCancel()
+	a.salesAnalysisCancelling = true
 	return nil
 }
 
 func (a *App) beginSalesAnalysisOperation(operationID string) (context.Context, func(), error) {
-	a.operationMu.Lock()
-	if a.updateReserved {
+	// A cancelled run keeps its slot until every worker has returned. Wait
+	// briefly for that handover so an immediate re-run is not rejected as busy.
+	deadline := time.Now().Add(15 * time.Second)
+	timer := time.NewTimer(15 * time.Second)
+	defer timer.Stop()
+	for {
+		a.operationMu.Lock()
+		if a.updateReserved {
+			a.operationMu.Unlock()
+			return nil, nil, errUpdateReserved
+		}
+		if (a.active != nil && a.active.running) || a.profileMutationRunning || a.profileTestRunning {
+			a.operationMu.Unlock()
+			return nil, nil, errors.New("another account or workbook operation is already running")
+		}
+		if !a.salesAnalysisRunning {
+			break
+		}
+		if !a.salesAnalysisCancelling {
+			a.operationMu.Unlock()
+			return nil, nil, errors.New("another account or workbook operation is already running")
+		}
+		done := a.salesAnalysisDone
 		a.operationMu.Unlock()
-		return nil, nil, errUpdateReserved
-	}
-	if (a.active != nil && a.active.running) || a.profileMutationRunning || a.profileTestRunning || a.salesAnalysisRunning {
-		a.operationMu.Unlock()
-		return nil, nil, errors.New("another account or workbook operation is already running")
+		if done == nil || !time.Now().Before(deadline) {
+			return nil, nil, errors.New("another account or workbook operation is already running")
+		}
+		select {
+		case <-done:
+		case <-a.shutdownDone:
+			return nil, nil, errors.New("application is shutting down")
+		case <-a.appContext().Done():
+			return nil, nil, a.appContext().Err()
+		case <-timer.C:
+			return nil, nil, errors.New("another account or workbook operation is already running")
+		}
 	}
 	ctx, cancel := context.WithCancel(a.appContext())
+	done := make(chan struct{})
 	a.salesAnalysisRunning = true
 	a.salesAnalysisID = operationID
 	a.salesAnalysisCancel = cancel
+	a.salesAnalysisDone = done
+	a.salesAnalysisCancelling = false
 	a.operationMu.Unlock()
+	var finishOnce sync.Once
 	return ctx, func() {
-		cancel()
-		a.operationMu.Lock()
-		if a.salesAnalysisID == operationID {
-			a.salesAnalysisRunning = false
-			a.salesAnalysisID = ""
-			a.salesAnalysisCancel = nil
-		}
-		a.operationMu.Unlock()
+		finishOnce.Do(func() {
+			cancel()
+			a.operationMu.Lock()
+			if a.salesAnalysisID == operationID {
+				a.salesAnalysisRunning = false
+				a.salesAnalysisID = ""
+				a.salesAnalysisCancel = nil
+				a.salesAnalysisCancelling = false
+				if a.salesAnalysisDone != nil {
+					close(a.salesAnalysisDone)
+					a.salesAnalysisDone = nil
+				}
+			}
+			a.operationMu.Unlock()
+		})
 	}, nil
 }
 
@@ -1169,55 +1131,8 @@ func normalizeSalesAnalysisStoreIDs(values []string) []string {
 }
 
 func salesAnalysisRows(store rtasales.Store, result *rtasales.SalesResult) ([]SalesAnalysisItem, SalesAnalysisTotals, error) {
-	if result == nil {
-		return nil, SalesAnalysisTotals{}, errors.New("RTA returned no sales result")
-	}
-	items := make([]SalesAnalysisItem, 0, len(result.Items))
-	totals := SalesAnalysisTotals{}
-	for _, source := range result.Items {
-		item := SalesAnalysisItem{
-			StoreID: store.BusinessID, StoreLabel: store.Label,
-			Category1: source.PurchaseCategory1Name, Category1Code: source.PurchaseCategory1Code,
-			Category2: source.PurchaseCategory2Name, Category2Code: source.PurchaseCategory2Code,
-			Category3: source.PurchaseCategory3Name, Category3Code: source.PurchaseCategory3Code,
-			Category4: source.PurchaseCategory4Name, Category4Code: source.PurchaseCategory4Code,
-			Category5: source.PurchaseCategory5Name, Category5Code: source.PurchaseCategory5Code,
-			ArticleCode: source.Matnr, ArticleName: source.ArticleName, BrandName: source.BrandName,
-			TransactionCount:       countValue(source.TPTransactionCount),
-			SaleQuantity:           countValue(source.TPSaleQuantity),
-			SaleAmount:             source.TPSaleAmount,
-			ReturnTransactionCount: countValue(source.TPReturnTransactionCount),
-			ReturnQuantity:         countValue(source.TPReturnSaleQuantity),
-			ReturnAmount:           source.TPReturnSaleAmount,
-			NetQuantity:            countValue(source.TPGrossSaleQuantity),
-			NetSalesAmount:         source.TPGrossSaleAmount,
-		}
-		if !finiteSalesAnalysisItem(item) {
-			return nil, SalesAnalysisTotals{}, fmt.Errorf("article %q contains a non-finite sales value", source.Matnr)
-		}
-		items = append(items, item)
-		totals.SaleQuantity += item.SaleQuantity
-		totals.SaleAmount += item.SaleAmount
-		totals.ReturnQuantity += item.ReturnQuantity
-		totals.ReturnAmount += item.ReturnAmount
-		totals.NetQuantity += item.NetQuantity
-		totals.NetSalesAmount += item.NetSalesAmount
-	}
-	if result.TotalTransactionCount != nil {
-		if !finite(*result.TotalTransactionCount) {
-			return nil, SalesAnalysisTotals{}, errors.New("RTA returned a non-finite transaction count")
-		}
-		transactionCount := countValue(*result.TotalTransactionCount)
-		totals.TransactionCount = &transactionCount
-	}
-	if result.TrendGrossSaleAmount != nil {
-		if !finite(*result.TrendGrossSaleAmount) {
-			return nil, SalesAnalysisTotals{}, errors.New("RTA returned a non-finite Trend View net sales amount")
-		}
-		trendNetSalesAmount := *result.TrendGrossSaleAmount
-		totals.TrendNetSalesAmount = &trendNetSalesAmount
-	}
-	return items, totals, nil
+	return analysiscore.ConvertRows(store, result)
+
 }
 
 func countValue(value float64) float64 {

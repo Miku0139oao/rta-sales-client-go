@@ -35,7 +35,7 @@ export function pickBinaryFile(accept: string): Promise<File | undefined> {
 }
 
 export function pickTextFile(accept: string): Promise<{ name: string; text: string } | undefined> {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     const input = document.createElement('input');
     input.type = 'file';
     input.accept = accept;
@@ -45,7 +45,10 @@ export function pickTextFile(accept: string): Promise<{ name: string; text: stri
         resolve(undefined);
         return;
       }
-      resolve({ name: file.name, text: await file.text() });
+      try {
+        if (file.size > 1024 * 1024) throw new Error('Catalog or mapping file exceeds 1 MiB');
+        resolve({ name: file.name, text: await file.text() });
+      } catch (error) { reject(error); }
     }, { once: true });
     input.addEventListener('cancel', () => resolve(undefined), { once: true });
     input.click();

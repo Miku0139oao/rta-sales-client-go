@@ -1,4 +1,6 @@
 <script lang="ts">
+  import ErrorText from '../ErrorText.svelte';
+  import SubmitBridge from '../SubmitBridge.svelte';
   import { modal } from '../modal';
   import type { Translator } from '../i18n';
   import type { ManCodeGroup } from '../types';
@@ -113,8 +115,8 @@
   </div>
   <div class="presets-body pane-scroll">
     <p id="presets-help" class="muted">{t('presets.help')}</p>
-    <fieldset><legend>{locale==='en'?'Formats for new or updated workflows':'新增／更新流程的匯出設定'}</legend><label><input type="checkbox" bind:checked={recipePDF}/> PDF</label> <label><input type="checkbox" bind:checked={recipeExcel}/> Excel</label> <label><input type="checkbox" bind:checked={recipeAI}/> {locale==='en'?'AI summary':'AI 摘要'}</label> <label><input type="checkbox" bind:checked={recipePerStore}/> {locale==='en'?'Include individual stores':'另外產生各門店報表'}</label></fieldset>
-    {#if error}<div class="notice error-notice" role="alert">{error}{#if loadFailed}<button type="button" onclick={reload}>{t('presets.retryRead')}</button>{/if}</div>{/if}
+    <fieldset><legend>{t('ui.AnalysisPresetsDialog.1')}</legend><label><input type="checkbox" bind:checked={recipePDF}/> PDF</label> <label><input type="checkbox" bind:checked={recipeExcel}/> Excel</label> <label><input type="checkbox" bind:checked={recipeAI}/> {t('ui.AnalysisPresetsDialog.2')}</label> <label><input type="checkbox" bind:checked={recipePerStore}/> {t('ui.AnalysisPresetsDialog.3')}</label></fieldset>
+    {#if error}<div class="notice error-notice" role="alert"><ErrorText message={error} {t} />{#if loadFailed}<button type="button" onclick={reload}>{t('presets.retryRead')}</button>{/if}</div>{/if}
     {#if notice}<div class="notice success-notice" role="status">{notice}</div>{/if}
 
     <section class="preset-section" aria-labelledby="saved-presets-label">
@@ -129,14 +131,14 @@
             <strong>{selected.query.profileName || selected.query.profileId}</strong>
             <span>{periodLabel(selected)}{selected.query.periodMode === 'range' && selected.query.weekCompare ? ` · ${t('analysis.weekMode')}` : ''}</span>
             <span>{t('analysis.selectedStores', { count: selected.query.storeIds.length })} · {selected.query.storeIds.join(', ')}</span>
-            <span>{locale==='en'?'Export formats':'匯出格式'}：{(selected.workflow?.pdf??true)?'PDF ':''}{(selected.workflow?.excel??true)?'Excel ':''}{selected.workflow?.ai?'AI ':''} · ZIP</span>
+            <span>{t('ui.AnalysisPresetsDialog.4')}：{(selected.workflow?.pdf??true)?'PDF ':''}{(selected.workflow?.excel??true)?'Excel ':''}{selected.workflow?.ai?'AI ':''} · ZIP</span>
             {#if selected.lastUsedAt !== undefined}<span>{t('presets.lastUsed', { date: new Date(selected.lastUsedAt).toLocaleString(locale) })}</span>{/if}
           </div>
           {#if filterLabels(selected).length}
             <details><summary>{t('presets.filters', { count: filterLabels(selected).length })}</summary><ul>{#each filterLabels(selected) as label}<li>{label}</li>{/each}</ul></details>
           {:else}<p class="muted">{t('presets.noFilters')}</p>{/if}
           <div class="preset-actions">
-            {#if onRun}<button type="button" class="primary" disabled={busy || loadFailed} onclick={() => { if(selected && onRun){const preset=selected;onClose();onRun(preset);} }}>{locale === 'en' ? 'Run query and export' : '一鍵查詢並匯出'}</button>{/if}
+            {#if onRun}<button type="button" class="primary" disabled={busy || loadFailed} onclick={() => { if(selected && onRun){const preset=selected;onClose();onRun(preset);} }}>{t('ui.AnalysisPresetsDialog.5')}</button>{/if}
             <button type="button" class="primary" disabled={busy || loadFailed} onclick={() => void apply()}>{t(busy ? 'presets.applying' : 'presets.apply')}</button>
             <button type="button" disabled={busy || loadFailed} aria-pressed={Boolean(selected.pinned)} onclick={togglePin}>{t(selected.pinned ? 'presets.unpin' : 'presets.pin')}</button>
             <button type="button" disabled={busy || loadFailed} onclick={() => begin('rename')}>{t('presets.rename')}</button>
@@ -145,6 +147,7 @@
           </div>
           {#if action}
             <form class="preset-confirm" onsubmit={(event) => { event.preventDefault(); confirmAction(); }}>
+            <SubmitBridge />
               {#if action === 'rename'}
                 <label for="preset-rename">{t('presets.newName')}</label>
                 <input id="preset-rename" bind:value={renameName} maxlength={PRESET_NAME_MAX} disabled={busy} required />
@@ -161,6 +164,7 @@
       {#if currentDraft}
         <p class="muted">{currentDraft.query.profileName} · {periodLabel(currentDraft)} · {t('analysis.selectedStores', { count: currentDraft.query.storeIds.length })} · {t('presets.filters', { count: filterLabels(currentDraft).length })}</p>
         <form onsubmit={(event) => { event.preventDefault(); saveNew(); }}>
+          <SubmitBridge />
           <label for="preset-month-mode">{t('presets.dateRule')}</label>
           <select id="preset-month-mode" bind:value={monthMode} disabled={busy || loadFailed}>
             <option value="fixed">{t('presets.month.fixed')}</option><option value="current">{t('presets.month.current')}</option><option value="previous">{t('presets.month.previous')}</option>

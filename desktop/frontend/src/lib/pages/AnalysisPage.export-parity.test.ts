@@ -129,8 +129,9 @@ describe('AnalysisPage export parity snapshots', () => {
     expect(listCodes(filteredSales).slice(0, 12)).toEqual(expected.filterHealth.topSales.map((row) => row.code));
     expect(filteredSales).not.toHaveTextContent('S01');
     expect(screen.getByRole('heading', { name: '銷售表現' }).closest('section')).toHaveTextContent(money(expected.filterHealth.netSalesAmount));
-  });
-
+    // Rendering the full report and driving five interactions takes ~1.6s alone;
+    // under a parallel full-suite run the default 5s budget is too tight.
+  }, 30000);
   it('scopes screen rankings and period comparisons to a promoter group', async () => {
     await startPage({ groups: true });
     const money = expected.formats.screenMoney;

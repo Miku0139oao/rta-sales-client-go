@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ErrorText from '../ErrorText.svelte';
   import { backend } from '../backend';
   import { modal } from '../modal';
   import { analysisTableTSV, workbookSnapshot, type AnalysisTable } from '../analysisTable';
@@ -53,7 +54,7 @@
     <button type="button" disabled={busy || disabled || !tables.some((table) => table.rows.length)} onclick={() => void exportExcel()}>{t(busy ? 'common.loading' : 'data.excel')}</button>
   </div>
   {#if notice}<p role="status">{notice}</p>{/if}
-  {#if error}<p role="alert">{error}</p>{/if}
+  {#if error}<div role="alert"><ErrorText message={error} {t} /></div>{/if}
 </div>
 {#if manualCopy}<dialog class="app-dialog" use:modal={{ onClose: closeCopy }} aria-labelledby="manual-copy-title"><div class="dialog-header"><h2 id="manual-copy-title">{t('data.manualCopy')}</h2></div><p>{t('data.manualCopyHint')}</p><textarea use:selectText readonly value={manualCopy} aria-label={t('data.copyContent')} rows="10"></textarea><div class="dialog-actions"><button type="button" onclick={closeCopy}>{t('common.close')}</button></div></dialog>{/if}
 <style>
@@ -67,7 +68,7 @@
   button:disabled { opacity: .45; cursor: default; }
   button:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--md-sys-color-primary); outline-offset: 3px; }
   p { font-size: 12px; overflow-wrap: anywhere; color: var(--md-sys-color-primary); }
-  p[role="alert"] { color: var(--md-sys-color-error); }
+  [role="alert"] { color: var(--md-sys-color-error); }
   @media (max-width:760px) {
     button, select { min-height:44px; }
     select { font-size:16px; max-width:100%; }

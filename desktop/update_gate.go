@@ -13,6 +13,10 @@ var errUpdateReserved = errors.New("update/shutdown is reserved; finish or cance
 // Background analysis retains its separate salesAnalysisRunning ownership.
 func (a *App) admitWork() (func(), error) {
 	a.operationMu.Lock()
+	if a.localDataClearing {
+		a.operationMu.Unlock()
+		return nil, errors.New("local data is being cleared")
+	}
 	if a.updateReserved {
 		a.operationMu.Unlock()
 		return nil, errUpdateReserved
@@ -25,6 +29,9 @@ func (a *App) admitWork() (func(), error) {
 func (a *App) reserveUpdate() error {
 	a.operationMu.Lock()
 	defer a.operationMu.Unlock()
+	if a.localDataClearing {
+		return errors.New("local data is being cleared")
+	}
 	if a.updateReserved {
 		return errUpdateReserved
 	}
@@ -50,6 +57,9 @@ func (a *App) BeginNativeExportLease() (string, error) {
 	}
 	a.operationMu.Lock()
 	defer a.operationMu.Unlock()
+	if a.localDataClearing {
+		return "", errors.New("local data is being cleared")
+	}
 	if a.updateReserved {
 		return "", errUpdateReserved
 	}
@@ -83,6 +93,9 @@ func Stop(a *App) {
 		return
 	}
 	a.operationMu.Lock()
+	if !a.shuttingDown && a.shutdownDone != nil {
+		close(a.shutdownDone)
+	}
 	a.shuttingDown = true
 	a.updateReserved = true
 	var cancels []func()
