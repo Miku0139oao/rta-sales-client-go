@@ -2,7 +2,8 @@
 <#
 .SYNOPSIS
     Build only the Windows portable exe into release/.
-    WebView2 must be installed manually if absent.
+    The desktop UI is the MyGo native app (cmd/rta-native), so no WebView2
+    runtime is required; MyGo links its own GPU renderer.
 
 .PARAMETER RequireSign
     Fail the build if Microsoft Trusted Signing is not available.
@@ -17,11 +18,9 @@ $ErrorActionPreference = 'Stop'
 
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $AppDir = Join-Path $RepoRoot 'cmd\rta-excel-filler'
-$FrontendDir = Join-Path $RepoRoot 'desktop\frontend'
 $ReleaseDir = Join-Path $RepoRoot 'release'
-$BinDir = Join-Path $AppDir 'build\bin'
-$WailsVersion = 'v3.0.0-beta.8'
-$WailsModule = "github.com/wailsapp/wails/v3/cmd/wails3@$WailsVersion"
+$BuildDir = Join-Path $RepoRoot 'build'
+$MyGoConfig = Join-Path $RepoRoot 'mygo.json'
 
 function Test-CommandExists {
     param([Parameter(Mandatory = $true)][string]$Name)
@@ -40,36 +39,10 @@ function Invoke-Checked {
     }
 }
 
-function Get-Wails3Command {
-    $existing = Get-Command wails3 -ErrorAction SilentlyContinue
-    if ($null -ne $existing) {
-        $reported = (& wails3 version 2>$null | Out-String)
-        if ($reported -match [regex]::Escape($WailsVersion)) {
-            return @{ FilePath = $existing.Source; Prefix = @() }
-        }
-    }
-
-    $goPath = (go env GOPATH).Trim()
-    $installed = Join-Path $goPath 'bin\wails3.exe'
-    if (Test-Path -LiteralPath $installed) {
-        $reported = (& $installed version 2>$null | Out-String)
-        if ($reported -match [regex]::Escape($WailsVersion)) {
-            return @{ FilePath = $installed; Prefix = @() }
-        }
-    }
-
-    Write-Host "Using go run $WailsModule"
-    return @{ FilePath = 'go'; Prefix = @('run', $WailsModule) }
-}
-
 if (-not (Test-CommandExists 'go')) {
-    throw 'Go is not on PATH. Install Go 1.25 or newer.'
-}
-if (-not (Test-CommandExists 'bun')) {
-    throw 'Bun is not on PATH. Install Bun 1.3.14 or newer.'
+    throw 'Go is not on PATH. Install Go 1.27.3 or newer.'
 }
 
-$WailsCommand = Get-Wails3Command
 $wailsInfo = Get-Content -LiteralPath (Join-Path $AppDir 'wails.json') -Raw | ConvertFrom-Json
 $Version = [string]$wailsInfo.info.productVersion
 if ($Version -notmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') {
@@ -80,6 +53,10 @@ if ($resourceInfo.fixed.product_version -ne "$Version.0" -or
     $resourceInfo.fixed.file_version -ne "$Version.0" -or
     $resourceInfo.info.'0409'.ProductVersion -ne $Version) {
     throw 'Windows resource versions must match wails.json.'
+}
+$mygoInfo = Get-Content -LiteralPath $MyGoConfig -Raw | ConvertFrom-Json
+if ([string]$mygoInfo.version -cne $Version) {
+    throw 'mygo.json version must match wails.json.'
 }
 if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -cne "v$Version") {
     throw 'Build tag does not match productVersion.'
@@ -98,55 +75,32 @@ function Invoke-AuthenticodeSign {
     }
 }
 
-function Invoke-Wails3 {
-    param([Parameter(Mandatory = $true)][string[]]$WailsArgs)
-    $allArgs = @($WailsCommand.Prefix + $WailsArgs)
-    Write-Host ("{0} {1}" -f $WailsCommand.FilePath, ($allArgs -join ' '))
-    & $WailsCommand.FilePath @allArgs
-    if ($LASTEXITCODE -ne 0) {
-        throw "wails3 $($WailsArgs[0]) failed with exit code $LASTEXITCODE"
-    }
-}
+New-Item -ItemType Directory -Force -Path $ReleaseDir | Out-Null
 
-New-Item -ItemType Directory -Force -Path $ReleaseDir, $BinDir | Out-Null
-
-Push-Location $FrontendDir
+# go tool mygo build embeds the icon, manifest and version resources from
+# mygo.json, and appends MYGO_LDFLAGS after its own -ldflags so the release
+# version reaches internal/buildinfo.Version.
+$previousMygoLdflags = $env:MYGO_LDFLAGS
+Push-Location $RepoRoot
 try {
-    Invoke-Checked 'bun install --frozen-lockfile' { bun install --frozen-lockfile }
-    Invoke-Checked 'bun run build' { bun run build }
-}
-finally {
-    Pop-Location
-}
-
-$exeName = 'RTA-Excel-Filler.exe'
-$builtExe = Join-Path $BinDir $exeName
-$syso = Join-Path $AppDir 'wails_windows_amd64.syso'
-
-Push-Location $AppDir
-try {
-    Invoke-Wails3 @(
-        'generate', 'syso',
-        '-arch', 'amd64',
-        '-icon', 'build\windows\icon.ico',
-        '-manifest', 'build\windows\wails.exe.manifest',
-        '-info', 'build\windows\info.json',
-        '-out', $syso
-    )
-
-    Invoke-Checked 'go build desktop' {
-        go build -tags production -trimpath -ldflags "-w -s -H windowsgui -X github.com/Miku0139oao/rta-sales-client-go/internal/buildinfo.Version=$Version" -o $builtExe .
+    $env:MYGO_LDFLAGS = "-X github.com/Miku0139oao/rta-sales-client-go/internal/buildinfo.Version=$Version"
+    Invoke-Checked 'go tool mygo build' {
+        go tool mygo build -platform windows/amd64 -skip-installer -version $Version
     }
 }
 finally {
-    if (Test-Path -LiteralPath $syso) {
-        Remove-Item -LiteralPath $syso -Force
+    if ($null -eq $previousMygoLdflags) {
+        Remove-Item Env:MYGO_LDFLAGS -ErrorAction SilentlyContinue
+    }
+    else {
+        $env:MYGO_LDFLAGS = $previousMygoLdflags
     }
     Pop-Location
 }
 
+$builtExe = Join-Path $BuildDir 'windows-amd64\RTA-Excel-Filler.exe'
 if (-not (Test-Path -LiteralPath $builtExe)) {
-    throw "go build did not produce $builtExe"
+    throw "go tool mygo build did not produce $builtExe"
 }
 
 Invoke-AuthenticodeSign -Files @($builtExe)

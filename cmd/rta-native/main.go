@@ -80,6 +80,10 @@ func convertFilters(filters []desktop.FileDialogFilter) []mygo.FileFilter {
 }
 
 func main() {
+	if handled, code := dispatchPortableUpdateHelper(os.Args[1:]); handled {
+		os.Exit(code)
+	}
+
 	mcpStdio := flag.Bool("mcp", false, "Run headless MCP server over stdio instead of opening a window")
 	mcpHTTP := flag.Bool("mcp-http", false, "Start local Streamable HTTP MCP server alongside the native UI")
 	mcpAddr := flag.String("mcp-addr", "127.0.0.1:8788", "Listen address when --mcp-http is enabled")
@@ -112,10 +116,16 @@ func main() {
 		RuntimeLabel:   "MyGo Native UI",
 		RuntimeVersion: "mygo-v0.11.1",
 		RelayURL:       *relayURL,
+		EnableUpdates:  true,
 	})
 	if err != nil {
 		log.Fatalf("RTA Sales Analyzer startup failed: %v", err)
 	}
+	// Signed portable builds support explicit self-update; dev/unsigned builds
+	// honestly report installation as unsupported.
+	desktop.ConfigureNativeUpdateLifecycle(desktopApp, func() {
+		mygo.App.Quit()
+	})
 
 	mcpSrv, err := mcpserver.New(desktopApp)
 	if err != nil {

@@ -107,7 +107,7 @@ v0.4.12 或更舊版若已被路徑檢查擋住，請關閉程式後手動替換
 - 可連線至 RTA 的網路
 - 一組（或多組）具有所需門店權限的 **RTA 帳號密碼**
 
-Windows 請使用免安裝版。Windows 10／11 通常已有 WebView2；若缺少 Runtime，請先從 Microsoft 官方網站手動安裝。
+Windows 請使用免安裝版。桌面 UI 已改用 MyGo 原生介面，不需要 WebView2 Runtime。
 
 ---
 
@@ -129,7 +129,7 @@ Windows 請使用免安裝版。Windows 10／11 通常已有 WebView2；若缺�
 
 | 檔案 | 用途 |
 | --- | --- |
-| `RTA-Excel-Filler-portable.exe` | Windows 64 位元免安裝版，需要 [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/) |
+| `RTA-Excel-Filler-portable.exe` | Windows 64 位元免安裝版，MyGo 原生介面，不需要 [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/) |
 | `SHA256SUMS.txt` | 供資訊人員核對檔案是否遭竄改；一般使用可略過 |
 
 發佈工作流程只將未簽章的 Windows 免安裝檔暫存為 **草稿**，不會公開發佈。正式簽章發佈須明確執行本機 `scripts/publish-portable.ps1` 驗證；詳見[更新安全與限制](docs/portable-updates.md)。設定可手動檢查正式版，亦可關閉啟動檢查；檢查不會下載執行檔。可信簽章的 Windows 免安裝版可在明確確認警告後選擇「下載並重啟」；請先完成並匯出工作。v0.4.11可還原已快取的完成報表，但未完成工作與 Excel 分析／寫入結果不會還原，快取不能當作備份；帳號、已儲存設定及舊版備份會保留。開發、未簽章或不支援的版本會顯示停用原因，請關閉程式後以同路徑、同檔名手動更新並保留備份。已通過隔離簽章測試配對的真實 Wails 升級與設定保留驗證；HTTP 使用 fixture，詳見驗證範圍與限制。
@@ -295,7 +295,7 @@ C 欄若不是 RTA 門店編號，請到「設定」啟用本機對照檔（JSON
 ## 常見問題
 
 **程式無法開啟，或視窗閃一下即關閉**  
-Windows 10／11 通常已有 Edge WebView2。若缺少，請從 Microsoft 官方網站手動安裝 [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)；免安裝版不會安裝系統元件。
+桌面版以 MyGo 原生介面自行繪製視窗，不需要 WebView2。請確認執行檔位於可寫入的本機資料夾、數位簽章有效，且沒有其他同一程式的視窗正在執行。若電腦沒有支援 Direct3D 11 的顯示驅動程式，更新 Windows 或顯示驅動程式通常可以解決啟動問題。
 
 **同時開啟兩個視窗時，後者會立即關閉**  
 此為預期行為，同時僅能執行一個執行個體。

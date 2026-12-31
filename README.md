@@ -107,7 +107,7 @@ Explore the repository's high-level runtime architecture, primary workbook path,
 - A network connection that can reach RTA
 - One or more RTA accounts with access to the stores you need to review
 
-Use the Windows portable executable. If Microsoft Edge WebView2 Runtime is missing, install it manually from Microsoft before launching.
+Use the Windows portable executable. The desktop UI is the MyGo native app (no WebView2 runtime required).
 
 ---
 
@@ -129,7 +129,7 @@ A longer written guide (Traditional Chinese): [docs/tutorial.zh-TW.md](docs/tuto
 
 | File | When to use it |
 | --- | --- |
-| `RTA-Excel-Filler-portable.exe` | Windows 64-bit, no installation. Requires [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/) |
+| `RTA-Excel-Filler-portable.exe` | Windows 64-bit, no installation. Native MyGo UI; no [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/) needed |
 | `SHA256SUMS.txt` | Used by IT to verify that a file has not been altered. Everyday users may ignore it |
 
 The release workflow stages unsigned Windows portable artifacts as a **draft only**. Signed publication requires explicit local validation with `scripts/publish-portable.ps1`; see [portable update safety and limitations](docs/portable-updates.md). Settings can check for newer stable releases (startup checks can be disabled); checks never download executables. Trusted signed Windows portable builds offer **Download and restart** after an explicit warning: finish/export your work first. The v0.4.11 build can restore a cached finished report, but pending work and Excel analysis/write results are not restored; do not rely on the cache as a backup. Accounts, saved settings and the old executable backup are preserved. Development, unsigned or unsupported builds explain why installation is unavailable; update those manually with the app closed, preserving its path, filename and an old backup. An isolated signed fixture pair passed real Wails upgrade and settings-preservation checks. HTTP was fixture-backed; see the documented validation scope and limits.
@@ -295,7 +295,7 @@ After changing workload or mapping settings, click **Save**. In the v0.4.11 buil
 ## Frequently asked questions
 
 **The application will not start, or the window flashes and disappears**  
-Windows 10 and Windows 11 normally already include Edge WebView2. If it is missing, install [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) manually; the portable app does not install system components.
+The native desktop app renders its own window with MyGo and does not need WebView2. Make sure the executable is in a writable local folder, has a valid digital signature, and that no other copy is already running. On machines without a Direct3D 11 capable graphics driver, updating Windows or the graphics driver resolves most startup failures.
 
 **A second window closes immediately**  
 This is expected. Only one instance can run.

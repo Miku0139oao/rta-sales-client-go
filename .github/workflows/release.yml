@@ -20,9 +20,8 @@ permissions:
   contents: read
 
 env:
-  GO_VERSION: "1.26.10"
+  GO_VERSION: "1.27.3"
   BUN_VERSION: "1.3.14"
-  WAILS_VERSION: "v3.0.0-beta.8"
 
 jobs:
   portable-draft:
@@ -65,8 +64,6 @@ jobs:
           bun install --frozen-lockfile
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           bun run verify
-      - name: Install pinned Wails CLI
-        run: go install github.com/wailsapp/wails/v3/cmd/wails3@${{ env.WAILS_VERSION }}
       - name: Build unsigned portable artifact
         shell: pwsh
         env:
