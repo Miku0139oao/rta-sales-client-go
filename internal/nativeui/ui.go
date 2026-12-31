@@ -37,6 +37,8 @@ func (s *State) View(c *ui.Context) {
 					s.renderAccountsPage(c, theme)
 				case pageItemCodes:
 					s.renderItemCodesPage(c, theme)
+				case pageRelay:
+					s.renderRelayPage(c, theme)
 				case pageSettings:
 					s.renderSettingsPage(c, theme)
 				default:
@@ -68,8 +70,28 @@ func (s *State) renderHeader(c *ui.Context, theme *ui.Theme) {
 				ui.Text(c, s.tr("查詢執行中…", "Query running…")).FontSize(12).TextColor(theme.TextMuted)
 			})
 		}
-		if mcpRunning {
-			ui.Badge(c, fmt.Sprintf("MCP %s", mcpListen)).TextColor(theme.Success)
+		if s.relayClientApplied != "" {
+			ui.Badge(c, s.tr("Relay 連線中", "Via Relay")).TextColor(theme.Accent)
+		}
+		if relayRunning, relayListen, _, _ := s.relayStatus(); relayRunning {
+			ui.Badge(c, fmt.Sprintf("Relay %s", relayListen)).TextColor(theme.Success)
+		}
+		if s.mcpSrv != nil {
+			mcpOn := mcpRunning
+			label := "MCP"
+			if mcpRunning {
+				label = fmt.Sprintf("MCP %s", mcpListen)
+			}
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, label).FontSize(12).TextColor(theme.TextMuted)
+				if ui.Switch(c.Key("header-mcp-switch"), &mcpOn).Changed() {
+					if mcpOn {
+						s.StartMCPHTTP(s.settings.MCPHTTPAddr)
+					} else {
+						s.StopMCPHTTP()
+					}
+				}
+			})
 		}
 		langLabel := "EN"
 		if s.settings.Locale == "en" {
@@ -113,6 +135,11 @@ func (s *State) renderSidebar(c *ui.Context, theme *ui.Theme) {
 				ui.SidebarItem(c, pageItemCodes, iconItemCode, s.tr("貨號群組", "Item Codes")).Children(func() {
 					if len(s.manGroups) > 0 {
 						ui.Badge(c, fmt.Sprint(len(s.manGroups)))
+					}
+				})
+				ui.SidebarItem(c, pageRelay, iconRelay, "Relay").Children(func() {
+					if running, _, _, _ := s.relayStatus(); running {
+						ui.Badge(c, "ON").TextColor(theme.Success)
 					}
 				})
 				ui.SidebarItem(c, pageSettings, iconSettings, s.tr("設定", "Settings"))

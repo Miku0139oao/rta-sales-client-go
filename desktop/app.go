@@ -31,6 +31,7 @@ type appDependencies struct {
 	runtime     runtimeChecker
 	// reportCache is optional; nil disables on-disk report persistence.
 	reportCache *reportCacheStore
+	relayPool   *relayClientPool
 }
 
 // App is the Wails-bound desktop backend. All plans, providers, store routing,
@@ -48,6 +49,7 @@ type App struct {
 	launcher    pathLauncher
 	updates     *updateService
 	reportCache *reportCacheStore
+	relayPool   *relayClientPool
 
 	contextMu               sync.RWMutex
 	ctx                     context.Context
@@ -111,6 +113,7 @@ func newApp(dependencies appDependencies) (*App, error) {
 		events:               dependencies.events,
 		runtime:              dependencies.runtime,
 		reportCache:          dependencies.reportCache,
+		relayPool:            dependencies.relayPool,
 		ctx:                  context.Background(),
 		shutdownDone:         make(chan struct{}),
 		querySessions:        make(map[string]querySessionPool),

@@ -83,11 +83,12 @@ func main() {
 	mcpStdio := flag.Bool("mcp", false, "Run headless MCP server over stdio instead of opening a window")
 	mcpHTTP := flag.Bool("mcp-http", false, "Start local Streamable HTTP MCP server alongside the native UI")
 	mcpAddr := flag.String("mcp-addr", "127.0.0.1:8788", "Listen address when --mcp-http is enabled")
+	relayURL := flag.String("relay-url", os.Getenv("RTA_RELAY_URL"), "Optional Relay Server origin URL to route RTA requests through")
 	dataDir := flag.String("data-dir", "", "Override application data directory")
 	flag.Parse()
 
 	if *mcpStdio {
-		runHeadlessMCP(*dataDir)
+		runHeadlessMCP(*dataDir, *relayURL)
 		return
 	}
 
@@ -110,6 +111,7 @@ func main() {
 		},
 		RuntimeLabel:   "MyGo Native UI",
 		RuntimeVersion: "mygo-v0.11.1",
+		RelayURL:       *relayURL,
 	})
 	if err != nil {
 		log.Fatalf("RTA Sales Analyzer startup failed: %v", err)
@@ -164,11 +166,12 @@ func main() {
 	}
 }
 
-func runHeadlessMCP(dataDir string) {
+func runHeadlessMCP(dataDir, relayURL string) {
 	app, err := desktop.NewHeadlessApp(desktop.HeadlessOptions{
 		Root:           dataDir,
 		RuntimeLabel:   "RTA Sales Analyzer MCP Server (stdio)",
 		RuntimeVersion: "mcp",
+		RelayURL:       relayURL,
 	})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "rta-native --mcp startup failed:", err)

@@ -21,6 +21,7 @@ func main() {
 	addr := flag.String("addr", "127.0.0.1:8788", "Listen address for --transport=http")
 	path := flag.String("path", "/mcp", "HTTP endpoint path for --transport=http")
 	dataDir := flag.String("data-dir", "", "Override application data directory")
+	relayURL := flag.String("relay-url", os.Getenv("RTA_RELAY_URL"), "Optional Relay Server origin URL to route RTA requests through")
 	authToken := flag.String("auth-token", os.Getenv("RTA_MCP_TOKEN"), "Optional bearer token for --transport=http")
 	flag.Parse()
 
@@ -28,6 +29,7 @@ func main() {
 		Root:           *dataDir,
 		RuntimeLabel:   "RTA Sales Analyzer MCP Server",
 		RuntimeVersion: "mcp",
+		RelayURL:       *relayURL,
 	})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "rta-mcp startup failed:", err)

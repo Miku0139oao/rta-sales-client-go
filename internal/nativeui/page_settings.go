@@ -116,6 +116,13 @@ func (s *State) renderSettingsPage(c *ui.Context, theme *ui.Theme) {
 							}
 						}
 					})
+					ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, s.tr("Bearer Token", "Bearer Token")).Width(120)
+						ui.TextInput(c.Key("set-mcp-token"), &s.settingsMCPToken).Password().Placeholder(s.tr("選填（留空不驗證，僅建議本機使用）", "Optional (blank = no auth, loopback only)")).Grow(1).Disabled(mcpRunning)
+					})
+					if ui.Checkbox(c, &s.settings.MCPAutoStart, s.tr("啟動程式時自動開啟 HTTP MCP（上方開關亦可隨時切換）", "Auto-start HTTP MCP on launch (also toggleable from the header bar)")).Changed() {
+						s.persistSettings()
+					}
 					if mcpRunning {
 						ui.Text(c, fmt.Sprintf("Endpoint: http://%s/mcp", mcpListen)).FontSize(12).TextColor(theme.TextMuted)
 					}

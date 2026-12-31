@@ -63,15 +63,21 @@ type clientFactory interface {
 	New(securestore.Credential, rtasales.CookieStore) (accountClient, error)
 }
 
-type rtaClientFactory struct{}
+type rtaClientFactory struct {
+	relay *relayClientPool
+}
 
-func (rtaClientFactory) New(credential securestore.Credential, cookieStore rtasales.CookieStore) (accountClient, error) {
-	return rtasales.NewClient(rtasales.Config{
+func (f rtaClientFactory) New(credential securestore.Credential, cookieStore rtasales.CookieStore) (accountClient, error) {
+	cfg := rtasales.Config{
 		Account:         credential.Account,
 		Password:        credential.Password,
 		CaptchaSolvers:  []rtasales.CaptchaSolver{rtasales.NewEmbeddedOCRSolver(rtasales.EmbeddedOCRConfig{})},
 		CookieStore:     cookieStore,
 		LoginAttempts:   4,
 		PageConcurrency: 16,
-	})
+	}
+	if f.relay != nil && f.relay.BaseURL() != "" {
+		cfg.HTTPClient = f.relay.newHTTPClient()
+	}
+	return rtasales.NewClient(cfg)
 }

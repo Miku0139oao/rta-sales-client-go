@@ -2,7 +2,9 @@ package nativeui
 
 import (
 	"context"
+	"net/http"
 	"testing"
+	"time"
 
 	"github.com/Miku0139oao/rta-sales-client-go/desktop"
 	"github.com/Miku0139oao/rta-sales-client-go/internal/analysiscore"
@@ -70,6 +72,13 @@ func TestAllNativePagesRenderAndNavigate(t *testing.T) {
 		t.Fatalf("expected itemcodes page, got %q", st.activePage)
 	}
 
+	if err := tt.Click("Relay"); err != nil {
+		t.Fatalf("click Relay nav: %v", err)
+	}
+	if st.activePage != pageRelay {
+		t.Fatalf("expected relay page, got %q", st.activePage)
+	}
+
 	if err := tt.Click("設定"); err != nil {
 		t.Fatalf("click Settings nav: %v", err)
 	}
@@ -91,5 +100,58 @@ func TestAllNativePagesRenderAndNavigate(t *testing.T) {
 	}
 	if st.settings.Theme != "dark" {
 		t.Fatalf("expected theme dark, got %q", st.settings.Theme)
+	}
+}
+
+func TestLocalRelayStartHealthAndStop(t *testing.T) {
+	ctx := context.Background()
+	app, err := desktop.NewHeadlessApp(desktop.HeadlessOptions{
+		Root:         t.TempDir(),
+		RuntimeLabel: "test-relay",
+	})
+	if err != nil {
+		t.Fatalf("NewHeadlessApp: %v", err)
+	}
+	desktop.Start(app, ctx)
+	defer desktop.Stop(app)
+
+	st := New(app, Options{SystemDarkFn: func() bool { return false }})
+	st.StartRelay("127.0.0.1:0", "")
+	defer st.StopRelay()
+
+	running, listen, stats, lastErr := st.relayStatus()
+	if !running || listen == "" || lastErr != "" {
+		t.Fatalf("expected relay running, got running=%t listen=%q err=%q", running, listen, lastErr)
+	}
+	if stats.Sessions != 0 || stats.Lanes != 0 || stats.Closed {
+		t.Fatalf("unexpected initial relay stats: %+v", stats)
+	}
+
+	resp, err := http.Get("http://" + listen + "/api/health")
+	if err != nil {
+		t.Fatalf("GET /api/health: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 from /api/health, got %d", resp.StatusCode)
+	}
+
+	st.CheckRemoteRelay("http://" + listen)
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if !st.relayCheckBusy {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !st.relayCheckHasRes || !st.relayCheckOK {
+		t.Fatalf("expected remote health check OK, got hasRes=%t ok=%t summary=%q err=%q",
+			st.relayCheckHasRes, st.relayCheckOK, st.relayCheckSummary, st.relayCheckErr)
+	}
+
+	st.StopRelay()
+	running, _, _, _ = st.relayStatus()
+	if running {
+		t.Fatalf("expected relay stopped")
 	}
 }

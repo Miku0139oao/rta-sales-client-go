@@ -590,6 +590,28 @@ func (s *WebServer) Close() error {
 	}
 	return nil
 }
+// WebServerStats reports live session and lane counts without exposing IDs or cookies.
+type WebServerStats struct {
+	Sessions int  `json:"sessions"`
+	Lanes    int  `json:"lanes"`
+	Closed   bool `json:"closed"`
+}
+
+// Stats returns a thread-safe snapshot of active relay sessions and lanes.
+func (s *WebServer) Stats() WebServerStats {
+	s.sessions.Lock()
+	defer s.sessions.Unlock()
+	lanes := 0
+	for _, session := range s.byID {
+		lanes += len(session.lanes)
+	}
+	return WebServerStats{
+		Sessions: len(s.byID),
+		Lanes:    lanes,
+		Closed:   s.closed,
+	}
+}
+
 func randomSessionID() (string, error) {
 	var raw [32]byte
 	if _, err := rand.Read(raw[:]); err != nil {

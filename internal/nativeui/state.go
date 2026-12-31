@@ -22,6 +22,7 @@ const (
 	pageExcel     = "excel"
 	pageAccounts  = "accounts"
 	pageItemCodes = "itemcodes"
+	pageRelay     = "relay"
 	pageSettings  = "settings"
 )
 
@@ -134,6 +135,7 @@ type State struct {
 	settingsConcurrencyText string
 	settingsMappingPath     string
 	settingsMCPAddr         string
+	settingsMCPToken        string
 	clearConfirmOpen        bool
 	updateStatus            *desktop.UpdateStatus
 	updateBusy              bool
@@ -144,6 +146,25 @@ type State struct {
 	mcpRunning bool
 	mcpListen  string
 	mcpErr     string
+
+	// Relay page state (local built-in WebServer + client routing)
+	relayListenInput   string
+	relayStaticInput   string
+	relayRemoteInput   string
+	relayEnabledInput  bool
+	relayClientApplied string
+	relayCheckBusy     bool
+	relayCheckOK       bool
+	relayCheckHasRes   bool
+	relayCheckSummary  string
+	relayCheckErr      string
+	relayMu            sync.Mutex
+	relayServer        *desktop.WebServer
+	relayHTTP          *http.Server
+	relayRunning       bool
+	relayListen        string
+	relayErr           string
+	relayMsg           string
 }
 
 var (
@@ -151,6 +172,7 @@ var (
 	iconExcel    = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M9 4v16"/></svg>`))
 	iconAccounts = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="4"/><path d="M2 20a7 7 0 0 1 14 0"/><path d="M16 11h6M19 8v6"/></svg>`))
 	iconItemCode = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.59 13.41 11 3H4v7l9.59 9.59a2 2 0 0 0 2.82 0l4.18-4.18a2 2 0 0 0 0-2.82Z"/><circle cx="7.5" cy="7.5" r="1.5"/></svg>`))
+	iconRelay    = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="12" r="2.5"/><circle cx="19" cy="6" r="2.5"/><circle cx="19" cy="18" r="2.5"/><path d="M7.5 11 16.5 7M7.5 13 16.5 17"/></svg>`))
 	iconSettings = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>`))
 )
 
@@ -176,6 +198,23 @@ func New(app *desktop.App, opts Options) *State {
 		settingsConcurrencyText: fmt.Sprint(s.Concurrency),
 		settingsMappingPath:     s.MappingPath,
 		settingsMCPAddr:         s.MCPHTTPAddr,
+		settingsMCPToken:        os.Getenv("RTA_MCP_TOKEN"),
+		relayListenInput:        s.RelayListenAddr,
+		relayStaticInput:        s.RelayStaticDir,
+		relayRemoteInput:        s.RelayRemoteURL,
+		relayEnabledInput:       s.RelayClientEnabled,
+	}
+	// Honor CLI --relay-url if already configured on app; otherwise apply persisted setting.
+	if existing := desktop.RelayURL(app); existing != "" {
+		st.relayEnabledInput = true
+		st.relayRemoteInput = existing
+		st.relayClientApplied = existing
+	} else if s.RelayClientEnabled && strings.TrimSpace(s.RelayRemoteURL) != "" {
+		if err := desktop.SetRelayURL(app, s.RelayRemoteURL); err == nil {
+			st.relayClientApplied = desktop.RelayURL(app)
+		} else {
+			st.relayCheckErr = err.Error()
+		}
 	}
 	return st
 }
@@ -334,7 +373,11 @@ func (s *State) StartMCPHTTP(addr string) {
 		return
 	}
 	mux := http.NewServeMux()
-	mux.Handle("/mcp", s.mcpSrv.HTTPHandler(os.Getenv("RTA_MCP_TOKEN")))
+	token := strings.TrimSpace(s.settingsMCPToken)
+	if token == "" {
+		token = os.Getenv("RTA_MCP_TOKEN")
+	}
+	mux.Handle("/mcp", s.mcpSrv.HTTPHandler(token))
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"ok":true}`))
@@ -363,6 +406,9 @@ func (s *State) StartMCPHTTP(addr string) {
 		s.update(func() {})
 	}()
 	s.update(func() {})
+	if s.settings.MCPAutoStart && s.mcpSrv != nil {
+		s.StartMCPHTTP(s.settings.MCPHTTPAddr)
+	}
 }
 
 // StopMCPHTTP gracefully shuts down the optional local HTTP MCP server.
@@ -378,11 +424,15 @@ func (s *State) StopMCPHTTP() {
 		_ = srv.Shutdown(ctx)
 	}
 	s.update(func() {})
+	if s.settings.MCPAutoStart && s.mcpSrv != nil {
+		s.StartMCPHTTP(s.settings.MCPHTTPAddr)
+	}
 }
 
-// Close cleans up optional background resources such as the HTTP MCP server.
+// Close cleans up optional background resources such as HTTP MCP and Relay servers.
 func (s *State) Close() {
 	s.StopMCPHTTP()
+	s.StopRelay()
 }
 
 func (s *State) refreshProfiles() {

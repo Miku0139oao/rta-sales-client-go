@@ -43,6 +43,8 @@ type HeadlessOptions struct {
 	RuntimeVersion string
 	// EnableUpdates enables portable auto-update checks on supported builds.
 	EnableUpdates bool
+	// RelayURL optionally routes all RTA requests through the given Relay Server.
+	RelayURL string
 }
 
 // NewHeadlessApp creates a desktop App wired to the OS credential store,
@@ -76,12 +78,20 @@ func NewHeadlessApp(opts HeadlessOptions) (*App, error) {
 	if label == "" {
 		label = "headless"
 	}
+	relayPool := newRelayClientPool()
+	if strings.TrimSpace(opts.RelayURL) != "" {
+		clean, err := ValidateRelayURL(opts.RelayURL)
+		if err != nil {
+			return nil, err
+		}
+		relayPool.SetBaseURL(clean)
+	}
 	app, err := newApp(appDependencies{
 		profiles:    profiles,
 		mancodes:    mancodes,
 		credentials: native.Credentials,
 		cookies:     nativeCookieStore{native: native},
-		clients:     rtaClientFactory{},
+		clients:     rtaClientFactory{relay: relayPool},
 		engine:      newXLSXEngine(),
 		dialogs:     dialogs,
 		events:      events,
@@ -93,6 +103,7 @@ func NewHeadlessApp(opts HeadlessOptions) (*App, error) {
 			},
 		},
 		reportCache: reportCache,
+		relayPool:   relayPool,
 	})
 	if err != nil {
 		return nil, err

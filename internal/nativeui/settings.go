@@ -18,21 +18,28 @@ const settingsFileName = "native-ui-settings.json"
 
 // Settings holds persisted preferences for the MyGo native UI.
 type Settings struct {
-	Theme       string `json:"theme"`  // "system", "light", "dark"
-	Locale      string `json:"locale"` // "zh-TW", "en"
-	MaxJobs     int    `json:"maxJobs"`
-	Concurrency int    `json:"concurrency"`
-	MappingPath string `json:"mappingPath,omitempty"`
-	MCPHTTPAddr string `json:"mcpHttpAddr,omitempty"`
+	Theme              string `json:"theme"`  // "system", "light", "dark"
+	Locale             string `json:"locale"` // "zh-TW", "en"
+	MaxJobs            int    `json:"maxJobs"`
+	Concurrency        int    `json:"concurrency"`
+	MappingPath        string `json:"mappingPath,omitempty"`
+	MCPHTTPAddr        string `json:"mcpHttpAddr,omitempty"`
+	MCPAutoStart       bool   `json:"mcpAutoStart,omitempty"`
+	RelayListenAddr    string `json:"relayListenAddr,omitempty"`
+	RelayStaticDir     string `json:"relayStaticDir,omitempty"`
+	RelayRemoteURL     string `json:"relayRemoteUrl,omitempty"`
+	RelayClientEnabled bool   `json:"relayClientEnabled,omitempty"`
 }
 
 func defaultSettings() Settings {
 	return Settings{
-		Theme:       "system",
-		Locale:      "zh-TW",
-		MaxJobs:     2000,
-		Concurrency: 160,
-		MCPHTTPAddr: "127.0.0.1:8788",
+		Theme:           "system",
+		Locale:          "zh-TW",
+		MaxJobs:         2000,
+		Concurrency:     160,
+		MCPHTTPAddr:     "127.0.0.1:8788",
+		RelayListenAddr: "127.0.0.1:8787",
+		RelayRemoteURL:  "https://rtasales.com",
 	}
 }
 
@@ -65,6 +72,15 @@ func loadSettings(dataRoot string) Settings {
 	if addr := strings.TrimSpace(parsed.MCPHTTPAddr); addr != "" {
 		s.MCPHTTPAddr = addr
 	}
+	if addr := strings.TrimSpace(parsed.RelayListenAddr); addr != "" {
+		s.RelayListenAddr = addr
+	}
+	s.RelayStaticDir = strings.TrimSpace(parsed.RelayStaticDir)
+	if u := strings.TrimSpace(parsed.RelayRemoteURL); u != "" {
+		s.RelayRemoteURL = u
+	}
+	s.MCPAutoStart = parsed.MCPAutoStart
+	s.RelayClientEnabled = parsed.RelayClientEnabled
 	return s
 }
 
