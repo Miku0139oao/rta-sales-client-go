@@ -3,6 +3,7 @@ module github.com/Miku0139oao/rta-sales-client-go
 go 1.27.5
 
 require (
+	github.com/coder/websocket v1.8.14
 	github.com/danieljoos/wincred v1.2.3
 	github.com/egoist/mygo v0.11.1
 	github.com/juju/persistent-cookiejar v1.0.0
@@ -18,7 +19,6 @@ require (
 	github.com/ProtonMail/go-crypto v1.4.1 // indirect
 	github.com/adrg/xdg v0.5.3 // indirect
 	github.com/cloudflare/circl v1.6.3 // indirect
-	github.com/coder/websocket v1.8.14 // indirect
 	github.com/ebitengine/purego v0.11.1 // indirect
 	github.com/frankban/quicktest v1.14.6 // indirect
 	github.com/go-ole/go-ole v1.3.0 // indirect

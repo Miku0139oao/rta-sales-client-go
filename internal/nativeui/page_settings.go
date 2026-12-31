@@ -10,23 +10,22 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-func (s *State) renderSettingsPage(c *ui.Context, theme *ui.Theme) {
-	ui.Scroll(c).Fill().Padding(16).Children(func() {
-		ui.Column(c).MaxWidth(760).FillWidth().Gap(14).Children(func() {
-			ui.Text(c, s.tr("設定", "Settings")).FontSize(18).Bold()
-
+func (s *State) renderSettingsPage(c *ui.Context, p *palette) {
+	ui.Scroll(c).Fill().Padding(24, 28, 32, 28).Children(func() {
+		ui.Column(c).MaxWidth(900).FillWidth().Gap(18).Children(func() {
 			if s.settingsErr != "" {
-				noticeBanner(c, theme, theme.Danger, s.settingsErr)
+				noticeBannerTone(c, p, p.bad, iconAlert, s.settingsErr)
 			}
 			if s.settingsMsg != "" {
-				noticeBanner(c, theme, theme.Success, s.settingsMsg)
+				noticeBannerTone(c, p, p.good, iconCheck, s.settingsMsg)
 			}
 
-			// Appearance & language
-			card(c, theme, func() {
-				ui.Text(c, s.tr("外觀與語言", "Appearance & Language")).FontSize(14).Bold()
-				ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, s.tr("主題", "Theme")).Width(120)
+			// Appearance & language card
+			surfaceCard(c, p).FillWidth().Padding(20, 24, 20, 24).Gap(16).Children(func() {
+				cardHeader(c, p, s.tr("外觀與語言", "Appearance & Language"), "", nil)
+				ui.Box(c).FillWidth().Height(1).Background(p.line)
+
+				formRow(c, p, s.tr("主題", "Theme"), 148, func() {
 					themeIdx := 0
 					switch s.settings.Theme {
 					case "light":
@@ -34,9 +33,8 @@ func (s *State) renderSettingsPage(c *ui.Context, theme *ui.Theme) {
 					case "dark":
 						themeIdx = 2
 					}
-					prev := themeIdx
-					ui.Segmented(c, &themeIdx, s.tr("跟隨系統", "System"), s.tr("淺色", "Light"), s.tr("深色", "Dark"))
-					if themeIdx != prev {
+					if segmentedControl(c, p, "set-theme", s.tr("主題", "Theme"), &themeIdx,
+						[]string{s.tr("跟隨系統", "System"), s.tr("淺色", "Light"), s.tr("深色", "Dark")}, 92) {
 						switch themeIdx {
 						case 1:
 							s.settings.Theme = "light"
@@ -48,15 +46,14 @@ func (s *State) renderSettingsPage(c *ui.Context, theme *ui.Theme) {
 						s.persistSettings()
 					}
 				})
-				ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, s.tr("語言", "Language")).Width(120)
+
+				formRow(c, p, s.tr("語言", "Language"), 148, func() {
 					langIdx := 0
 					if s.settings.Locale == "en" {
 						langIdx = 1
 					}
-					prev := langIdx
-					ui.Segmented(c, &langIdx, "繁體中文", "English")
-					if langIdx != prev {
+					if segmentedControl(c, p, "set-lang", s.tr("語言", "Language"), &langIdx,
+						[]string{"繁體中文", "English"}, 100) {
 						if langIdx == 1 {
 							s.settings.Locale = "en"
 						} else {
@@ -65,89 +62,110 @@ func (s *State) renderSettingsPage(c *ui.Context, theme *ui.Theme) {
 						s.persistSettings()
 					}
 				})
-			}).FillWidth()
+			})
 
-			// Query performance & mapping
-			card(c, theme, func() {
-				ui.Text(c, s.tr("查詢與對應檔", "Query & Mapping")).FontSize(14).Bold()
-				ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, s.tr("單次最大工作數", "Max jobs per run")).Width(140)
-					ui.TextInput(c.Key("set-maxjobs"), &s.settingsMaxJobsText).Width(120)
+			// Query performance & mapping card
+			surfaceCard(c, p).FillWidth().Padding(20, 24, 20, 24).Gap(14).Children(func() {
+				cardHeader(c, p, s.tr("查詢與對應檔", "Query & Mapping"), "", nil)
+				ui.Box(c).FillWidth().Height(1).Background(p.line)
+
+				formRow(c, p, s.tr("單次最大工作數", "Max jobs per run"), 148, func() {
+					ui.TextInput(c.Key("set-maxjobs"), &s.settingsMaxJobsText).Width(140)
 				})
-				ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, s.tr("查詢並發數", "Query concurrency")).Width(140)
-					ui.TextInput(c.Key("set-conc"), &s.settingsConcurrencyText).Width(120)
+				formRow(c, p, s.tr("查詢並發數", "Query concurrency"), 148, func() {
+					ui.TextInput(c.Key("set-conc"), &s.settingsConcurrencyText).Width(140)
 				})
-				ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, s.tr("本機對應檔", "Local mapping")).Width(140)
+				formRow(c, p, s.tr("本機對應檔", "Local mapping"), 148, func() {
 					ui.TextInput(c.Key("set-map"), &s.settingsMappingPath).Grow(1).Placeholder("JSON / CSV")
-					if ui.Button(c, s.tr("選擇檔案", "Browse")).Clicked() {
+					if softButton(c, p, s.tr("選擇檔案", "Browse"), iconFolder, false).Clicked() {
 						s.pickMappingFile()
 					}
 				})
-				ui.Row(c).Justify(ui.End).FillWidth().Children(func() {
-					if ui.PrimaryButton(c, s.tr("儲存設定", "Save settings")).Clicked() {
+				ui.Row(c).Justify(ui.End).FillWidth().Margin(4, 0, 0, 0).Children(func() {
+					if primaryButton(c, p, s.tr("儲存設定", "Save settings"), iconCheck, false).Clicked() {
 						s.saveGeneralSettings()
 					}
 				})
-			}).FillWidth()
+			})
 
-			// MCP Server
-			card(c, theme, func() {
-				ui.Text(c, s.tr("MCP 伺服器（Model Context Protocol）", "MCP Server (Model Context Protocol)")).FontSize(14).Bold()
-				ui.Text(c, s.tr("可透過 stdio（執行檔加 --mcp 參數或 rta-mcp）或本地 Streamable HTTP 連線至 AI 代理。", "Connect AI agents via stdio (--mcp flag or rta-mcp binary) or local Streamable HTTP.")).FontSize(12).TextColor(theme.TextMuted)
-				ui.Text(c, "stdio: rta-mcp --transport stdio   |   rta-native --mcp").FontSize(12).TextColor(theme.Accent)
+			// MCP Server card
+			mcpRunning, mcpListen, mcpErr := s.mcpHTTPStatus()
+			surfaceCard(c, p).FillWidth().Padding(20, 24, 20, 24).Gap(14).Children(func() {
+				cardHeader(c, p,
+					s.tr("MCP 伺服器（Model Context Protocol）", "MCP Server (Model Context Protocol)"),
+					"",
+					func() {
+						if s.mcpSrv != nil {
+							if mcpRunning {
+								statusPill(c, p.good, s.tr("執行中", "Running"))
+							} else {
+								statusPill(c, tone{p.field, p.muted, p.muted}, s.tr("已停止", "Stopped"))
+							}
+						}
+					},
+				)
+				ui.Text(c, s.tr("可透過 stdio（執行檔加 --mcp 參數或 rta-mcp）或 Streamable HTTP 連線至 AI 代理；HTTP 模式內建 OAuth 2.1 授權（ChatGPT 連接器、Claude 連接器、Microsoft Copilot Studio／GitHub Copilot、VS Code、Cursor 等標準 MCP 用戶端皆可連線）。", "Connect AI agents via stdio (--mcp flag or rta-mcp binary) or Streamable HTTP. The HTTP endpoint includes OAuth 2.1 authorization so standard remote MCP clients (ChatGPT connectors, Claude connectors, Microsoft Copilot Studio / GitHub Copilot, VS Code, Cursor) can connect.")).FontSize(13).TextColor(p.muted)
+				codeStrip(c, p, "stdio: rta-mcp --transport stdio   |   rta-native --mcp")
 
-				mcpRunning, mcpListen, mcpErr := s.mcpHTTPStatus()
 				if s.mcpSrv != nil {
-					ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, s.tr("HTTP 位址", "HTTP Address")).Width(120)
-						ui.TextInput(c.Key("set-mcp-addr"), &s.settingsMCPAddr).Width(200).Disabled(mcpRunning)
+					ui.Box(c).FillWidth().Height(1).Background(p.line)
+
+					formRow(c, p, s.tr("HTTP 位址", "HTTP Address"), 148, func() {
+						ui.TextInput(c.Key("set-mcp-addr"), &s.settingsMCPAddr).Width(210).Disabled(mcpRunning)
+						ui.Spacer(c)
 						if mcpRunning {
-							ui.Badge(c, s.tr("執行中", "Running")).TextColor(theme.Success)
-							if ui.Button(c, s.tr("停止", "Stop")).Clicked() {
+							if dangerButton(c, p, s.tr("停止", "Stop"), iconStop, false).Clicked() {
 								s.StopMCPHTTP()
 							}
 						} else {
-							if ui.PrimaryButton(c, s.tr("啟動 HTTP MCP", "Start HTTP MCP")).Clicked() {
+							if primaryButton(c, p, s.tr("啟動 HTTP MCP", "Start HTTP MCP"), iconPlay, false).Clicked() {
 								s.settings.MCPHTTPAddr = strings.TrimSpace(s.settingsMCPAddr)
+								s.settings.MCPPublicURL = strings.TrimSpace(s.settingsMCPPublicURL)
 								s.persistSettings()
 								s.StartMCPHTTP(s.settings.MCPHTTPAddr)
 							}
 						}
 					})
-					ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, s.tr("Bearer Token", "Bearer Token")).Width(120)
+					formRow(c, p, s.tr("對外 URL（選填）", "Public URL (optional)"), 148, func() {
+						ui.TextInput(c.Key("set-mcp-public-url"), &s.settingsMCPPublicURL).Placeholder("https://rta.example.com（HTTPS 反向代理／通道用，留空依請求推導）").Grow(1).Disabled(mcpRunning)
+					})
+					formRow(c, p, s.tr("Bearer Token", "Bearer Token"), 148, func() {
 						ui.TextInput(c.Key("set-mcp-token"), &s.settingsMCPToken).Password().Placeholder(s.tr("選填（留空不驗證，僅建議本機使用）", "Optional (blank = no auth, loopback only)")).Grow(1).Disabled(mcpRunning)
 					})
 					if ui.Checkbox(c, &s.settings.MCPAutoStart, s.tr("啟動程式時自動開啟 HTTP MCP（上方開關亦可隨時切換）", "Auto-start HTTP MCP on launch (also toggleable from the header bar)")).Changed() {
 						s.persistSettings()
 					}
 					if mcpRunning {
-						ui.Text(c, fmt.Sprintf("Endpoint: http://%s/mcp", mcpListen)).FontSize(12).TextColor(theme.TextMuted)
+						ui.Column(c).FillWidth().Padding(12, 14, 12, 14).Radius(10).Background(p.codeBg).Border(1, p.line).Gap(4).Children(func() {
+							ui.Text(c, fmt.Sprintf("Endpoint: http://%s/mcp", mcpListen)).FontSize(12.5).FontWeight(500).TextColor(p.ink)
+							ui.Text(c, s.tr("OAuth 探索：/.well-known/oauth-protected-resource/mcp（外部 AI 服務請透過 HTTPS 反向代理或通道連線）", "OAuth discovery: /.well-known/oauth-protected-resource/mcp (expose via an HTTPS reverse proxy or tunnel for remote AI services)")).FontSize(12.5).TextColor(p.muted)
+						})
 					}
 					if mcpErr != "" {
-						noticeBanner(c, theme, theme.Danger, mcpErr)
+						noticeBannerTone(c, p, p.bad, iconAlert, mcpErr)
 					}
 				}
-			}).FillWidth()
+			})
 
-			// Data location & clear
-			card(c, theme, func() {
-				ui.Text(c, s.tr("本機資料", "Local Data")).FontSize(14).Bold()
-				ui.Text(c, fmt.Sprintf("%s %s", s.tr("資料夾：", "Folder:"), desktop.DataRoot(s.app))).FontSize(12).TextColor(theme.TextMuted)
-				if s.updateStatus != nil {
-					ui.Text(c, fmt.Sprintf("%s %s", s.tr("版本：", "Version:"), s.updateStatus.CurrentVersion)).FontSize(12).TextColor(theme.TextMuted)
-				}
-				ui.Row(c).Gap(8).Children(func() {
-					if ui.Button(c, s.tr("開啟資料夾", "Open folder")).Clicked() {
+			// Data location & clear card
+			surfaceCard(c, p).FillWidth().Padding(20, 24, 20, 24).Gap(14).Children(func() {
+				cardHeader(c, p, s.tr("本機資料", "Local Data"), "", func() {
+					if s.updateStatus != nil && s.updateStatus.CurrentVersion != "" {
+						countPill(c, p, fmt.Sprintf("v%s", strings.TrimPrefix(s.updateStatus.CurrentVersion, "v")), false)
+					}
+				})
+				ui.Box(c).FillWidth().Height(1).Background(p.line)
+				codeStrip(c, p, fmt.Sprintf("%s %s", s.tr("資料夾：", "Folder:"), desktop.DataRoot(s.app)))
+				ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+					if softButton(c, p, s.tr("開啟資料夾", "Open folder"), iconFolder, false).Clicked() {
 						_ = s.app.OpenSavedFolder(desktop.PathRequest{Path: desktop.DataRoot(s.app)})
 					}
-					if ui.Button(c, s.tr("清除本機資料", "Clear local data")).TextColor(theme.Danger).Clicked() {
+					ui.Spacer(c)
+					if dangerButton(c, p, s.tr("清除本機資料", "Clear local data"), iconTrash, false).Clicked() {
 						s.clearConfirmOpen = true
 					}
 				})
-			}).FillWidth()
+			})
 		})
 	})
 }
@@ -199,6 +217,7 @@ func (s *State) saveGeneralSettings() {
 	s.settings.Concurrency = conc
 	s.settings.MappingPath = strings.TrimSpace(s.settingsMappingPath)
 	s.settings.MCPHTTPAddr = strings.TrimSpace(s.settingsMCPAddr)
+	s.settings.MCPPublicURL = strings.TrimSpace(s.settingsMCPPublicURL)
 	s.persistSettings()
 	if s.settingsErr == "" {
 		s.settingsMsg = s.tr("設定已儲存", "Settings saved")

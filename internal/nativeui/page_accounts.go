@@ -7,110 +7,132 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-func (s *State) renderAccountsPage(c *ui.Context, theme *ui.Theme) {
-	ui.Scroll(c).Fill().Padding(16).Children(func() {
-		ui.Column(c).FillWidth().Gap(12).Children(func() {
-			ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-				ui.Column(c).Gap(2).Children(func() {
-					ui.Text(c, s.tr("RTA 帳號管理", "RTA Accounts")).FontSize(18).Bold()
-					ui.Text(c, s.tr("密碼加密儲存於 Windows 認證管理員，清單順序即為查詢優先權。", "Passwords are stored in Windows Credential Manager. List order controls priority.")).FontSize(12).TextColor(theme.TextMuted)
-				})
+func (s *State) renderAccountsPage(c *ui.Context, p *palette) {
+	ui.Scroll(c).Fill().Padding(24, 28, 32, 28).Children(func() {
+		ui.Column(c).MaxWidth(920).FillWidth().Gap(16).Children(func() {
+			ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
+				countPill(c, p, fmt.Sprintf("%d %s", len(s.profiles), s.tr("個帳號", "accounts")), false)
 				ui.Spacer(c)
-				if ui.PrimaryButton(c, s.tr("新增帳號", "Add account")).Disabled(s.accountsBusy).Clicked() {
+				if primaryButton(c, p, s.tr("新增帳號", "Add account"), iconPlus, s.accountsBusy).Clicked() {
 					s.openAccountModal(nil)
 				}
 			})
 
 			if s.profilesErr != "" {
-				noticeBanner(c, theme, theme.Danger, s.profilesErr)
+				noticeBannerTone(c, p, p.bad, iconAlert, s.profilesErr)
 			}
 			if s.accountsErr != "" {
-				noticeBanner(c, theme, theme.Danger, s.accountsErr)
+				noticeBannerTone(c, p, p.bad, iconAlert, s.accountsErr)
 			}
 			if s.accountsMsg != "" {
-				noticeBanner(c, theme, theme.Success, s.accountsMsg)
+				noticeBannerTone(c, p, p.good, iconCheck, s.accountsMsg)
 			}
 
 			if len(s.profiles) == 0 {
-				card(c, theme, func() {
-					ui.Text(c, s.tr("尚未設定任何 RTA 帳號", "No RTA accounts configured yet")).Bold()
-					ui.Text(c, s.tr("點擊右上角「新增帳號」以開始使用。", "Click Add account above to get started.")).TextColor(theme.TextMuted)
-				}).FillWidth()
+				emptyState(c, p, iconAccounts,
+					s.tr("尚未設定任何 RTA 帳號", "No RTA accounts configured yet"),
+					s.tr("點擊右上角「新增帳號」以開始使用。", "Click Add account above to get started."),
+				)
 				return
 			}
 
-			for i, p := range s.profiles {
+			for i, prof := range s.profiles {
 				idx := i
-				prof := p
-				card(c.Key("prof-"+prof.ID), theme, func() {
-					ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-						ui.Badge(c, fmt.Sprintf("#%d", idx+1))
-						ui.Column(c).Grow(1).Gap(2).Children(func() {
-							ui.Text(c, prof.DisplayName).FontSize(14).Bold()
-							credText := s.tr("已儲存憑證", "Credentials saved")
-							if !prof.HasCredentials {
-								credText = s.tr("尚未設定密碼", "No password set")
-							}
-							ui.Text(c, credText).FontSize(11).TextColor(theme.TextMuted)
+				pr := prof
+				surfaceCard(c.Key("prof-"+pr.ID), p).FillWidth().Padding(16, 20, 16, 20).Children(func() {
+					ui.Row(c).FillWidth().Gap(14).AlignItems(ui.Center).Children(func() {
+						// Priority circle badge
+						badgeBg := p.field
+						badgeInk := p.muted
+						if pr.Enabled {
+							badgeBg = p.navActive
+							badgeInk = p.accentInk
+						}
+						ui.Box(c).Size(36, 36).Radius(18).Background(badgeBg).Center().Shrink(0).Children(func() {
+							ui.Text(c, fmt.Sprintf("#%d", idx+1)).FontSize(13).Bold().TextColor(badgeInk)
 						})
 
-						enabled := prof.Enabled
-						if ui.Switch(c.Key("en-"+prof.ID), &enabled).Disabled(s.accountsBusy).Changed() {
-							s.setProfileEnabled(prof.ID, enabled)
+						ui.Column(c).Grow(1).MinWidth(0).Gap(5).Children(func() {
+							ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+								ui.Text(c, pr.DisplayName).FontSize(15).Bold().TextColor(p.ink).SingleLine()
+								if pr.HasCredentials {
+									statusPill(c, p.good, s.tr("已儲存憑證", "Credentials saved"))
+								} else {
+									statusPill(c, p.warn, s.tr("尚未設定密碼", "No password set"))
+								}
+							})
+							stateLabel := s.tr("停用中", "Disabled")
+							if pr.Enabled {
+								stateLabel = s.tr("已啟用，參與查詢路由", "Enabled for query routing")
+							}
+							ui.Text(c, stateLabel).FontSize(12.5).TextColor(p.muted).SingleLine()
+						})
+
+						enabled := pr.Enabled
+						if ui.Switch(c.Key("en-"+pr.ID), &enabled).Label(pr.DisplayName).Disabled(s.accountsBusy).Changed() {
+							s.setProfileEnabled(pr.ID, enabled)
 						}
-						if ui.Button(c.Key("up-"+prof.ID), s.tr("上移", "Up")).Disabled(idx == 0 || s.accountsBusy).Clicked() {
-							s.moveProfile(idx, idx-1)
+						ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+							if iconActionButton(c.Key("up-"+pr.ID), p, s.tr("上移", "Up"), iconArrowUp, idx == 0 || s.accountsBusy).Clicked() {
+								s.moveProfile(idx, idx-1)
+							}
+							if iconActionButton(c.Key("dn-"+pr.ID), p, s.tr("下移", "Down"), iconArrowDown, idx == len(s.profiles)-1 || s.accountsBusy).Clicked() {
+								s.moveProfile(idx, idx+1)
+							}
+						})
+						if softButton(c.Key("test-"+pr.ID), p, s.tr("測試登入", "Test"), iconShield, s.accountsBusy).Clicked() {
+							s.testProfile(pr.ID)
 						}
-						if ui.Button(c.Key("dn-"+prof.ID), s.tr("下移", "Down")).Disabled(idx == len(s.profiles)-1 || s.accountsBusy).Clicked() {
-							s.moveProfile(idx, idx+1)
-						}
-						if ui.Button(c.Key("test-"+prof.ID), s.tr("測試登入", "Test")).Disabled(s.accountsBusy).Clicked() {
-							s.testProfile(prof.ID)
-						}
-						if ui.Button(c.Key("edit-"+prof.ID), s.tr("編輯", "Edit")).Disabled(s.accountsBusy).Clicked() {
-							cp := prof
+						if softButton(c.Key("edit-"+pr.ID), p, s.tr("編輯", "Edit"), iconEdit, s.accountsBusy).Clicked() {
+							cp := pr
 							s.openAccountModal(&cp)
 						}
-						if ui.Button(c.Key("del-"+prof.ID), s.tr("刪除", "Delete")).Disabled(s.accountsBusy).Clicked() {
-							s.accountDeleteID = prof.ID
-							s.accountDeleteName = prof.DisplayName
+						if dangerButton(c.Key("del-"+pr.ID), p, s.tr("刪除", "Delete"), iconTrash, s.accountsBusy).Clicked() {
+							s.accountDeleteID = pr.ID
+							s.accountDeleteName = pr.DisplayName
 							s.accountDeleteDialog = true
 						}
 					})
-				}).FillWidth()
+				})
 			}
 		})
 	})
 }
 
-func (s *State) renderAccountModal(c *ui.Context, theme *ui.Theme) {
+func (s *State) renderAccountModal(c *ui.Context, p *palette) {
 	if !s.accountModalOpen {
 		return
 	}
 	ui.Modal(c, &s.accountModalOpen, func() {
-		ui.Column(c).Width(420).Gap(10).Children(func() {
+		ui.Column(c).Width(440).Gap(14).Padding(4).Children(func() {
 			title := s.tr("新增帳號", "Add account")
 			if s.accountEditID != "" {
 				title = s.tr("編輯帳號", "Edit account")
 			}
-			ui.Text(c, title).FontSize(16).Bold()
+			ui.Text(c, title).FontSize(18).Bold().TextColor(p.ink)
 
-			ui.Text(c, s.tr("顯示名稱", "Display name")).FontSize(12).TextColor(theme.TextMuted)
-			ui.TextInput(c.Key("acc-name"), &s.accountDisplayName).Placeholder(s.tr("例如：主帳號 / 北區", "e.g. Main / North")).AutoFocus()
+			ui.Column(c).FillWidth().Gap(6).Children(func() {
+				ui.Text(c, s.tr("顯示名稱", "Display name")).FontSize(13).FontWeight(500).TextColor(p.body)
+				ui.TextInput(c.Key("acc-name"), &s.accountDisplayName).Placeholder(s.tr("例如：主帳號 / 北區", "e.g. Main / North")).FillWidth().AutoFocus()
+			})
 
-			ui.Text(c, s.tr("RTA 帳號", "RTA account")).FontSize(12).TextColor(theme.TextMuted)
-			ui.TextInput(c.Key("acc-login"), &s.accountLogin).Placeholder(s.tr("留空則保留原帳號（編輯時）", "Leave blank to keep existing when editing"))
+			ui.Column(c).FillWidth().Gap(6).Children(func() {
+				ui.Text(c, s.tr("RTA 帳號", "RTA account")).FontSize(13).FontWeight(500).TextColor(p.body)
+				ui.TextInput(c.Key("acc-login"), &s.accountLogin).Placeholder(s.tr("留空則保留原帳號（編輯時）", "Leave blank to keep existing when editing")).FillWidth()
+			})
 
-			ui.Text(c, s.tr("密碼", "Password")).FontSize(12).TextColor(theme.TextMuted)
-			ui.TextInput(c.Key("acc-pass"), &s.accountPassword).Password().Placeholder(s.tr("留空則保留原密碼（編輯時）", "Leave blank to keep existing when editing"))
+			ui.Column(c).FillWidth().Gap(6).Children(func() {
+				ui.Text(c, s.tr("密碼", "Password")).FontSize(13).FontWeight(500).TextColor(p.body)
+				ui.TextInput(c.Key("acc-pass"), &s.accountPassword).Password().Placeholder(s.tr("留空則保留原密碼（編輯時）", "Leave blank to keep existing when editing")).FillWidth()
+			})
 
 			ui.Checkbox(c, &s.accountEnabled, s.tr("啟用此帳號", "Enable this account"))
 
-			ui.Row(c).FillWidth().Justify(ui.End).Gap(8).Children(func() {
-				if ui.Button(c, s.tr("取消", "Cancel")).Clicked() {
+			ui.Row(c).FillWidth().Justify(ui.End).Gap(8).Margin(4, 0, 0, 0).Children(func() {
+				if softButton(c, p, s.tr("取消", "Cancel"), nil, false).Clicked() {
 					s.accountModalOpen = false
 				}
-				if ui.PrimaryButton(c, s.tr("儲存", "Save")).Clicked() {
+				if primaryButton(c, p, s.tr("儲存", "Save"), iconCheck, false).Clicked() {
 					s.saveAccount()
 				}
 			})

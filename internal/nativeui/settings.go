@@ -24,7 +24,12 @@ type Settings struct {
 	Concurrency        int    `json:"concurrency"`
 	MappingPath        string `json:"mappingPath,omitempty"`
 	MCPHTTPAddr        string `json:"mcpHttpAddr,omitempty"`
+	MCPPublicURL       string `json:"mcpPublicUrl,omitempty"`
 	MCPAutoStart       bool   `json:"mcpAutoStart,omitempty"`
+	MCPRelayURL        string `json:"mcpRelayUrl,omitempty"`
+	MCPRelayConnectKey string `json:"mcpRelayConnectKey,omitempty"`
+	MCPTunnelID        string `json:"mcpTunnelId,omitempty"`
+	MCPTunnelSecret    string `json:"mcpTunnelSecret,omitempty"`
 	RelayListenAddr    string `json:"relayListenAddr,omitempty"`
 	RelayStaticDir     string `json:"relayStaticDir,omitempty"`
 	RelayRemoteURL     string `json:"relayRemoteUrl,omitempty"`
@@ -72,6 +77,7 @@ func loadSettings(dataRoot string) Settings {
 	if addr := strings.TrimSpace(parsed.MCPHTTPAddr); addr != "" {
 		s.MCPHTTPAddr = addr
 	}
+	s.MCPPublicURL = strings.TrimSpace(parsed.MCPPublicURL)
 	if addr := strings.TrimSpace(parsed.RelayListenAddr); addr != "" {
 		s.RelayListenAddr = addr
 	}
@@ -80,6 +86,10 @@ func loadSettings(dataRoot string) Settings {
 		s.RelayRemoteURL = u
 	}
 	s.MCPAutoStart = parsed.MCPAutoStart
+	s.MCPRelayURL = strings.TrimSpace(parsed.MCPRelayURL)
+	s.MCPRelayConnectKey = strings.TrimSpace(parsed.MCPRelayConnectKey)
+	s.MCPTunnelID = strings.TrimSpace(parsed.MCPTunnelID)
+	s.MCPTunnelSecret = strings.TrimSpace(parsed.MCPTunnelSecret)
 	s.RelayClientEnabled = parsed.RelayClientEnabled
 	return s
 }
@@ -106,50 +116,10 @@ func (s *State) tr(zh, en string) string {
 }
 
 func buildTheme(pref string, systemDark bool) *ui.Theme {
-	dark := systemDark
-	switch pref {
-	case "light":
-		dark = false
-	case "dark":
-		dark = true
+	if resolveDark(pref, systemDark) {
+		return darkPalette.theme(true)
 	}
-	var t *ui.Theme
-	if dark {
-		t = ui.DarkTheme()
-		t.Background = ui.Hex("#0f1417")
-		t.Surface = ui.Hex("#182024")
-		t.SurfaceHover = ui.Hex("#202a2f")
-		t.SurfacePressed = ui.Hex("#27343a")
-		t.Border = ui.Hex("#2a373d")
-		t.Text = ui.Hex("#e8f0f2")
-		t.TextMuted = ui.Hex("#93a8b0")
-		t.Accent = ui.Hex("#2bb3aa")
-		t.AccentHover = ui.Hex("#39c5bc")
-		t.AccentPressed = ui.Hex("#229991")
-		t.AccentText = ui.Hex("#071615")
-		t.Success = ui.Hex("#34c77b")
-		t.Warning = ui.Hex("#e5a93c")
-		t.Danger = ui.Hex("#e86363")
-	} else {
-		t = ui.LightTheme()
-		t.Background = ui.Hex("#f4f7f8")
-		t.Surface = ui.Hex("#ffffff")
-		t.SurfaceHover = ui.Hex("#edf3f4")
-		t.SurfacePressed = ui.Hex("#e1ebed")
-		t.Border = ui.Hex("#d5e1e4")
-		t.Text = ui.Hex("#142226")
-		t.TextMuted = ui.Hex("#586e75")
-		t.Accent = ui.Hex("#087f78")
-		t.AccentHover = ui.Hex("#0a6d67")
-		t.AccentPressed = ui.Hex("#065853")
-		t.AccentText = ui.Hex("#ffffff")
-		t.Success = ui.Hex("#177e4e")
-		t.Warning = ui.Hex("#b57308")
-		t.Danger = ui.Hex("#c53939")
-	}
-	t.Radius = 8
-	t.Spacing = 4
-	return t
+	return lightPalette.theme(false)
 }
 
 func formatMoney(v float64) string {

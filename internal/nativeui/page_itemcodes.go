@@ -8,21 +8,18 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-func (s *State) renderItemCodesPage(c *ui.Context, theme *ui.Theme) {
-	ui.Column(c).Fill().Padding(16).Gap(12).Children(func() {
+func (s *State) renderItemCodesPage(c *ui.Context, p *palette) {
+	ui.Column(c).Fill().Padding(24, 28, 24, 28).Gap(16).Children(func() {
 		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-			ui.Column(c).Gap(2).Children(func() {
-				ui.Text(c, s.tr("貨號群組管理", "Item Code Groups")).FontSize(18).Bold()
-				ui.Text(c, s.tr("管理用於銷售分析重點追蹤的商品貨號群組。", "Manage item-code prefix groups for focused sales analysis.")).FontSize(12).TextColor(theme.TextMuted)
-			})
+			countPill(c, p, fmt.Sprintf("%d %s", len(s.manGroups), s.tr("個群組", "groups")), false)
 			ui.Spacer(c)
-			if ui.Button(c, s.tr("匯入 JSON", "Import JSON")).Disabled(s.manBusy).Clicked() {
+			if softButton(c, p, s.tr("匯入 JSON", "Import JSON"), iconUpload, s.manBusy).Clicked() {
 				s.importManCodes()
 			}
-			if ui.Button(c, s.tr("匯出 JSON", "Export JSON")).Disabled(s.manBusy).Clicked() {
+			if softButton(c, p, s.tr("匯出 JSON", "Export JSON"), iconDownload, s.manBusy).Clicked() {
 				s.exportManCodes()
 			}
-			if ui.PrimaryButton(c, s.tr("新增群組", "New group")).Disabled(s.manBusy).Clicked() {
+			if primaryButton(c, p, s.tr("新增群組", "New group"), iconPlus, s.manBusy).Clicked() {
 				s.manSelectedID = ""
 				s.manEditName = ""
 				s.manEditRaw = ""
@@ -32,61 +29,82 @@ func (s *State) renderItemCodesPage(c *ui.Context, theme *ui.Theme) {
 		})
 
 		if s.manErr != "" {
-			noticeBanner(c, theme, theme.Danger, s.manErr)
+			noticeBannerTone(c, p, p.bad, iconAlert, s.manErr)
 		}
 		if s.manMsg != "" {
-			noticeBanner(c, theme, theme.Success, s.manMsg)
+			noticeBannerTone(c, p, p.good, iconCheck, s.manMsg)
 		}
 
-		ui.Row(c).Grow(1).FillWidth().Gap(12).Children(func() {
-			// Left list
-			card(c, theme, func() {
-				ui.Text(c, fmt.Sprintf("%s (%d)", s.tr("群組清單", "Groups"), len(s.manGroups))).Bold()
+		ui.Row(c).Grow(1).MinHeight(0).FillWidth().Gap(18).AlignItems(ui.Stretch).Children(func() {
+			// Left groups list card
+			surfaceCard(c, p).Width(280).FillHeight().Padding(16, 14, 14, 14).Gap(12).Shrink(0).Children(func() {
+				ui.Row(c).FillWidth().PaddingX(6).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+					ui.Text(c, s.tr("群組清單", "Groups")).FontSize(14.5).Bold().TextColor(p.ink)
+					countPill(c, p, fmt.Sprint(len(s.manGroups)), false)
+				})
+				ui.Box(c).FillWidth().Height(1).Background(p.line)
 				ui.Scroll(c).Grow(1).FillWidth().Children(func() {
 					ui.Column(c).FillWidth().Gap(4).Children(func() {
 						if len(s.manGroups) == 0 {
-							ui.Text(c, s.tr("尚無群組", "No groups")).TextColor(theme.TextMuted)
+							ui.Column(c).FillWidth().Padding(24, 12, 24, 12).Center().Gap(6).Children(func() {
+								ui.Icon(c, iconItemCode).Size(22, 22).TextColor(p.muted.Alpha(0.7))
+								ui.Text(c, s.tr("尚無群組", "No groups")).FontSize(13.5).TextColor(p.muted)
+							})
 							return
 						}
 						for _, g := range s.manGroups {
 							grp := g
-							btn := ui.Button(c.Key("grp-"+grp.ID), fmt.Sprintf("%s (%d)", grp.Name, len(grp.Codes))).FillWidth()
-							if grp.ID == s.manSelectedID {
-								btn.Background(theme.Accent.Alpha(0.15)).Border(1, theme.Accent)
-							}
-							if btn.Clicked() {
+							if groupListItem(c, p, "grp-"+grp.ID, grp.Name, len(grp.Codes), grp.ID == s.manSelectedID).Clicked() {
 								s.selectManGroup(grp)
 							}
 						}
 					})
 				})
-			}).Width(260).FillHeight()
+			})
 
-			// Right editor
-			card(c, theme, func() {
+			// Right editor card
+			surfaceCard(c, p).Grow(1).MinWidth(0).FillHeight().Padding(20, 24, 18, 24).Gap(14).Children(func() {
 				title := s.tr("新增群組", "Create group")
 				if s.manSelectedID != "" {
 					title = s.tr("編輯群組", "Edit group")
 				}
-				ui.Text(c, title).FontSize(15).Bold()
-				ui.Text(c, s.tr("群組名稱", "Group name")).FontSize(12).TextColor(theme.TextMuted)
-				ui.TextInput(c.Key("man-name"), &s.manEditName).Placeholder(s.tr("例如：主力商品", "e.g. Core items"))
+				codeCount := 0
+				for _, tok := range strings.FieldsFunc(s.manEditRaw, func(r rune) bool {
+					return r == '\n' || r == '\r' || r == ',' || r == ' ' || r == '\t' || r == ';'
+				}) {
+					if strings.TrimSpace(tok) != "" {
+						codeCount++
+					}
+				}
+				cardHeader(c, p, title, "", func() {
+					if codeCount > 0 {
+						countPill(c, p, fmt.Sprintf("%d %s", codeCount, s.tr("筆貨號", "codes")), true)
+					}
+				})
 
-				ui.Text(c, s.tr("貨號清單（每行一筆，或以逗號分隔）", "Item codes (one per line or comma-separated)")).FontSize(12).TextColor(theme.TextMuted)
-				ui.TextArea(c.Key("man-raw"), &s.manEditRaw).Grow(1).FillWidth()
+				ui.Column(c).FillWidth().Gap(6).Children(func() {
+					ui.Text(c, s.tr("群組名稱", "Group name")).FontSize(13).FontWeight(500).TextColor(p.body)
+					ui.TextInput(c.Key("man-name"), &s.manEditName).Placeholder(s.tr("例如：主力商品", "e.g. Core items")).FillWidth()
+				})
 
-				ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
+				ui.Column(c).Grow(1).MinHeight(0).FillWidth().Gap(6).Children(func() {
+					ui.Text(c, s.tr("貨號清單（每行一筆，或以逗號分隔）", "Item codes (one per line or comma-separated)")).FontSize(13).FontWeight(500).TextColor(p.body)
+					ui.TextArea(c.Key("man-raw"), &s.manEditRaw).Grow(1).FillWidth()
+				})
+
+				ui.Box(c).FillWidth().Height(1).Background(p.line)
+				ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
 					if s.manSelectedID != "" {
-						if ui.Button(c, s.tr("刪除群組", "Delete group")).Disabled(s.manBusy).Clicked() {
+						if dangerButton(c, p, s.tr("刪除群組", "Delete group"), iconTrash, s.manBusy).Clicked() {
 							s.manDeleteConfirm = true
 						}
 					}
 					ui.Spacer(c)
-					if ui.PrimaryButton(c, s.tr("儲存群組", "Save group")).Disabled(s.manBusy).Clicked() {
+					if primaryButton(c, p, s.tr("儲存群組", "Save group"), iconCheck, s.manBusy).Clicked() {
 						s.saveManGroup()
 					}
 				})
-			}).Grow(1).FillHeight()
+			})
 		})
 	})
 }

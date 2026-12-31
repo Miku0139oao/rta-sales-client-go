@@ -1,0 +1,726 @@
+package mcptunnel
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"log"
+	"math"
+	"net/http"
+	"net/netip"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/coder/websocket"
+)
+
+// RelayConfig configures the public tunnel relay.
+type RelayConfig struct {
+	// TunnelDomain is the public DNS suffix tunnels are served under, e.g.
+	// "mcp.rtasales.com" serves tunnel "abc" at https://abc.mcp.rtasales.com/.
+	TunnelDomain string
+	// PublicScheme is used in the connector's public URL and forwarded
+	// X-Forwarded-Proto when the request does not arrive over TLS or through
+	// a trusted proxy that sets X-Forwarded-Proto. Defaults to "https".
+	PublicScheme string
+	// ConnectKey, when set, must be presented by connectors in the
+	// X-Relay-Key header before a new tunnel can be created.
+	ConnectKey string
+	// TrustedProxies are CDN/reverse-proxy ranges whose forwarding headers
+	// (CF-Connecting-IP, X-Forwarded-For, X-Forwarded-Proto) are trusted.
+	TrustedProxies []netip.Prefix
+	// MaxTunnels caps registered tunnels (default DefaultMaxTunnels).
+	MaxTunnels int
+	// MaxInflight caps concurrent forwarded requests per tunnel.
+	MaxInflight int
+	// Logger receives connection diagnostics; nil discards them.
+	Logger *log.Logger
+}
+
+// Relay is the public side of the MCP tunnel.
+type Relay struct {
+	cfg      RelayConfig
+	tunnels  map[string]*tunnel
+	attempts map[string]*attemptBucket
+
+	mu        sync.Mutex
+	closed    bool
+	startOnce sync.Once
+	ctx       context.Context
+	cancel    context.CancelFunc
+}
+
+type tunnel struct {
+	id         string
+	secretHash [32]byte
+	mu         sync.Mutex
+	active     *tunnelConn
+	lastSeen   time.Time
+}
+
+type tunnelConn struct {
+	tunnel *tunnel
+	ws     *websocket.Conn
+
+	writeMu  sync.Mutex
+	mu       sync.Mutex
+	pending  map[string]*pendingResponse
+	inflight int
+	closed   bool
+}
+
+type attemptBucket struct {
+	tokens  float64
+	updated time.Time
+}
+
+// NewRelay creates a relay with cfg applied.
+func NewRelay(cfg RelayConfig) *Relay {
+	if cfg.MaxTunnels <= 0 {
+		cfg.MaxTunnels = DefaultMaxTunnels
+	}
+	if cfg.MaxInflight <= 0 {
+		cfg.MaxInflight = DefaultMaxInflight
+	}
+	if cfg.PublicScheme != "http" && cfg.PublicScheme != "https" {
+		cfg.PublicScheme = "https"
+	}
+	cfg.TunnelDomain = strings.ToLower(strings.TrimSpace(cfg.TunnelDomain))
+	logger := cfg.Logger
+	if logger == nil {
+		logger = log.New(io.Discard, "", 0)
+	}
+	cfg.Logger = logger
+	ctx, cancel := context.WithCancel(context.Background())
+	return &Relay{
+		cfg:      cfg,
+		tunnels:  make(map[string]*tunnel),
+		attempts: make(map[string]*attemptBucket),
+		ctx:      ctx,
+		cancel:   cancel,
+	}
+}
+
+// Handler returns the relay HTTP handler: relay control endpoints on the
+// tunnel domain itself and tunneled requests on <id>.<tunnel-domain> hosts.
+func (r *Relay) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/health", r.handleHealth)
+	mux.HandleFunc("GET /api/tunnels/{id}/connect", r.handleConnect)
+	r.startOnce.Do(func() { go r.reapLoop() })
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if _, ok := r.tunnelIDForHost(req.Host); ok {
+			r.serveTunnel(w, req)
+			return
+		}
+		mux.ServeHTTP(w, req)
+	})
+}
+
+// Close terminates all tunnel connections and stops background work.
+func (r *Relay) Close() error {
+	r.mu.Lock()
+	if r.closed {
+		r.mu.Unlock()
+		return nil
+	}
+	r.closed = true
+	active := make([]*tunnelConn, 0, len(r.tunnels))
+	for _, t := range r.tunnels {
+		t.mu.Lock()
+		if t.active != nil {
+			active = append(active, t.active)
+		}
+		t.mu.Unlock()
+	}
+	r.mu.Unlock()
+	r.cancel()
+	for _, tc := range active {
+		tc.shutdown(websocket.StatusGoingAway, "relay shutting down")
+	}
+	return nil
+}
+
+// RelayStats reports live relay usage.
+type RelayStats struct {
+	Tunnels   int `json:"tunnels"`
+	Connected int `json:"connected"`
+}
+
+// Stats returns a snapshot of registered and connected tunnels.
+func (r *Relay) Stats() RelayStats {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	stats := RelayStats{Tunnels: len(r.tunnels)}
+	for _, t := range r.tunnels {
+		t.mu.Lock()
+		if t.active != nil {
+			stats.Connected++
+		}
+		t.mu.Unlock()
+	}
+	return stats
+}
+
+func (r *Relay) handleHealth(w http.ResponseWriter, _ *http.Request) {
+	stats := r.Stats()
+	writeRelayJSON(w, http.StatusOK, map[string]any{"ok": true, "tunnels": stats.Tunnels, "connected": stats.Connected})
+}
+
+func (r *Relay) tunnelIDForHost(host string) (string, bool) {
+	host = strings.ToLower(strings.TrimSpace(host))
+	if h, _, err := splitHostPortLoose(host); err == nil {
+		host = h
+	}
+	domain := r.cfg.TunnelDomain
+	if domain == "" || host == domain {
+		return "", false
+	}
+	suffix := "." + domain
+	if !strings.HasSuffix(host, suffix) {
+		return "", false
+	}
+	id := strings.TrimSuffix(host, suffix)
+	if strings.Contains(id, ".") || !ValidTunnelID(id) {
+		return "", false
+	}
+	return id, true
+}
+
+func (r *Relay) publicOrigin(id string) string {
+	return r.cfg.PublicScheme + "://" + id + "." + r.cfg.TunnelDomain
+}
+
+func (r *Relay) handleConnect(w http.ResponseWriter, req *http.Request) {
+	id := req.PathValue("id")
+	if !ValidTunnelID(id) {
+		writeRelayError(w, http.StatusBadRequest, "invalid_tunnel_id", "Invalid tunnel id")
+		return
+	}
+	secret := bearerToken(req.Header.Get("Authorization"))
+	if !ValidSecret(secret) {
+		w.Header().Set("WWW-Authenticate", `Bearer realm="rta-mcp-tunnel"`)
+		writeRelayError(w, http.StatusUnauthorized, "unauthorized", "Connector secret is required")
+		return
+	}
+	if r.cfg.ConnectKey != "" {
+		got := req.Header.Get("X-Relay-Key")
+		if len(got) != len(r.cfg.ConnectKey) || subtle.ConstantTimeCompare([]byte(got), []byte(r.cfg.ConnectKey)) != 1 {
+			writeRelayError(w, http.StatusForbidden, "forbidden", "Connect key is not valid")
+			return
+		}
+	}
+	ip := ClientIP(req, r.cfg.TrustedProxies)
+	if !r.allowConnect(ip) {
+		w.Header().Set("Retry-After", "30")
+		writeRelayError(w, http.StatusTooManyRequests, "rate_limited", "Too many tunnel connection attempts")
+		return
+	}
+
+	r.mu.Lock()
+	if r.closed {
+		r.mu.Unlock()
+		writeRelayError(w, http.StatusServiceUnavailable, "relay_unavailable", "Relay is shutting down")
+		return
+	}
+	t := r.tunnels[id]
+	created := false
+	if t != nil {
+		if !secretMatches(t.secretHash, secret) {
+			r.mu.Unlock()
+			writeRelayError(w, http.StatusForbidden, "forbidden", "Tunnel credentials do not match")
+			return
+		}
+	} else {
+		if len(r.tunnels) >= r.cfg.MaxTunnels {
+			r.reapStaleTunnelsLocked(time.Now())
+		}
+		if len(r.tunnels) >= r.cfg.MaxTunnels {
+			r.mu.Unlock()
+			writeRelayError(w, http.StatusServiceUnavailable, "tunnel_capacity", "Relay tunnel capacity reached")
+			return
+		}
+		t = &tunnel{id: id, secretHash: hashSecret(secret), lastSeen: time.Now()}
+		r.tunnels[id] = t
+		created = true
+	}
+	r.mu.Unlock()
+
+	ws, err := websocket.Accept(w, req, nil)
+	if err != nil {
+		if created {
+			r.dropTunnelIfEmpty(t)
+		}
+		return
+	}
+	ws.SetReadLimit(MaxMessageBytes)
+	tc := &tunnelConn{tunnel: t, ws: ws, pending: make(map[string]*pendingResponse)}
+
+	t.mu.Lock()
+	if r.isClosed() {
+		t.mu.Unlock()
+		tc.shutdown(websocket.StatusGoingAway, "relay shutting down")
+		if created {
+			r.dropTunnelIfEmpty(t)
+		}
+		return
+	}
+	old := t.active
+	t.active = tc
+	t.lastSeen = time.Now()
+	t.mu.Unlock()
+
+	if old != nil {
+		go old.shutdown(websocket.StatusPolicyViolation, "tunnel reconnected from another connection")
+	}
+	if err := tc.writeFrame(r.ctx, frame{
+		Type:      frameReady,
+		TunnelID:  id,
+		PublicURL: r.publicOrigin(id),
+	}); err != nil {
+		tc.shutdown(websocket.StatusInternalError, "cannot send ready frame")
+		r.detach(t, tc)
+		return
+	}
+	r.cfg.Logger.Printf("mcptunnel: tunnel %s connected from %s", id, ip)
+	tc.readLoop(r.ctx)
+	r.detach(t, tc)
+	r.cfg.Logger.Printf("mcptunnel: tunnel %s disconnected", id)
+}
+
+func (r *Relay) isClosed() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.closed
+}
+
+func (r *Relay) detach(t *tunnel, tc *tunnelConn) {
+	t.mu.Lock()
+	if t.active == tc {
+		t.active = nil
+	}
+	t.lastSeen = time.Now()
+	t.mu.Unlock()
+}
+
+func (r *Relay) dropTunnelIfEmpty(t *tunnel) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	t.mu.Lock()
+	empty := t.active == nil
+	t.mu.Unlock()
+	if empty && r.tunnels[t.id] == t {
+		delete(r.tunnels, t.id)
+	}
+}
+
+func (r *Relay) allowConnect(ip string) bool {
+	const burst, perMinute = 20.0, 20.0
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	now := time.Now()
+	b := r.attempts[ip]
+	if b == nil {
+		if len(r.attempts) >= 4096 {
+			return false
+		}
+		b = &attemptBucket{tokens: burst, updated: now}
+		r.attempts[ip] = b
+	}
+	b.tokens = math.Min(burst, b.tokens+now.Sub(b.updated).Minutes()*perMinute)
+	b.updated = now
+	if b.tokens < 1 {
+		return false
+	}
+	b.tokens--
+	return true
+}
+
+func (r *Relay) reapLoop() {
+	ticker := time.NewTicker(time.Minute)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-r.ctx.Done():
+			return
+		case now := <-ticker.C:
+			r.mu.Lock()
+			r.reapStaleTunnelsLocked(now)
+			for key, bucket := range r.attempts {
+				if now.Sub(bucket.updated) > time.Hour {
+					delete(r.attempts, key)
+				}
+			}
+			r.mu.Unlock()
+		}
+	}
+}
+
+func (r *Relay) reapStaleTunnelsLocked(now time.Time) {
+	for id, t := range r.tunnels {
+		t.mu.Lock()
+		stale := t.active == nil && now.Sub(t.lastSeen) > TunnelRetention
+		t.mu.Unlock()
+		if stale {
+			delete(r.tunnels, id)
+		}
+	}
+}
+
+func (tc *tunnelConn) writeFrame(ctx context.Context, f frame) error {
+	data, err := json.Marshal(f)
+	if err != nil {
+		return err
+	}
+	tc.writeMu.Lock()
+	defer tc.writeMu.Unlock()
+	writeCtx, cancel := context.WithTimeout(ctx, frameWriteTimeout)
+	defer cancel()
+	return tc.ws.Write(writeCtx, websocket.MessageText, data)
+}
+
+func (tc *tunnelConn) readLoop(ctx context.Context) {
+	defer tc.shutdown(websocket.StatusNormalClosure, "")
+	for {
+		typ, data, err := tc.ws.Read(ctx)
+		if err != nil {
+			return
+		}
+		if typ != websocket.MessageText {
+			continue
+		}
+		var f frame
+		if err := json.Unmarshal(data, &f); err != nil {
+			continue
+		}
+		tc.dispatch(f)
+	}
+}
+
+func (tc *tunnelConn) dispatch(f frame) {
+	tc.mu.Lock()
+	p := tc.pending[f.ID]
+	tc.mu.Unlock()
+	if p == nil {
+		return
+	}
+	switch f.Type {
+	case frameResponse:
+		p.push(pendingEvent{kind: eventStart, status: f.Status, headers: f.Headers})
+	case frameBody:
+		if len(f.Data) > 0 {
+			p.push(pendingEvent{kind: eventChunk, data: f.Data})
+		}
+		if f.EOF {
+			p.push(pendingEvent{kind: eventEnd})
+		}
+	case frameError:
+		p.push(pendingEvent{kind: eventFail, status: f.Status, message: f.Message})
+	}
+}
+
+func (tc *tunnelConn) enter(limit int) bool {
+	tc.mu.Lock()
+	defer tc.mu.Unlock()
+	if tc.closed || tc.inflight >= limit {
+		return false
+	}
+	tc.inflight++
+	return true
+}
+
+func (tc *tunnelConn) leave() {
+	tc.mu.Lock()
+	if tc.inflight > 0 {
+		tc.inflight--
+	}
+	tc.mu.Unlock()
+}
+
+// shutdown fails every in-flight public request and closes the WebSocket.
+func (tc *tunnelConn) shutdown(code websocket.StatusCode, reason string) {
+	tc.mu.Lock()
+	if tc.closed {
+		tc.mu.Unlock()
+		return
+	}
+	tc.closed = true
+	pending := tc.pending
+	tc.pending = make(map[string]*pendingResponse)
+	tc.mu.Unlock()
+	for _, p := range pending {
+		p.push(pendingEvent{kind: eventFail, status: http.StatusBadGateway, message: reason})
+	}
+	if code == websocket.StatusNormalClosure {
+		_ = tc.ws.Close(code, "")
+	} else {
+		_ = tc.ws.Close(code, reason)
+	}
+}
+
+func (r *Relay) serveTunnel(w http.ResponseWriter, req *http.Request) {
+	id, ok := r.tunnelIDForHost(req.Host)
+	if !ok {
+		writeRelayError(w, http.StatusNotFound, "tunnel_not_found", "Unknown tunnel host")
+		return
+	}
+	r.mu.Lock()
+	t := r.tunnels[id]
+	r.mu.Unlock()
+	if t == nil {
+		writeRelayError(w, http.StatusNotFound, "tunnel_not_found", "Unknown tunnel host")
+		return
+	}
+	t.mu.Lock()
+	tc := t.active
+	t.lastSeen = time.Now()
+	t.mu.Unlock()
+	if tc == nil {
+		writeRelayError(w, http.StatusBadGateway, "tunnel_offline", "Tunnel connector is offline")
+		return
+	}
+
+	body, err := io.ReadAll(io.LimitReader(req.Body, MaxRequestBodyBytes+1))
+	if err != nil {
+		writeRelayError(w, http.StatusBadRequest, "request_body", "Cannot read request body")
+		return
+	}
+	if len(body) > MaxRequestBodyBytes {
+		writeRelayError(w, http.StatusRequestEntityTooLarge, "request_too_large", "Request body is too large")
+		return
+	}
+	if !tc.enter(r.cfg.MaxInflight) {
+		writeRelayError(w, http.StatusServiceUnavailable, "tunnel_busy", "Too many concurrent requests for this tunnel")
+		return
+	}
+	defer tc.leave()
+
+	requestID, err := randomRequestID()
+	if err != nil {
+		writeRelayError(w, http.StatusInternalServerError, "relay_error", "Cannot allocate request id")
+		return
+	}
+	pending := newPendingResponse()
+	tc.mu.Lock()
+	if tc.closed {
+		tc.mu.Unlock()
+		writeRelayError(w, http.StatusBadGateway, "tunnel_offline", "Tunnel connector is offline")
+		return
+	}
+	tc.pending[requestID] = pending
+	tc.mu.Unlock()
+	defer func() {
+		tc.mu.Lock()
+		delete(tc.pending, requestID)
+		tc.mu.Unlock()
+	}()
+
+	scheme := RequestScheme(req, r.cfg.TrustedProxies, r.cfg.PublicScheme)
+	requestFrame := frame{
+		Type:       frameRequest,
+		ID:         requestID,
+		Method:     req.Method,
+		Path:       req.URL.Path,
+		RawQuery:   req.URL.RawQuery,
+		Host:       req.Host,
+		Scheme:     scheme,
+		RemoteAddr: ClientIP(req, r.cfg.TrustedProxies),
+		Headers:    stripHopByHop(req.Header),
+		Body:       body,
+	}
+	if err := tc.writeFrame(r.ctx, requestFrame); err != nil {
+		writeRelayError(w, http.StatusBadGateway, "tunnel_unreachable", "Tunnel connection failed")
+		return
+	}
+
+	started := false
+	for {
+		ev, ok := pending.next(req.Context())
+		if !ok {
+			if !started {
+				writeRelayError(w, http.StatusBadGateway, "tunnel_unreachable", "Tunnel connection closed")
+			}
+			return
+		}
+		switch ev.kind {
+		case eventCanceled:
+			_ = tc.writeFrame(r.ctx, frame{Type: frameCancel, ID: requestID})
+			return
+		case eventFail:
+			r.cfg.Logger.Printf("mcptunnel: tunnel %s upstream error: %s", id, ev.message)
+			if !started {
+				writeRelayError(w, http.StatusBadGateway, "tunnel_upstream_error", "MCP upstream request failed")
+			}
+			return
+		case eventStart:
+			if started {
+				continue
+			}
+			started = true
+			header := w.Header()
+			for key, values := range ev.headers {
+				canonical := http.CanonicalHeaderKey(key)
+				if hopByHopHeaders[canonical] || canonical == "Content-Length" {
+					continue
+				}
+				header[canonical] = append([]string(nil), values...)
+			}
+			if scheme == "https" && header.Get("Strict-Transport-Security") == "" {
+				header.Set("Strict-Transport-Security", "max-age=31536000")
+			}
+			status := ev.status
+			if status < 100 || status > 999 {
+				status = http.StatusBadGateway
+			}
+			w.WriteHeader(status)
+			flushResponse(w)
+		case eventChunk:
+			if !started {
+				continue
+			}
+			if _, err := w.Write(ev.data); err != nil {
+				_ = tc.writeFrame(r.ctx, frame{Type: frameCancel, ID: requestID})
+				return
+			}
+			flushResponse(w)
+		case eventEnd:
+			if !started {
+				writeRelayError(w, http.StatusBadGateway, "tunnel_upstream_error", "MCP upstream returned no response")
+				return
+			}
+			flushResponse(w)
+			return
+		}
+	}
+}
+
+func flushResponse(w http.ResponseWriter) {
+	if flusher, ok := w.(http.Flusher); ok {
+		flusher.Flush()
+	}
+}
+
+func bearerToken(header string) string {
+	fields := strings.Fields(header)
+	if len(fields) == 2 && strings.EqualFold(fields[0], "bearer") {
+		return fields[1]
+	}
+	return ""
+}
+
+func splitHostPortLoose(host string) (string, string, error) {
+	index := strings.LastIndex(host, ":")
+	if index < 0 || strings.HasSuffix(host, "]") {
+		return "", "", errors.New("no port")
+	}
+	port := host[index+1:]
+	for _, r := range port {
+		if r < '0' || r > '9' {
+			return "", "", errors.New("no port")
+		}
+	}
+	return strings.Trim(host[:index], "[]"), port, nil
+}
+
+func randomRequestID() (string, error) {
+	var raw [12]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(raw[:]), nil
+}
+
+func writeRelayJSON(w http.ResponseWriter, status int, payload any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(payload)
+}
+
+func writeRelayError(w http.ResponseWriter, status int, code, message string) {
+	writeRelayJSON(w, status, map[string]string{"error": code, "message": message})
+}
+
+// pendingEvent is one step of a streamed response to a public request.
+type pendingEvent struct {
+	kind    int
+	status  int
+	headers http.Header
+	data    []byte
+	message string
+}
+
+const (
+	eventStart = iota + 1
+	eventChunk
+	eventEnd
+	eventFail
+	eventCanceled
+)
+
+const maxPendingEvents = 1024 // 1024 * FrameChunkBytes = 32 MiB queued per request
+
+type pendingResponse struct {
+	mu       sync.Mutex
+	cond     *sync.Cond
+	events   []pendingEvent
+	overflow bool
+	canceled bool
+	closed   bool
+}
+
+func newPendingResponse() *pendingResponse {
+	p := &pendingResponse{}
+	p.cond = sync.NewCond(&p.mu)
+	return p
+}
+
+func (p *pendingResponse) push(ev pendingEvent) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed {
+		return
+	}
+	if p.overflow {
+		return
+	}
+	if len(p.events) >= maxPendingEvents {
+		p.overflow = true
+		p.events = []pendingEvent{{kind: eventFail, status: http.StatusBadGateway, message: "response buffer overflow"}}
+		p.cond.Broadcast()
+		return
+	}
+	p.events = append(p.events, ev)
+	p.cond.Broadcast()
+}
+
+// next returns the next response event, or ok=false when the queue closed.
+func (p *pendingResponse) next(ctx context.Context) (pendingEvent, bool) {
+	stop := context.AfterFunc(ctx, func() {
+		p.mu.Lock()
+		p.canceled = true
+		p.cond.Broadcast()
+		p.mu.Unlock()
+	})
+	defer stop()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for len(p.events) == 0 && !p.canceled && !p.closed {
+		p.cond.Wait()
+	}
+	if len(p.events) > 0 {
+		ev := p.events[0]
+		p.events = p.events[1:]
+		return ev, true
+	}
+	if p.canceled {
+		return pendingEvent{kind: eventCanceled}, true
+	}
+	return pendingEvent{}, false
+}

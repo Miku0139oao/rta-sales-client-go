@@ -150,12 +150,14 @@ func main() {
 
 	mygo.App.WhenReady(func() {
 		mainWin = mygo.NewWindow(mygo.WindowOptions{
-			Title:     "RTA 銷售分析",
-			Width:     1320,
-			Height:    840,
-			MinWidth:  960,
-			MinHeight: 640,
-			Content:   ui.View(uiState.View),
+			Title:           "RTA 銷售分析",
+			Width:           1400,
+			Height:          880,
+			MinWidth:        1024,
+			MinHeight:       680,
+			StateKey:        "main",
+			BackgroundColor: "light-dark(#F6F7FC, #0B0F1A)",
+			Content:         ui.View(uiState.View),
 		})
 		uiState.SetWindow(mainWin)
 		uiState.LoadInitial()

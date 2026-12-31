@@ -12,33 +12,32 @@ import (
 	"github.com/Miku0139oao/rta-sales-client-go/internal/reportexport"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/chart"
 )
 
-func (s *State) renderAnalysisPage(c *ui.Context, theme *ui.Theme) {
-	ui.Column(c).Fill().Padding(16).Gap(12).Children(func() {
-		// Top toolbar card
-		card(c, theme, func() {
+func (s *State) renderAnalysisPage(c *ui.Context, p *palette) {
+	ui.Column(c).Fill().Padding(20, 24, 24, 24).Gap(16).Children(func() {
+		// Top filter & action bar card
+		surfaceCard(c, p).FillWidth().Padding(14, 18, 14, 18).Gap(12).Children(func() {
 			ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Wrap().Children(func() {
 				// Account selector
 				opts := []string{s.tr("全部啟用帳號（自動路由）", "All enabled accounts (auto)")}
 				selectedOpt := opts[0]
-				for _, p := range s.profiles {
-					if !p.Enabled {
+				for _, prof := range s.profiles {
+					if !prof.Enabled {
 						continue
 					}
-					label := p.DisplayName
+					label := prof.DisplayName
 					opts = append(opts, label)
-					if p.ID == s.analysisProfileID {
+					if prof.ID == s.analysisProfileID {
 						selectedOpt = label
 					}
 				}
-				ui.Text(c, s.tr("帳號", "Account")).FontSize(12).TextColor(theme.TextMuted)
-				if ui.Select(c.Key("analysis-profile"), &selectedOpt, opts).Width(190).Changed() {
+				ui.Text(c, s.tr("帳號", "Account")).FontSize(13).FontWeight(500).TextColor(p.muted)
+				if ui.Select(c.Key("analysis-profile"), &selectedOpt, opts).Width(235).Changed() {
 					s.analysisProfileID = ""
-					for _, p := range s.profiles {
-						if p.Enabled && p.DisplayName == selectedOpt {
-							s.analysisProfileID = p.ID
+					for _, prof := range s.profiles {
+						if prof.Enabled && prof.DisplayName == selectedOpt {
+							s.analysisProfileID = prof.ID
 							break
 						}
 					}
@@ -46,128 +45,143 @@ func (s *State) renderAnalysisPage(c *ui.Context, theme *ui.Theme) {
 					s.analysisSelected = make(map[string]bool)
 				}
 
-				if ui.Button(c, s.storeButtonLabel()).Disabled(s.analysisBusy).Clicked() {
+				if softButton(c, p, s.storeButtonLabel(), iconStore, s.analysisBusy).Clicked() {
 					s.openStorePicker()
 				}
 
-				ui.Segmented(c, &s.analysisMode,
-					s.tr("月比較", "Month"),
-					s.tr("日期區間", "Date range"),
-				)
+				segmentedControl(c, p, "analysis-mode", s.tr("查詢模式", "Query mode"), &s.analysisMode,
+					[]string{s.tr("月比較", "Month"), s.tr("日期區間", "Date range")}, 88)
 
 				if s.analysisMode == 0 {
-					ui.Text(c, "YYYY-MM").FontSize(12).TextColor(theme.TextMuted)
-					ui.TextInput(c.Key("analysis-month"), &s.analysisMonth).Placeholder("2026-08").Width(100)
+					ui.TextInput(c.Key("analysis-month"), &s.analysisMonth).Placeholder("2026-08").Width(108)
 				} else {
-					ui.TextInput(c.Key("analysis-from"), &s.analysisFrom).Placeholder("YYYY-MM-DD").Width(110)
-					ui.Text(c, "~").TextColor(theme.TextMuted)
-					ui.TextInput(c.Key("analysis-to"), &s.analysisTo).Placeholder("YYYY-MM-DD").Width(110)
+					ui.TextInput(c.Key("analysis-from"), &s.analysisFrom).Placeholder("YYYY-MM-DD").Width(118)
+					ui.Text(c, "~").FontSize(13.5).TextColor(p.muted)
+					ui.TextInput(c.Key("analysis-to"), &s.analysisTo).Placeholder("YYYY-MM-DD").Width(118)
 				}
 
 				ui.Spacer(c)
 
+				if s.analysisResult != nil && !s.analysisResult.Complete && !s.analysisBusy {
+					if softButton(c, p, s.tr("重試失敗", "Retry failed"), iconRefresh, false).Clicked() {
+						s.retrySalesAnalysis()
+					}
+				}
 				if s.analysisBusy {
-					if ui.Button(c, s.tr("取消", "Cancel")).Clicked() {
+					if dangerButton(c, p, s.tr("取消", "Cancel"), iconStop, false).Clicked() {
 						s.cancelSalesAnalysis()
 					}
 				} else {
-					if ui.PrimaryButton(c, s.tr("執行分析", "Run analysis")).Clicked() {
+					if primaryButton(c, p, s.tr("執行分析", "Run analysis"), iconPlay, false).Clicked() {
 						s.runSalesAnalysis()
-					}
-				}
-				if s.analysisResult != nil && !s.analysisResult.Complete && !s.analysisBusy {
-					if ui.Button(c, s.tr("重試失敗", "Retry failed")).Clicked() {
-						s.retrySalesAnalysis()
 					}
 				}
 			})
 
 			if s.analysisBusy {
-				ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+				ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
 					ui.Progress(c, s.analysisProgress).Grow(1)
-					ui.Text(c, s.analysisProgressText).FontSize(12).TextColor(theme.TextMuted)
+					ui.Text(c, fmt.Sprintf("%.0f%%", s.analysisProgress*100)).FontSize(12.5).FontWeight(600).TextColor(p.accentInk).NoWrap()
+					ui.Text(c, s.analysisProgressText).FontSize(12.5).TextColor(p.muted).SingleLine()
 				})
 			}
 			if s.analysisErr != "" {
-				noticeBanner(c, theme, theme.Danger, s.analysisErr)
+				noticeBannerTone(c, p, p.bad, iconAlert, s.analysisErr)
 			}
 			if s.analysisMsg != "" {
-				noticeBanner(c, theme, theme.Success, s.analysisMsg)
+				noticeBannerTone(c, p, p.good, iconCheck, s.analysisMsg)
 			}
-			if s.analysisResult != nil && s.analysisSavedAt != "" {
-				ui.Text(c, fmt.Sprintf("%s %s",
-					s.tr("已載入快取報表時間：", "Cached report saved at:"),
-					s.analysisSavedAt,
-				)).FontSize(11).TextColor(theme.TextMuted)
-			}
-		}).FillWidth()
+		})
 
-		// Export strip
+		// Export strip + saved timestamp
 		if s.analysisResult != nil {
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-				if ui.Button(c, s.tr("匯出 AI Markdown (.md)", "Export Markdown (.md)")).Clicked() {
+				if softButton(c, p, s.tr("匯出 AI Markdown (.md)", "Export Markdown (.md)"), iconFileText, false).Height(32).Clicked() {
 					s.exportSalesText("md")
 				}
-				if ui.Button(c, s.tr("匯出 JSON (.json)", "Export JSON (.json)")).Clicked() {
+				if softButton(c, p, s.tr("匯出 JSON (.json)", "Export JSON (.json)"), iconDownload, false).Height(32).Clicked() {
 					s.exportSalesText("json")
 				}
-				if ui.Button(c, s.tr("匯出 Excel (.xlsx)", "Export Excel (.xlsx)")).Clicked() {
+				if softButton(c, p, s.tr("匯出 Excel (.xlsx)", "Export Excel (.xlsx)"), iconExcel, false).Height(32).Clicked() {
 					s.exportSalesExcel()
 				}
-				if ui.Button(c, s.tr("儲存到歷史", "Save to history")).Clicked() {
+				if ghostButton(c, p, s.tr("儲存到歷史", "Save to history"), iconBookmark, false).Clicked() {
 					s.saveCurrentToHistory()
 				}
-				if ui.Button(c, s.tr("清除報表", "Clear")).Disabled(s.analysisBusy).Clicked() {
+				if ghostButton(c, p, s.tr("清除報表", "Clear"), iconTrash, s.analysisBusy).Clicked() {
 					s.clearSalesAnalysis()
 				}
 				ui.Spacer(c)
-				ui.Text(c, s.tr("提示：CJK PDF 報表將於後續版本移植至純 Go", "Note: CJK PDF export will be ported to pure Go in a follow-up")).FontSize(11).TextColor(theme.TextMuted)
+				if s.analysisSavedAt != "" {
+					ui.Text(c, fmt.Sprintf("%s %s",
+						s.tr("已載入快取報表時間：", "Cached report saved at:"),
+						s.analysisSavedAt,
+					)).FontSize(12.5).TextColor(p.muted).SingleLine()
+				} else {
+					ui.Text(c, s.tr("提示：CJK PDF 報表將於後續版本移植至純 Go", "Note: CJK PDF export will be ported to pure Go in a follow-up")).FontSize(12.5).TextColor(p.muted).SingleLine()
+				}
 			})
 		}
 
-		// Sub-tabs
-		ui.Tabs(c, &s.analysisTab,
+		// Sliding underline sub-tabs
+		underlineTabs(c, p, "analysis-tabs", s.tr("分析檢視", "Analysis views"), &s.analysisTab, []string{
 			s.tr("總覽", "Overview"),
 			s.tr("門店比較", "Stores"),
 			s.tr("類別", "Categories"),
 			s.tr("商品明細", "Products"),
 			s.tr("週比較", "Weekly"),
 			s.tr("歷史", "History"),
-		)
+		})
 
-		ui.Column(c).Grow(1).FillWidth().Children(func() {
+		ui.Column(c).Grow(1).MinHeight(0).FillWidth().Children(func() {
 			if s.analysisTab == 5 {
-				s.renderAnalysisHistoryTab(c, theme)
+				s.renderAnalysisHistoryTab(c, p)
 				return
 			}
 			if s.analysisResult == nil {
-				card(c, theme, func() {
-					ui.Text(c, s.tr("尚無銷售分析報表", "No sales analysis report yet")).FontSize(16).Bold()
-					ui.Text(c, s.tr("請先於上方選擇帳號與期間後點擊「執行分析」。", "Select an account and period above, then click Run analysis.")).TextColor(theme.TextMuted)
-				}).FillWidth()
+				emptyState(c, p, iconAnalysis,
+					s.tr("尚無銷售分析報表", "No sales analysis report yet"),
+					s.tr("請先於上方選擇帳號與期間後點擊「執行分析」。", "Select an account and period above, then click Run analysis."),
+				)
 				return
 			}
 			switch s.analysisTab {
 			case 0:
-				s.renderAnalysisOverviewTab(c, theme)
+				s.renderAnalysisOverviewTab(c, p)
 			case 1:
-				s.renderAnalysisStoresTab(c, theme)
+				s.renderAnalysisStoresTab(c, p)
 			case 2:
-				s.renderAnalysisCategoriesTab(c, theme)
+				s.renderAnalysisCategoriesTab(c, p)
 			case 3:
-				s.renderAnalysisItemsTab(c, theme)
+				s.renderAnalysisItemsTab(c, p)
 			case 4:
-				s.renderAnalysisWeeksTab(c, theme)
+				s.renderAnalysisWeeksTab(c, p)
 			}
 		})
 	})
 }
 
-func (s *State) renderAnalysisOverviewTab(c *ui.Context, theme *ui.Theme) {
+func (s *State) renderAnalysisOverviewTab(c *ui.Context, p *palette) {
 	res := s.analysisResult
-	ui.Scroll(c).Grow(1).FillWidth().Children(func() {
-		ui.Column(c).FillWidth().Gap(12).Children(func() {
-			// KPI cards
+	ui.Scroll(c.Key("tab-overview")).Grow(1).FillWidth().Children(func() {
+		ui.Column(c).FillWidth().Gap(18).Padding(0, 2, 16, 0).Children(func() {
+			// Compute period delta badge if at least 2 periods exist.
+			netDeltaText := ""
+			netDeltaTone := p.good
+			var netDeltaIcon *ui.SVG
+			if len(res.Periods) >= 2 && res.Periods[1].Totals.NetSalesAmount != 0 {
+				cur := res.Periods[0].Totals.NetSalesAmount
+				base := res.Periods[1].Totals.NetSalesAmount
+				netDeltaText = formatPct(cur, base)
+				if cur < base {
+					netDeltaTone = p.bad
+					netDeltaIcon = iconTrendDown
+				} else {
+					netDeltaTone = p.good
+					netDeltaIcon = iconTrendUp
+				}
+			}
+
 			txText := "-"
 			aovText := "-"
 			if res.Totals.TransactionCount != nil {
@@ -176,57 +190,66 @@ func (s *State) renderAnalysisOverviewTab(c *ui.Context, theme *ui.Theme) {
 					aovText = formatMoney(res.Totals.NetSalesAmount / *res.Totals.TransactionCount)
 				}
 			}
-			ui.Row(c).FillWidth().Gap(10).Wrap().Children(func() {
-				kpiCard(c, theme, s.tr("淨銷售額", "Net Sales"), formatMoney(res.Totals.NetSalesAmount), fmt.Sprintf("%s ~ %s", res.From, res.To))
-				kpiCard(c, theme, s.tr("銷售額", "Sales Amount"), formatMoney(res.Totals.SaleAmount), fmt.Sprintf("%s %s", s.tr("退貨", "Returns"), formatMoney(res.Totals.ReturnAmount)))
-				kpiCard(c, theme, s.tr("淨數量", "Net Quantity"), formatNumber(res.Totals.NetQuantity), fmt.Sprintf("%d/%d %s", res.SuccessfulStores, res.SelectedStores, s.tr("門店", "stores")))
-				kpiCard(c, theme, s.tr("交易筆數", "Transactions"), txText, fmt.Sprintf("%s %s", s.tr("客單價", "Basket"), aovText))
+
+			// Spacious KPI cards row
+			ui.Row(c).FillWidth().Gap(16).AlignItems(ui.Stretch).Wrap().Children(func() {
+				kpiMetricCard(c, p, iconDollar,
+					s.tr("淨銷售額", "Net Sales"),
+					formatMoney(res.Totals.NetSalesAmount),
+					fmt.Sprintf("%s ~ %s", res.From, res.To),
+					netDeltaText, netDeltaTone, netDeltaIcon,
+				)
+				kpiMetricCard(c, p, iconTrendUp,
+					s.tr("銷售額", "Sales Amount"),
+					formatMoney(res.Totals.SaleAmount),
+					fmt.Sprintf("%s %s", s.tr("退貨", "Returns"), formatMoney(res.Totals.ReturnAmount)),
+					"", p.info, nil,
+				)
+				kpiMetricCard(c, p, iconPackage,
+					s.tr("淨數量", "Net Quantity"),
+					formatNumber(res.Totals.NetQuantity),
+					fmt.Sprintf("%d/%d %s", res.SuccessfulStores, res.SelectedStores, s.tr("門店", "stores")),
+					"", p.info, nil,
+				)
+				kpiMetricCard(c, p, iconReceipt,
+					s.tr("交易筆數", "Transactions"),
+					txText,
+					fmt.Sprintf("%s %s", s.tr("客單價", "Basket"), aovText),
+					"", p.info, nil,
+				)
 			})
 
 			// Issues notice
 			if len(res.Issues) > 0 {
-				noticeBanner(c, theme, theme.Warning, fmt.Sprintf("%s (%d)", s.tr("部分查詢發生問題，可點擊「重試失敗」補抓", "Some store queries failed; click Retry failed"), len(res.Issues)))
+				noticeBannerTone(c, p, p.warn, iconAlert,
+					fmt.Sprintf("%s (%d)", s.tr("部分查詢發生問題，可點擊「重試失敗」補抓", "Some store queries failed; click Retry failed"), len(res.Issues)),
+				)
 			}
 
-			// Period comparison chart
+			// Interactive Period Comparison chart card
 			if len(res.Periods) > 0 {
-				card(c, theme, func() {
-					ui.Text(c, s.tr("期間淨銷售額比較", "Net Sales by Period")).FontSize(14).Bold()
+				surfaceCard(c, p).FillWidth().Padding(20, 22, 18, 22).Gap(16).Children(func() {
 					labels := make([]string, 0, len(res.Periods))
 					vals := make([]float64, 0, len(res.Periods))
-					for _, p := range res.Periods {
-						labels = append(labels, p.Label)
-						vals = append(vals, p.Totals.NetSalesAmount)
+					for _, per := range res.Periods {
+						labels = append(labels, per.Label)
+						vals = append(vals, per.Totals.NetSalesAmount)
 					}
-					_, hi := chart.Extent(vals...)
-					if hi <= 0 {
-						hi = 100
-					}
-					x := chart.NewBand(labels...).Padding(0.3, 0.15)
-					y := chart.NewLinear(0, hi).Nice(4)
-					ticks := y.Ticks(4)
-					chart.Plot(c, chart.Axes{Left: ticks, Bottom: x.Ticks()}, func(area ui.Element) {
-						area.Draw(func(p *ui.Painter, r ui.Rect) {
-							for _, tick := range ticks {
-								p.Line(r.X, chart.Y(r, tick.At), r.X+r.W, chart.Y(r, tick.At), 1, theme.Border)
-							}
-						})
-						for i, v := range vals {
-							barColor := theme.Accent
-							if i > 0 {
-								barColor = theme.Accent.Alpha(0.55)
-							}
-							if v < 0 {
-								barColor = theme.Danger
-							}
-							chart.Rect(c, x.Band(i), y.Span(0, v)).Radius(4).Background(barColor).
-								Tooltip(fmt.Sprintf("%s: %s", labels[i], formatMoney(v)))
-						}
-					}).Height(220).Gap(6)
-				}).FillWidth()
+					cardHeader(c, p,
+						s.tr("期間淨銷售額比較", "Net Sales by Period"),
+						s.tr("將滑鼠移至長條或使用方向鍵檢視詳細金額", "Hover a bar or use arrow keys to inspect exact figures"),
+						func() {
+							countPill(c, p, fmt.Sprintf("%d %s", len(res.Periods), s.tr("期", "periods")), false)
+						},
+					)
+					periodBarChart(c, p, s.tr("期間淨銷售額比較", "Net Sales by Period"), labels, vals, func(i int) string {
+						per := res.Periods[i]
+						return fmt.Sprintf("%s (%s~%s): %s", per.Label, per.From, per.To, formatMoney(per.Totals.NetSalesAmount))
+					})
+				})
 			}
 
-			// Top products
+			// Top products card
 			var topItems []analysiscore.SalesAnalysisRankedItem
 			if s.analysisMemo != nil && len(s.analysisMemo.Periods) > 0 && len(s.analysisMemo.Periods[0].TopAmount) > 0 {
 				topItems = s.analysisMemo.Periods[0].TopAmount
@@ -234,306 +257,386 @@ func (s *State) renderAnalysisOverviewTab(c *ui.Context, theme *ui.Theme) {
 				topItems = res.Periods[0].TopAmount
 			}
 			if len(topItems) > 0 {
-				card(c, theme, func() {
-					ui.Text(c, s.tr("熱銷商品排行（依金額）", "Top Products (by Amount)")).FontSize(14).Bold()
+				limit := len(topItems)
+				if limit > 25 {
+					limit = 25
+				}
+				surfaceCard(c, p).FillWidth().Padding(20, 22, 16, 22).Gap(14).Children(func() {
+					cardHeader(c, p,
+						s.tr("熱銷商品排行（依金額）", "Top Products (by Amount)"),
+						fmt.Sprintf("%s %d %s", s.tr("顯示前", "Showing top"), limit, s.tr("筆商品", "products")),
+						nil,
+					)
 					cols := []ui.TableColumn{
-						{Title: s.tr("貨號", "Code"), Width: 110},
+						{Title: "#", Width: 52, Align: ui.Center},
+						{Title: s.tr("貨號", "Code"), Width: 120},
 						{Title: s.tr("商品名稱", "Name")},
-						{Title: s.tr("品牌", "Brand"), Width: 130},
-						{Title: s.tr("淨銷售額", "Net Sales"), Width: 120, Align: ui.End},
-						{Title: s.tr("淨數量", "Net Qty"), Width: 90, Align: ui.End},
-					}
-					limit := len(topItems)
-					if limit > 25 {
-						limit = 25
+						{Title: s.tr("品牌", "Brand"), Width: 140},
+						{Title: s.tr("淨銷售額", "Net Sales"), Width: 130, Align: ui.End},
+						{Title: s.tr("淨數量", "Net Qty"), Width: 96, Align: ui.End},
 					}
 					ui.Table(c.Key("top-products"), &s.analysisTableTop, cols, limit, func(row, col int) {
 						it := topItems[row]
 						switch col {
 						case 0:
-							ui.Text(c, it.Code).SingleLine()
+							rank := fmt.Sprint(row + 1)
+							if row < 3 {
+								countPill(c, p, rank, true)
+							} else {
+								ui.Text(c, rank).FontSize(13).TextColor(p.muted).NoWrap()
+							}
 						case 1:
-							ui.Text(c, it.Name).SingleLine()
+							ui.Text(c, it.Code).FontSize(13.5).TextColor(p.muted).SingleLine()
 						case 2:
-							ui.Text(c, it.Brand).SingleLine().TextColor(theme.TextMuted)
+							ui.Text(c, it.Name).FontSize(13.5).FontWeight(500).TextColor(p.ink).SingleLine()
 						case 3:
-							ui.Text(c, formatMoney(it.Amount)).SingleLine()
+							ui.Text(c, it.Brand).FontSize(13.5).TextColor(p.muted).SingleLine()
 						case 4:
-							ui.Text(c, formatNumber(it.Quantity)).SingleLine()
+							ui.Text(c, formatMoney(it.Amount)).FontSize(13.5).FontWeight(600).TextColor(p.ink).SingleLine()
+						case 5:
+							ui.Text(c, formatNumber(it.Quantity)).FontSize(13.5).TextColor(p.body).SingleLine()
 						}
-					}).Height(280).FillWidth()
-				}).FillWidth()
+					}).Height(320).FillWidth()
+				})
 			}
 		})
 	})
 }
 
-func (s *State) renderAnalysisStoresTab(c *ui.Context, theme *ui.Theme) {
+func (s *State) renderAnalysisStoresTab(c *ui.Context, p *palette) {
 	stores := s.analysisResult.Stores
 	if len(stores) == 0 {
-		ui.Text(c, s.tr("無門店資料", "No store data")).TextColor(theme.TextMuted)
+		emptyState(c, p, iconStore, s.tr("無門店資料", "No store data"), "")
 		return
 	}
-	cols := []ui.TableColumn{
-		{Title: s.tr("門店代碼", "Store ID"), Width: 110},
-		{Title: s.tr("門店名稱", "Store Name")},
-		{Title: s.tr("淨銷售額", "Net Sales"), Width: 130, Align: ui.End},
-		{Title: s.tr("銷售額", "Sales"), Width: 130, Align: ui.End},
-		{Title: s.tr("退貨額", "Returns"), Width: 120, Align: ui.End},
-		{Title: s.tr("淨數量", "Net Qty"), Width: 100, Align: ui.End},
-		{Title: s.tr("交易筆數", "Transactions"), Width: 100, Align: ui.End},
-		{Title: s.tr("客單價", "Basket"), Width: 100, Align: ui.End},
-	}
-	ui.Table(c.Key("stores-table"), &s.analysisTableStores, cols, len(stores), func(row, col int) {
-		st := stores[row]
-		switch col {
-		case 0:
-			ui.Text(c, st.BusinessID).SingleLine()
-		case 1:
-			ui.Text(c, st.Label).SingleLine()
-		case 2:
-			ui.Text(c, formatMoney(st.Totals.NetSalesAmount)).SingleLine()
-		case 3:
-			ui.Text(c, formatMoney(st.Totals.SaleAmount)).SingleLine()
-		case 4:
-			ui.Text(c, formatMoney(st.Totals.ReturnAmount)).SingleLine()
-		case 5:
-			ui.Text(c, formatNumber(st.Totals.NetQuantity)).SingleLine()
-		case 6:
-			if st.Totals.TransactionCount != nil {
-				ui.Text(c, formatNumber(*st.Totals.TransactionCount)).SingleLine()
-			} else {
-				ui.Text(c, "-").TextColor(theme.TextMuted)
-			}
-		case 7:
-			if st.Totals.TransactionCount != nil && *st.Totals.TransactionCount > 0 {
-				ui.Text(c, formatMoney(st.Totals.NetSalesAmount / *st.Totals.TransactionCount)).SingleLine()
-			} else {
-				ui.Text(c, "-").TextColor(theme.TextMuted)
-			}
+	surfaceCard(c, p).Fill().Padding(18, 20, 16, 20).Gap(12).Children(func() {
+		cardHeader(c, p,
+			s.tr("門店銷售比較", "Store Comparison"),
+			fmt.Sprintf("%d %s", len(stores), s.tr("間門店", "stores")),
+			nil,
+		)
+		cols := []ui.TableColumn{
+			{Title: s.tr("門店代碼", "Store ID"), Width: 112},
+			{Title: s.tr("門店名稱", "Store Name")},
+			{Title: s.tr("淨銷售額", "Net Sales"), Width: 132, Align: ui.End},
+			{Title: s.tr("銷售額", "Sales"), Width: 132, Align: ui.End},
+			{Title: s.tr("退貨額", "Returns"), Width: 120, Align: ui.End},
+			{Title: s.tr("淨數量", "Net Qty"), Width: 100, Align: ui.End},
+			{Title: s.tr("交易筆數", "Transactions"), Width: 100, Align: ui.End},
+			{Title: s.tr("客單價", "Basket"), Width: 100, Align: ui.End},
 		}
-	}).Grow(1).FillWidth()
+		ui.Table(c.Key("stores-table"), &s.analysisTableStores, cols, len(stores), func(row, col int) {
+			st := stores[row]
+			switch col {
+			case 0:
+				ui.Text(c, st.BusinessID).FontSize(13.5).TextColor(p.muted).SingleLine()
+			case 1:
+				ui.Text(c, st.Label).FontSize(13.5).FontWeight(500).TextColor(p.ink).SingleLine()
+			case 2:
+				ui.Text(c, formatMoney(st.Totals.NetSalesAmount)).FontSize(13.5).FontWeight(600).TextColor(p.ink).SingleLine()
+			case 3:
+				ui.Text(c, formatMoney(st.Totals.SaleAmount)).FontSize(13.5).TextColor(p.body).SingleLine()
+			case 4:
+				ui.Text(c, formatMoney(st.Totals.ReturnAmount)).FontSize(13.5).TextColor(p.muted).SingleLine()
+			case 5:
+				ui.Text(c, formatNumber(st.Totals.NetQuantity)).FontSize(13.5).TextColor(p.body).SingleLine()
+			case 6:
+				if st.Totals.TransactionCount != nil {
+					ui.Text(c, formatNumber(*st.Totals.TransactionCount)).FontSize(13.5).TextColor(p.body).SingleLine()
+				} else {
+					ui.Text(c, "-").TextColor(p.muted)
+				}
+			case 7:
+				if st.Totals.TransactionCount != nil && *st.Totals.TransactionCount > 0 {
+					ui.Text(c, formatMoney(st.Totals.NetSalesAmount / *st.Totals.TransactionCount)).FontSize(13.5).TextColor(p.body).SingleLine()
+				} else {
+					ui.Text(c, "-").TextColor(p.muted)
+				}
+			}
+		}).Grow(1).FillWidth()
+	})
 }
 
-func (s *State) renderAnalysisCategoriesTab(c *ui.Context, theme *ui.Theme) {
-	ui.Column(c).Fill().Gap(10).Children(func() {
-		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, s.tr("類別階層", "Category level")).FontSize(12).TextColor(theme.TextMuted)
-			prevLevel := s.analysisCatLevel
-			ui.Segmented(c, &s.analysisCatLevel, "L1", "L2", "L3", "L4", "L5")
-			if s.analysisCatLevel != prevLevel {
+func (s *State) renderAnalysisCategoriesTab(c *ui.Context, p *palette) {
+	ui.Column(c).Fill().Gap(14).Children(func() {
+		ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, s.tr("類別階層", "Category level")).FontSize(13.5).FontWeight(500).TextColor(p.body)
+			if segmentedControl(c, p, "cat-level", s.tr("類別階層", "Category level"), &s.analysisCatLevel, []string{"L1", "L2", "L3", "L4", "L5"}, 52) {
 				s.reloadMemo()
 			}
+			ui.Spacer(c)
 		})
 		var groups []analysiscore.SalesAnalysisCategoryGroup
 		if s.analysisMemo != nil && len(s.analysisMemo.Periods) > 0 {
 			groups = s.analysisMemo.Periods[0].AmountGroups
 		}
 		if len(groups) == 0 {
-			ui.Text(c, s.tr("尚無類別彙總資料", "No category summary available")).TextColor(theme.TextMuted)
+			emptyState(c, p, iconLayers, s.tr("尚無類別彙總資料", "No category summary available"), "")
 			return
 		}
 		var total float64
 		for _, g := range groups {
 			total += g.Amount
 		}
+		winW, _ := c.Size()
+		if winW >= 1120 {
+			ui.Row(c).Grow(1).MinHeight(0).FillWidth().Gap(16).AlignItems(ui.Stretch).Children(func() {
+				surfaceCard(c, p).Width(310).FillHeight().Padding(20, 20, 18, 20).Gap(14).Shrink(0).Children(func() {
+					cardHeader(c, p, s.tr("類別佔比", "Category Share"), fmt.Sprintf("L%d", s.analysisCatLevel+1), nil)
+					categoryDonutChart(c, p, s.tr("類別佔比", "Category Share"), s.tr("總淨銷售額", "Total"), s.tr("其他", "Others"), groups, total)
+				})
+				s.renderCategoryTableCard(c, p, groups, total)
+			})
+		} else {
+			s.renderCategoryTableCard(c, p, groups, total)
+		}
+	})
+}
+
+func (s *State) renderCategoryTableCard(c *ui.Context, p *palette, groups []analysiscore.SalesAnalysisCategoryGroup, total float64) {
+	surfaceCard(c, p).Grow(1).MinWidth(0).FillHeight().Padding(18, 20, 16, 20).Gap(12).Children(func() {
+		cardHeader(c, p,
+			s.tr("類別彙總明細", "Category Breakdown"),
+			fmt.Sprintf("%d %s", len(groups), s.tr("個類別", "categories")),
+			nil,
+		)
 		cols := []ui.TableColumn{
-			{Title: s.tr("代碼", "Code"), Width: 110},
+			{Title: s.tr("代碼", "Code"), Width: 100},
 			{Title: s.tr("類別名稱", "Category")},
-			{Title: s.tr("淨銷售額", "Net Sales"), Width: 140, Align: ui.End},
-			{Title: s.tr("佔比", "Share"), Width: 100, Align: ui.End},
-			{Title: s.tr("淨數量", "Net Qty"), Width: 110, Align: ui.End},
+			{Title: s.tr("淨銷售額", "Net Sales"), Width: 132, Align: ui.End},
+			{Title: s.tr("佔比", "Share"), Width: 150},
+			{Title: s.tr("淨數量", "Net Qty"), Width: 100, Align: ui.End},
 		}
 		ui.Table(c.Key("categories-table"), &s.analysisTableCats, cols, len(groups), func(row, col int) {
 			g := groups[row]
 			switch col {
 			case 0:
-				ui.Text(c, g.Code).SingleLine()
+				ui.Text(c, g.Code).FontSize(13.5).TextColor(p.muted).SingleLine()
 			case 1:
-				ui.Text(c, g.Name).SingleLine()
+				ui.Text(c, g.Name).FontSize(13.5).FontWeight(500).TextColor(p.ink).SingleLine()
 			case 2:
-				ui.Text(c, formatMoney(g.Amount)).SingleLine()
+				ui.Text(c, formatMoney(g.Amount)).FontSize(13.5).FontWeight(600).TextColor(p.ink).SingleLine()
 			case 3:
-				ui.Text(c, formatShare(g.Amount, total)).SingleLine()
+				ratio := 0.0
+				if total > 0 {
+					ratio = g.Amount / total
+				}
+				inlineShareBar(c, p, ratio, formatShare(g.Amount, total))
 			case 4:
-				ui.Text(c, formatNumber(g.Quantity)).SingleLine()
+				ui.Text(c, formatNumber(g.Quantity)).FontSize(13.5).TextColor(p.body).SingleLine()
 			}
 		}).Grow(1).FillWidth()
 	})
 }
 
-func (s *State) renderAnalysisItemsTab(c *ui.Context, theme *ui.Theme) {
-	ui.Column(c).Fill().Gap(10).Children(func() {
-		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-			if ui.SearchField(c.Key("item-search"), &s.analysisItemSearch).Placeholder(s.tr("搜尋貨號/品名/品牌/分類", "Search code/name/brand")).Width(240).Changed() {
-				s.analysisItemPage = 0
-				s.refreshItemsPage()
-			}
-			prevSort := s.analysisItemSort
-			ui.Segmented(c, &s.analysisItemSort, s.tr("金額", "Amount"), s.tr("數量", "Qty"), s.tr("貨號", "Code"))
-			if s.analysisItemSort != prevSort {
-				s.analysisItemPage = 0
-				s.refreshItemsPage()
-			}
-			if ui.Checkbox(c, &s.analysisExclGifts, s.tr("排除零元贈品", "Excl. $0 gifts")).Changed() {
-				s.analysisItemPage = 0
-				s.refreshItemsPage()
-			}
-			if ui.Checkbox(c, &s.analysisExclStamps, s.tr("排除印花", "Excl. stamps")).Changed() {
-				s.analysisItemPage = 0
-				s.refreshItemsPage()
-			}
-			ui.Spacer(c)
-			ui.Text(c, fmt.Sprintf("%d %s", s.analysisItemResult.Total, s.tr("筆", "rows"))).FontSize(12).TextColor(theme.TextMuted)
-			if ui.Button(c, s.tr("上一頁", "Prev")).Disabled(s.analysisItemPage <= 0).Clicked() {
-				s.analysisItemPage--
-				s.refreshItemsPage()
-			}
-			maxPage := 0
-			if s.analysisItemResult.Limit > 0 && s.analysisItemResult.Total > 0 {
-				maxPage = (s.analysisItemResult.Total - 1) / s.analysisItemResult.Limit
-			}
-			ui.Text(c, fmt.Sprintf("%d/%d", s.analysisItemPage+1, maxPage+1)).FontSize(12)
-			if ui.Button(c, s.tr("下一頁", "Next")).Disabled(s.analysisItemPage >= maxPage).Clicked() {
-				s.analysisItemPage++
-				s.refreshItemsPage()
-			}
+func (s *State) renderAnalysisItemsTab(c *ui.Context, p *palette) {
+	ui.Column(c).Fill().Gap(14).Children(func() {
+		surfaceCard(c, p).FillWidth().Padding(12, 16, 12, 16).Children(func() {
+			ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Wrap().Children(func() {
+				if _, changed := searchBox(c, p, "item-search", &s.analysisItemSearch, s.tr("搜尋貨號/品名/品牌/分類", "Search code/name/brand"), 260); changed {
+					s.analysisItemPage = 0
+					s.refreshItemsPage()
+				}
+				if segmentedControl(c, p, "item-sort", s.tr("排序", "Sort"), &s.analysisItemSort,
+					[]string{s.tr("金額", "Amount"), s.tr("數量", "Qty"), s.tr("貨號", "Code")}, 66) {
+					s.analysisItemPage = 0
+					s.refreshItemsPage()
+				}
+				if ui.Checkbox(c, &s.analysisExclGifts, s.tr("排除零元贈品", "Excl. $0 gifts")).Changed() {
+					s.analysisItemPage = 0
+					s.refreshItemsPage()
+				}
+				if ui.Checkbox(c, &s.analysisExclStamps, s.tr("排除印花", "Excl. stamps")).Changed() {
+					s.analysisItemPage = 0
+					s.refreshItemsPage()
+				}
+				ui.Spacer(c)
+				countPill(c, p, fmt.Sprintf("%d %s", s.analysisItemResult.Total, s.tr("筆", "rows")), false)
+				if softButton(c, p, s.tr("上一頁", "Prev"), nil, s.analysisItemPage <= 0).Height(32).Clicked() {
+					s.analysisItemPage--
+					s.refreshItemsPage()
+				}
+				maxPage := 0
+				if s.analysisItemResult.Limit > 0 && s.analysisItemResult.Total > 0 {
+					maxPage = (s.analysisItemResult.Total - 1) / s.analysisItemResult.Limit
+				}
+				ui.Text(c, fmt.Sprintf("%d / %d", s.analysisItemPage+1, maxPage+1)).FontSize(13).FontWeight(500).TextColor(p.body).NoWrap()
+				if softButton(c, p, s.tr("下一頁", "Next"), nil, s.analysisItemPage >= maxPage).Height(32).Clicked() {
+					s.analysisItemPage++
+					s.refreshItemsPage()
+				}
+			})
 		})
 
-		items := s.analysisItemResult.Items
-		cols := []ui.TableColumn{
-			{Title: s.tr("門店", "Store"), Width: 110},
-			{Title: s.tr("貨號", "Code"), Width: 100},
-			{Title: s.tr("商品名稱", "Name")},
-			{Title: s.tr("品牌", "Brand"), Width: 110},
-			{Title: s.tr("分類1", "Cat 1"), Width: 110},
-			{Title: s.tr("淨銷售額", "Net Sales"), Width: 110, Align: ui.End},
-			{Title: s.tr("淨數量", "Net Qty"), Width: 85, Align: ui.End},
-		}
-		ui.Table(c.Key("items-table"), &s.analysisTableItems, cols, len(items), func(row, col int) {
-			it := items[row]
-			switch col {
-			case 0:
-				ui.Text(c, it.StoreLabel).SingleLine()
-			case 1:
-				ui.Text(c, it.ArticleCode).SingleLine()
-			case 2:
-				ui.Text(c, it.ArticleName).SingleLine()
-			case 3:
-				ui.Text(c, it.BrandName).SingleLine().TextColor(theme.TextMuted)
-			case 4:
-				ui.Text(c, it.Category1).SingleLine().TextColor(theme.TextMuted)
-			case 5:
-				ui.Text(c, formatMoney(it.NetSalesAmount)).SingleLine()
-			case 6:
-				ui.Text(c, formatNumber(it.NetQuantity)).SingleLine()
+		surfaceCard(c, p).Grow(1).MinHeight(0).FillWidth().Padding(14, 18, 14, 18).Children(func() {
+			items := s.analysisItemResult.Items
+			cols := []ui.TableColumn{
+				{Title: s.tr("門店", "Store"), Width: 112},
+				{Title: s.tr("貨號", "Code"), Width: 108},
+				{Title: s.tr("商品名稱", "Name")},
+				{Title: s.tr("品牌", "Brand"), Width: 120},
+				{Title: s.tr("分類1", "Cat 1"), Width: 116},
+				{Title: s.tr("淨銷售額", "Net Sales"), Width: 120, Align: ui.End},
+				{Title: s.tr("淨數量", "Net Qty"), Width: 90, Align: ui.End},
 			}
-		}).Grow(1).FillWidth()
+			ui.Table(c.Key("items-table"), &s.analysisTableItems, cols, len(items), func(row, col int) {
+				it := items[row]
+				switch col {
+				case 0:
+					ui.Text(c, it.StoreLabel).FontSize(13.5).TextColor(p.body).SingleLine()
+				case 1:
+					ui.Text(c, it.ArticleCode).FontSize(13.5).TextColor(p.muted).SingleLine()
+				case 2:
+					ui.Text(c, it.ArticleName).FontSize(13.5).FontWeight(500).TextColor(p.ink).SingleLine()
+				case 3:
+					ui.Text(c, it.BrandName).FontSize(13.5).TextColor(p.muted).SingleLine()
+				case 4:
+					ui.Text(c, it.Category1).FontSize(13.5).TextColor(p.muted).SingleLine()
+				case 5:
+					ui.Text(c, formatMoney(it.NetSalesAmount)).FontSize(13.5).FontWeight(600).TextColor(p.ink).SingleLine()
+				case 6:
+					ui.Text(c, formatNumber(it.NetQuantity)).FontSize(13.5).TextColor(p.body).SingleLine()
+				}
+			}).Grow(1).FillWidth()
+		})
 	})
 }
 
-func (s *State) renderAnalysisWeeksTab(c *ui.Context, theme *ui.Theme) {
+func (s *State) renderAnalysisWeeksTab(c *ui.Context, p *palette) {
 	weeks := s.analysisResult.Weeks
 	if len(weeks) == 0 {
-		ui.Text(c, s.tr("此報表未包含週比較資料", "No weekly comparison data in this report")).TextColor(theme.TextMuted)
+		emptyState(c, p, iconActivity, s.tr("此報表未包含週比較資料", "No weekly comparison data in this report"), "")
 		return
 	}
-	cols := []ui.TableColumn{
-		{Title: s.tr("週區間", "Week"), Width: 190},
-		{Title: s.tr("本週銷售", "Sales TW"), Width: 120, Align: ui.End},
-		{Title: s.tr("上週銷售", "Sales LW"), Width: 120, Align: ui.End},
-		{Title: s.tr("週增減", "WoW"), Width: 90, Align: ui.End},
-		{Title: s.tr("平日(本)", "Weekday TW"), Width: 120, Align: ui.End},
-		{Title: s.tr("假日(本)", "Weekend TW"), Width: 120, Align: ui.End},
-		{Title: s.tr("本週客數", "Cust TW"), Width: 100, Align: ui.End},
-		{Title: s.tr("上週客數", "Cust LW"), Width: 100, Align: ui.End},
-	}
-	ui.Table(c.Key("weeks-table"), &s.analysisTableWeeks, cols, len(weeks), func(row, col int) {
-		w := weeks[row]
-		switch col {
-		case 0:
-			ui.Text(c, fmt.Sprintf("%s ~ %s", w.From, w.To)).SingleLine()
-		case 1:
-			ui.Text(c, formatMoney(w.Totals.SalesTW)).SingleLine()
-		case 2:
-			ui.Text(c, formatMoney(w.Totals.SalesLW)).SingleLine()
-		case 3:
-			ui.Text(c, formatPct(w.Totals.SalesTW, w.Totals.SalesLW)).SingleLine()
-		case 4:
-			ui.Text(c, formatMoney(w.Totals.WeekdaySalesTW)).SingleLine()
-		case 5:
-			ui.Text(c, formatMoney(w.Totals.WeekendSalesTW)).SingleLine()
-		case 6:
-			ui.Text(c, formatNumber(w.Totals.CustomersTW)).SingleLine()
-		case 7:
-			ui.Text(c, formatNumber(w.Totals.CustomersLW)).SingleLine()
-		}
-	}).Grow(1).FillWidth()
+	ui.Scroll(c.Key("tab-weeks")).Grow(1).FillWidth().Children(func() {
+		ui.Column(c).FillWidth().Gap(16).Padding(0, 2, 16, 0).Children(func() {
+			surfaceCard(c, p).FillWidth().Padding(20, 22, 18, 22).Gap(14).Children(func() {
+				cardHeader(c, p,
+					s.tr("週銷售額對比", "Weekly Sales Comparison"),
+					fmt.Sprintf("%d %s", len(weeks), s.tr("週", "weeks")),
+					nil,
+				)
+				weeklyCompareChart(c, p,
+					s.tr("週銷售額對比", "Weekly Sales Comparison"),
+					s.tr("本週銷售", "Sales TW"),
+					s.tr("上週銷售", "Sales LW"),
+					weeks,
+				)
+			})
+
+			surfaceCard(c, p).FillWidth().Padding(18, 20, 16, 20).Gap(12).Children(func() {
+				cols := []ui.TableColumn{
+					{Title: s.tr("週區間", "Week"), Width: 196},
+					{Title: s.tr("本週銷售", "Sales TW"), Width: 124, Align: ui.End},
+					{Title: s.tr("上週銷售", "Sales LW"), Width: 124, Align: ui.End},
+					{Title: s.tr("週增減", "WoW"), Width: 102, Align: ui.Center},
+					{Title: s.tr("平日(本)", "Weekday TW"), Width: 120, Align: ui.End},
+					{Title: s.tr("假日(本)", "Weekend TW"), Width: 120, Align: ui.End},
+					{Title: s.tr("本週客數", "Cust TW"), Width: 96, Align: ui.End},
+					{Title: s.tr("上週客數", "Cust LW"), Width: 96, Align: ui.End},
+				}
+				ui.Table(c.Key("weeks-table"), &s.analysisTableWeeks, cols, len(weeks), func(row, col int) {
+					w := weeks[row]
+					switch col {
+					case 0:
+						ui.Text(c, fmt.Sprintf("%s ~ %s", w.From, w.To)).FontSize(13.5).FontWeight(500).TextColor(p.ink).SingleLine()
+					case 1:
+						ui.Text(c, formatMoney(w.Totals.SalesTW)).FontSize(13.5).FontWeight(600).TextColor(p.ink).SingleLine()
+					case 2:
+						ui.Text(c, formatMoney(w.Totals.SalesLW)).FontSize(13.5).TextColor(p.muted).SingleLine()
+					case 3:
+						pct := formatPct(w.Totals.SalesTW, w.Totals.SalesLW)
+						if pct == "-" {
+							ui.Text(c, "-").TextColor(p.muted)
+						} else if w.Totals.SalesTW >= w.Totals.SalesLW {
+							deltaPill(c, p, pct, p.good, nil)
+						} else {
+							deltaPill(c, p, pct, p.bad, nil)
+						}
+					case 4:
+						ui.Text(c, formatMoney(w.Totals.WeekdaySalesTW)).FontSize(13.5).TextColor(p.body).SingleLine()
+					case 5:
+						ui.Text(c, formatMoney(w.Totals.WeekendSalesTW)).FontSize(13.5).TextColor(p.body).SingleLine()
+					case 6:
+						ui.Text(c, formatNumber(w.Totals.CustomersTW)).FontSize(13.5).TextColor(p.body).SingleLine()
+					case 7:
+						ui.Text(c, formatNumber(w.Totals.CustomersLW)).FontSize(13.5).TextColor(p.muted).SingleLine()
+					}
+				}).Height(280).FillWidth()
+			})
+		})
+	})
 }
 
-func (s *State) renderAnalysisHistoryTab(c *ui.Context, theme *ui.Theme) {
-	ui.Column(c).Fill().Gap(8).Children(func() {
-		ui.Row(c).Gap(8).Children(func() {
-			if ui.Button(c, s.tr("重新整理", "Refresh")).Clicked() {
+func (s *State) renderAnalysisHistoryTab(c *ui.Context, p *palette) {
+	ui.Column(c).Fill().Gap(14).Children(func() {
+		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+			if softButton(c, p, s.tr("重新整理", "Refresh"), iconRefresh, false).Clicked() {
 				s.refreshHistory()
 			}
 			ui.Spacer(c)
-			ui.Text(c, fmt.Sprintf("%d %s", len(s.analysisHistory), s.tr("筆歷史紀錄", "saved reports"))).FontSize(12).TextColor(theme.TextMuted)
+			countPill(c, p, fmt.Sprintf("%d %s", len(s.analysisHistory), s.tr("筆歷史紀錄", "saved reports")), false)
 		})
 		if len(s.analysisHistory) == 0 {
-			ui.Text(c, s.tr("尚無儲存的歷史摘要", "No saved report history yet")).TextColor(theme.TextMuted)
+			emptyState(c, p, iconBookmark, s.tr("尚無儲存的歷史摘要", "No saved report history yet"), s.tr("執行完整查詢後點擊「儲存到歷史」即可建立紀錄。", "Run a complete analysis and click Save to history to keep a snapshot."))
 			return
 		}
-		cols := []ui.TableColumn{
-			{Title: s.tr("名稱", "Name")},
-			{Title: s.tr("區間", "Range"), Width: 185},
-			{Title: s.tr("淨銷售額", "Net Sales"), Width: 130, Align: ui.End},
-			{Title: s.tr("門店數", "Stores"), Width: 80, Align: ui.End},
-			{Title: s.tr("儲存時間", "Saved"), Width: 170},
-			{Title: s.tr("操作", "Action"), Width: 90},
-		}
-		ui.Table(c.Key("history-table"), &s.analysisTableHistory, cols, len(s.analysisHistory), func(row, col int) {
-			h := s.analysisHistory[row]
-			switch col {
-			case 0:
-				ui.Text(c, h.Name).SingleLine()
-			case 1:
-				ui.Text(c, fmt.Sprintf("%s ~ %s", h.From, h.To)).SingleLine()
-			case 2:
-				ui.Text(c, formatMoney(h.Totals.NetSalesAmount)).SingleLine()
-			case 3:
-				ui.Text(c, fmt.Sprint(len(h.Stores))).SingleLine()
-			case 4:
-				ui.Text(c, h.SavedAt).SingleLine().TextColor(theme.TextMuted)
-			case 5:
-				if ui.Button(c.Key("del-"+h.ID), s.tr("刪除", "Delete")).Clicked() {
-					s.deleteHistory(h.ID)
-				}
+		surfaceCard(c, p).Grow(1).MinHeight(0).FillWidth().Padding(14, 18, 14, 18).Children(func() {
+			cols := []ui.TableColumn{
+				{Title: s.tr("名稱", "Name")},
+				{Title: s.tr("區間", "Range"), Width: 192},
+				{Title: s.tr("淨銷售額", "Net Sales"), Width: 132, Align: ui.End},
+				{Title: s.tr("門店數", "Stores"), Width: 84, Align: ui.End},
+				{Title: s.tr("儲存時間", "Saved"), Width: 176},
+				{Title: s.tr("操作", "Action"), Width: 96, Align: ui.Center},
 			}
-		}).Grow(1).FillWidth()
+			ui.Table(c.Key("history-table"), &s.analysisTableHistory, cols, len(s.analysisHistory), func(row, col int) {
+				h := s.analysisHistory[row]
+				switch col {
+				case 0:
+					ui.Text(c, h.Name).FontSize(13.5).FontWeight(500).TextColor(p.ink).SingleLine()
+				case 1:
+					ui.Text(c, fmt.Sprintf("%s ~ %s", h.From, h.To)).FontSize(13.5).TextColor(p.body).SingleLine()
+				case 2:
+					ui.Text(c, formatMoney(h.Totals.NetSalesAmount)).FontSize(13.5).FontWeight(600).TextColor(p.ink).SingleLine()
+				case 3:
+					ui.Text(c, fmt.Sprint(len(h.Stores))).FontSize(13.5).TextColor(p.body).SingleLine()
+				case 4:
+					ui.Text(c, h.SavedAt).FontSize(12.5).TextColor(p.muted).SingleLine()
+				case 5:
+					if dangerButton(c.Key("del-"+h.ID), p, s.tr("刪除", "Delete"), nil, false).Height(28).PaddingX(10).Clicked() {
+						s.deleteHistory(h.ID)
+					}
+				}
+			}).Grow(1).FillWidth()
+		})
 	})
 }
 
-func (s *State) renderStorePickerModal(c *ui.Context, theme *ui.Theme) {
+func (s *State) renderStorePickerModal(c *ui.Context, p *palette) {
 	if !s.analysisStoreModal {
 		return
 	}
 	ui.Modal(c, &s.analysisStoreModal, func() {
-		ui.Column(c).Width(520).Gap(10).Children(func() {
-			ui.Text(c, s.tr("選擇門店", "Select stores")).FontSize(16).Bold()
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.SearchField(c.Key("store-search"), &s.analysisStoreSearch).Placeholder(s.tr("篩選代碼或名稱", "Filter id or name")).Grow(1)
-				if ui.Button(c, s.tr("全選", "All")).Clicked() {
+		ui.Column(c).Width(540).Gap(14).Padding(4).Children(func() {
+			cardHeader(c, p,
+				s.tr("選擇門店", "Select stores"),
+				fmt.Sprintf("%s %d / %d", s.tr("已選", "Selected"), len(s.analysisSelected), len(s.analysisStores)),
+				nil,
+			)
+			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+				searchBox(c, p, "store-search", &s.analysisStoreSearch, s.tr("篩選代碼或名稱", "Filter id or name"), 0)
+				if softButton(c, p, s.tr("全選", "All"), nil, false).Height(36).Clicked() {
 					for _, st := range s.analysisStores {
 						s.analysisSelected[st.BusinessID] = true
 					}
 				}
-				if ui.Button(c, s.tr("清除", "Clear")).Clicked() {
+				if softButton(c, p, s.tr("清除", "Clear"), nil, false).Height(36).Clicked() {
 					s.analysisSelected = make(map[string]bool)
 				}
 			})
 			q := strings.ToLower(strings.TrimSpace(s.analysisStoreSearch))
-			ui.Scroll(c).Height(320).FillWidth().Border(1, theme.Border).Radius(theme.Radius).Padding(8).Children(func() {
+			ui.Scroll(c).Height(330).FillWidth().Background(p.field).Border(1, p.line).Radius(12).Padding(8).Children(func() {
 				ui.Column(c).FillWidth().Gap(4).Children(func() {
 					for _, st := range s.analysisStores {
 						if q != "" && !strings.Contains(strings.ToLower(st.BusinessID+" "+st.Label), q) {
@@ -541,20 +644,22 @@ func (s *State) renderStorePickerModal(c *ui.Context, theme *ui.Theme) {
 						}
 						checked := s.analysisSelected[st.BusinessID]
 						label := fmt.Sprintf("%s — %s", st.BusinessID, st.Label)
-						if ui.Checkbox(c.Key("st-"+st.BusinessID), &checked, label).Changed() {
-							if checked {
-								s.analysisSelected[st.BusinessID] = true
-							} else {
-								delete(s.analysisSelected, st.BusinessID)
+						ui.Row(c.Key("st-row-" + st.BusinessID)).FillWidth().Height(32).PaddingX(8).Radius(8).AlignItems(ui.Center).Children(func() {
+							if ui.Checkbox(c.Key("st-"+st.BusinessID), &checked, label).Changed() {
+								if checked {
+									s.analysisSelected[st.BusinessID] = true
+								} else {
+									delete(s.analysisSelected, st.BusinessID)
+								}
 							}
-						}
+						})
 					}
 				})
 			})
-			ui.Row(c).FillWidth().Justify(ui.End).Gap(8).Children(func() {
-				ui.Text(c, fmt.Sprintf("%s %d / %d", s.tr("已選", "Selected"), len(s.analysisSelected), len(s.analysisStores))).TextColor(theme.TextMuted)
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
+				ui.Text(c, fmt.Sprintf("%s %d / %d", s.tr("已選", "Selected"), len(s.analysisSelected), len(s.analysisStores))).FontSize(13).TextColor(p.muted)
 				ui.Spacer(c)
-				if ui.PrimaryButton(c, s.tr("完成", "Done")).Clicked() {
+				if primaryButton(c, p, s.tr("完成", "Done"), iconCheck, false).Clicked() {
 					s.analysisStoreModal = false
 				}
 			})

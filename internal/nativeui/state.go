@@ -135,6 +135,7 @@ type State struct {
 	settingsConcurrencyText string
 	settingsMappingPath     string
 	settingsMCPAddr         string
+	settingsMCPPublicURL    string
 	settingsMCPToken        string
 	clearConfirmOpen        bool
 	updateStatus            *desktop.UpdateStatus
@@ -146,6 +147,17 @@ type State struct {
 	mcpRunning bool
 	mcpListen  string
 	mcpErr     string
+
+	// MCP Relay (public tunnel exposing the local MCP HTTP server)
+	mcpRelayMu        sync.Mutex
+	mcpRelayURLInput  string
+	mcpRelayKeyInput  string
+	mcpRelayCancel    context.CancelFunc
+	mcpRelayRunning   bool
+	mcpRelayConnected bool
+	mcpRelayPublicURL string
+	mcpRelayTunnelID  string
+	mcpRelayErr       string
 
 	// Relay page state (local built-in WebServer + client routing)
 	relayListenInput   string
@@ -199,7 +211,11 @@ func New(app *desktop.App, opts Options) *State {
 		settingsConcurrencyText: fmt.Sprint(s.Concurrency),
 		settingsMappingPath:     s.MappingPath,
 		settingsMCPAddr:         s.MCPHTTPAddr,
+		settingsMCPPublicURL:    s.MCPPublicURL,
 		settingsMCPToken:        os.Getenv("RTA_MCP_TOKEN"),
+		mcpRelayURLInput:        s.MCPRelayURL,
+		mcpRelayKeyInput:        s.MCPRelayConnectKey,
+		mcpRelayTunnelID:        s.MCPTunnelID,
 		relayListenInput:        s.RelayListenAddr,
 		relayStaticInput:        s.RelayStaticDir,
 		relayRemoteInput:        s.RelayRemoteURL,
@@ -276,6 +292,9 @@ func (s *State) LoadInitial() {
 			}
 		})
 	})
+	if s.settings.MCPAutoStart && s.mcpSrv != nil {
+		s.StartMCPHTTP(s.settings.MCPHTTPAddr)
+	}
 }
 
 // OnBackendEvent forwards backend progress events into the native UI thread.
@@ -399,7 +418,8 @@ func (s *State) mcpHTTPStatus() (bool, string, string) {
 	return s.mcpRunning, s.mcpListen, s.mcpErr
 }
 
-// StartMCPHTTP starts the optional local Streamable HTTP MCP server.
+// StartMCPHTTP starts the optional local Streamable HTTP MCP server with
+// its bundled OAuth 2.1 authorization server for remote AI connectors.
 func (s *State) StartMCPHTTP(addr string) {
 	if s.mcpSrv == nil {
 		return
@@ -408,9 +428,16 @@ func (s *State) StartMCPHTTP(addr string) {
 	if addr == "" {
 		addr = "127.0.0.1:8788"
 	}
+	publicURL, pubErr := mcpserver.NormalizeMCPPublicURL(s.settings.MCPPublicURL)
 	s.mcpMu.Lock()
 	if s.mcpRunning {
 		s.mcpMu.Unlock()
+		return
+	}
+	if pubErr != nil {
+		s.mcpErr = pubErr.Error()
+		s.mcpMu.Unlock()
+		s.update(func() {})
 		return
 	}
 	mux := http.NewServeMux()
@@ -418,7 +445,7 @@ func (s *State) StartMCPHTTP(addr string) {
 	if token == "" {
 		token = os.Getenv("RTA_MCP_TOKEN")
 	}
-	mux.Handle("/mcp", s.mcpSrv.HTTPHandler(token))
+	s.mcpSrv.RegisterHTTP(mux, "/mcp", mcpserver.HTTPOptions{AuthToken: token, PublicURL: publicURL})
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"ok":true}`))
@@ -447,9 +474,6 @@ func (s *State) StartMCPHTTP(addr string) {
 		s.update(func() {})
 	}()
 	s.update(func() {})
-	if s.settings.MCPAutoStart && s.mcpSrv != nil {
-		s.StartMCPHTTP(s.settings.MCPHTTPAddr)
-	}
 }
 
 // StopMCPHTTP gracefully shuts down the optional local HTTP MCP server.
@@ -465,13 +489,11 @@ func (s *State) StopMCPHTTP() {
 		_ = srv.Shutdown(ctx)
 	}
 	s.update(func() {})
-	if s.settings.MCPAutoStart && s.mcpSrv != nil {
-		s.StartMCPHTTP(s.settings.MCPHTTPAddr)
-	}
 }
 
 // Close cleans up optional background resources such as HTTP MCP and Relay servers.
 func (s *State) Close() {
+	s.StopMCPRelay()
 	s.StopMCPHTTP()
 	s.StopRelay()
 }
