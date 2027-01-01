@@ -29,10 +29,14 @@ var adminAssets embed.FS
 
 const (
 	adminStateVersion = 1
-	adminMaxEvents    = 500
-	adminMaxBans      = 1024
-	adminMaxBodyBytes = 8 << 10
-	adminReasonMaxLen = 200
+	// Operator actions and public traffic are capped separately so that
+	// unauthenticated requests can never push admin actions out of the log.
+	adminMaxEvents       = 500
+	adminMaxPublicEvents = 200 // per public event type
+	adminSaveDelay       = 2 * time.Second
+	adminMaxBans         = 1024
+	adminMaxBodyBytes    = 8 << 10
+	adminReasonMaxLen    = 200
 )
 
 // relayEvent is one audit-log entry shown in the admin dashboard. Entries must
@@ -46,6 +50,9 @@ type relayEvent struct {
 	ClientID   string    `json:"clientId,omitempty"`
 	ClientName string    `json:"clientName,omitempty"`
 	Message    string    `json:"message,omitempty"`
+
+	// seq orders events across rings; timestamps alone can tie.
+	seq uint64
 }
 
 // relayBan blocks one client IP or CIDR prefix from the relay.
@@ -62,7 +69,7 @@ type relayAdminDiskState struct {
 }
 
 // relayAdmin holds the relay operator's management state: the admin token
-// verifier, IP bans, the audit-event ring and since-start counters.
+// verifier, IP bans, the audit-event rings and since-start counters.
 //
 // Lock ordering: Relay.mu may be held while taking relayAdmin.mu (rate
 // limiting, ban checks), so relayAdmin.mu is a leaf lock and nothing here may
@@ -75,8 +82,16 @@ type relayAdmin struct {
 	mu       sync.Mutex
 	started  time.Time
 	bans     map[string]*relayBan
-	events   []relayEvent
+	events   map[string][]relayEvent // ring key (see eventRing) -> oldest first
+	eventSeq uint64
 	counters map[string]int64
+	// saveTimer is the pending debounced write, nil when none is scheduled.
+	saveTimer *time.Timer
+	closed    bool
+
+	// saveMu serializes state-file writes and is taken before mu, so disk I/O
+	// never blocks the request path.
+	saveMu sync.Mutex
 }
 
 // adminStateFileFor derives the persisted admin state path (bans + audit
@@ -98,6 +113,7 @@ func newRelayAdmin(token, stateFile string) *relayAdmin {
 		stateFile: strings.TrimSpace(stateFile),
 		started:   time.Now(),
 		bans:      make(map[string]*relayBan),
+		events:    make(map[string][]relayEvent),
 		counters:  make(map[string]int64),
 	}
 	if a.enabled {
@@ -127,30 +143,37 @@ func (a *relayAdmin) loadLocked() {
 		entry.Target = canonical
 		a.bans[canonical] = &entry
 	}
-	if len(state.Events) > adminMaxEvents {
-		state.Events = state.Events[len(state.Events)-adminMaxEvents:]
+	for _, ev := range state.Events {
+		a.recordLocked(ev)
 	}
-	a.events = append([]relayEvent(nil), state.Events...)
 }
 
-// saveLocked atomically writes bans and audit events. Callers must hold a.mu.
-func (a *relayAdmin) saveLocked() {
+// flush atomically writes bans and audit events. Callers must not hold a.mu:
+// the state is copied under the lock and written outside it.
+func (a *relayAdmin) flush() {
 	if a.stateFile == "" {
 		return
 	}
-	state := relayAdminDiskState{Version: adminStateVersion}
+	a.saveMu.Lock()
+	defer a.saveMu.Unlock()
+	a.mu.Lock()
+	if a.saveTimer != nil {
+		a.saveTimer.Stop()
+		a.saveTimer = nil
+	}
+	state := relayAdminDiskState{Version: adminStateVersion, Events: a.eventsLocked()}
 	for _, ban := range a.bans {
 		if ban != nil {
 			state.Bans = append(state.Bans, *ban)
 		}
 	}
+	a.mu.Unlock()
 	sort.Slice(state.Bans, func(i, j int) bool {
 		if !state.Bans[i].Created.Equal(state.Bans[j].Created) {
 			return state.Bans[i].Created.Before(state.Bans[j].Created)
 		}
 		return state.Bans[i].Target < state.Bans[j].Target
 	})
-	state.Events = append(state.Events, a.events...)
 	data, err := json.Marshal(state)
 	if err != nil {
 		return
@@ -168,6 +191,18 @@ func (a *relayAdmin) saveLocked() {
 	if err := os.Rename(tmp, a.stateFile); err != nil {
 		_ = os.Remove(tmp)
 	}
+}
+
+// close writes any pending events. Events recorded afterwards (connectors
+// dropping during shutdown) are written immediately instead of debounced.
+func (a *relayAdmin) close() {
+	if !a.enabled {
+		return
+	}
+	a.mu.Lock()
+	a.closed = true
+	a.mu.Unlock()
+	a.flush()
 }
 
 func (a *relayAdmin) authorized(req *http.Request) bool {
@@ -244,18 +279,26 @@ func (a *relayAdmin) addBan(target, reason string) (relayBan, error) {
 		return relayBan{}, errors.New("target must be an IP address or CIDR prefix (for example 203.0.113.7 or 203.0.113.0/24)")
 	}
 	reason = strings.TrimSpace(reason)
-	if len(reason) > adminReasonMaxLen {
-		reason = reason[:adminReasonMaxLen]
-	}
+	reason = truncateRunes(reason, adminReasonMaxLen)
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	if _, exists := a.bans[canonical]; !exists && len(a.bans) >= adminMaxBans {
+		a.mu.Unlock()
 		return relayBan{}, errors.New("too many bans; remove some before adding more")
 	}
 	ban := relayBan{Target: canonical, Reason: reason, Created: time.Now().UTC()}
 	a.bans[canonical] = &ban
-	a.saveLocked()
+	a.mu.Unlock()
+	a.flush()
 	return ban, nil
+}
+
+// truncateRunes shortens s to at most limit characters without splitting a
+// multi-byte character.
+func truncateRunes(s string, limit int) string {
+	if runes := []rune(s); len(runes) > limit {
+		return string(runes[:limit])
+	}
+	return s
 }
 
 func (a *relayAdmin) removeBan(target string) bool {
@@ -264,13 +307,13 @@ func (a *relayAdmin) removeBan(target string) bool {
 		return false
 	}
 	a.mu.Lock()
-	defer a.mu.Unlock()
-	if _, exists := a.bans[canonical]; !exists {
-		return false
-	}
+	_, exists := a.bans[canonical]
 	delete(a.bans, canonical)
-	a.saveLocked()
-	return true
+	a.mu.Unlock()
+	if exists {
+		a.flush()
+	}
+	return exists
 }
 
 func (a *relayAdmin) bansSnapshot() []relayBan {
@@ -291,27 +334,58 @@ func (a *relayAdmin) bansSnapshot() []relayBan {
 	return list
 }
 
+// eventRing returns the ring an event type is kept in and its capacity. All
+// operator actions share one ring; every public type has its own, so flooding
+// one type only evicts older events of that same type.
+func eventRing(eventType string) (string, int) {
+	if strings.HasPrefix(eventType, "admin_") {
+		return "admin", adminMaxEvents
+	}
+	return eventType, adminMaxPublicEvents
+}
+
 func (a *relayAdmin) recordLocked(ev relayEvent) {
 	if ev.Time.IsZero() {
 		ev.Time = time.Now().UTC()
 	}
-	a.events = append(a.events, ev)
-	if len(a.events) > adminMaxEvents {
-		a.events = append([]relayEvent(nil), a.events[len(a.events)-adminMaxEvents:]...)
+	a.eventSeq++
+	ev.seq = a.eventSeq
+	key, limit := eventRing(ev.Type)
+	ring := append(a.events[key], ev)
+	if len(ring) > limit {
+		ring = ring[len(ring)-limit:]
 	}
-	a.saveLocked()
+	a.events[key] = ring
 }
 
-// adminEvent appends an audit event and persists it. It is a no-op when the
-// admin dashboard is disabled.
+// eventsLocked returns every retained event, oldest first.
+func (a *relayAdmin) eventsLocked() []relayEvent {
+	var all []relayEvent
+	for _, ring := range a.events {
+		all = append(all, ring...)
+	}
+	sort.Slice(all, func(i, j int) bool { return all[i].seq < all[j].seq })
+	return all
+}
+
+// adminEvent appends an audit event. Operator actions are written to disk
+// right away; public events are coalesced into one delayed write so traffic
+// cannot drive disk I/O. It is a no-op when the admin dashboard is disabled.
 func (r *Relay) adminEvent(ev relayEvent) {
 	a := r.admin
 	if a == nil || !a.enabled {
 		return
 	}
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	a.recordLocked(ev)
+	immediate := a.closed || strings.HasPrefix(ev.Type, "admin_")
+	if !immediate && a.stateFile != "" && a.saveTimer == nil {
+		a.saveTimer = time.AfterFunc(adminSaveDelay, a.flush)
+	}
+	a.mu.Unlock()
+	if immediate {
+		a.flush()
+	}
 }
 
 // adminCount increments a since-start counter shown in the overview.
@@ -325,6 +399,9 @@ func (r *Relay) adminCount(key string) {
 	a.mu.Unlock()
 }
 
+// adminEventsSnapshot returns up to limit events, newest first. When more are
+// retained, each ring is guaranteed an equal share before the newest remaining
+// events fill the rest, so a flood of one type cannot hide the others.
 func (r *Relay) adminEventsSnapshot(limit int) []relayEvent {
 	if limit <= 0 || limit > adminMaxEvents {
 		limit = adminMaxEvents
@@ -332,13 +409,30 @@ func (r *Relay) adminEventsSnapshot(limit int) []relayEvent {
 	a := r.admin
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	n := len(a.events)
-	if n > limit {
-		n = limit
+	all := a.eventsLocked()
+	if len(all) > limit {
+		share := limit / len(a.events)
+		guaranteed := make(map[uint64]bool, limit)
+		for _, ring := range a.events {
+			for _, ev := range ring[max(0, len(ring)-share):] {
+				guaranteed[ev.seq] = true
+			}
+		}
+		spare := limit - len(guaranteed)
+		kept := make([]relayEvent, 0, limit)
+		for i := len(all) - 1; i >= 0; i-- {
+			if guaranteed[all[i].seq] {
+				kept = append(kept, all[i])
+			} else if spare > 0 {
+				kept = append(kept, all[i])
+				spare--
+			}
+		}
+		return kept
 	}
-	out := make([]relayEvent, 0, n)
-	for i := len(a.events) - 1; i >= len(a.events)-n; i-- {
-		out = append(out, a.events[i])
+	out := make([]relayEvent, 0, len(all))
+	for i := len(all) - 1; i >= 0; i-- {
+		out = append(out, all[i])
 	}
 	return out
 }
@@ -376,7 +470,16 @@ func (r *Relay) handleAdmin(w http.ResponseWriter, req *http.Request) {
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("X-Frame-Options", "DENY")
 	ip := ClientIP(req, r.cfg.TrustedProxies)
-	if !r.allowRequest("admin:"+ip, 120, 120) {
+	// The strict limit covers anonymous requests only. A valid token gets a far
+	// larger budget because each open dashboard polls several endpoints, and
+	// operators behind one NAT share an address.
+	allowed := false
+	if a.authorized(req) {
+		allowed = r.allowRequest("admin-authorized", ip, 1200, 1200)
+	} else {
+		allowed = r.allowRequest("admin", ip, 120, 120)
+	}
+	if !allowed {
 		w.Header().Set("Retry-After", "30")
 		writeRelayError(w, http.StatusTooManyRequests, "rate_limited", "Too many admin requests")
 		return
@@ -397,7 +500,7 @@ func (r *Relay) handleAdmin(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	if !a.authorized(req) {
-		if !r.allowRequest("admin-auth:"+ip, 10, 10) {
+		if !r.allowRequest("admin-auth", ip, 10, 10) {
 			w.Header().Set("Retry-After", "60")
 			writeRelayJSON(w, http.StatusTooManyRequests, map[string]any{"ok": false, "error": "rate_limited"})
 			return
@@ -949,13 +1052,14 @@ func (o *relayOAuth) grantsByTunnel() (access, refresh map[string]int) {
 
 // revokeMatching deletes access tokens, refresh tokens and pending
 // authorization codes matching clientID and/or tunnelID (an empty argument
-// matches everything). It returns how many entries of each kind were removed.
+// matches everything; both filters must match). It returns how many entries of each kind were removed.
 func (o *relayOAuth) revokeMatching(clientID, tunnelID string) (access, refresh, codes int) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	match := func(g *relayGrant) bool {
-		return g != nil && (clientID == "" || g.ClientID == clientID) && (tunnelID == "" || g.TunnelID == tunnelID)
+	matchIDs := func(client, tunnel string) bool {
+		return (clientID == "" || client == clientID) && (tunnelID == "" || tunnel == tunnelID)
 	}
+	match := func(g *relayGrant) bool { return g != nil && matchIDs(g.ClientID, g.TunnelID) }
 	for token, grant := range o.access {
 		if match(grant) {
 			delete(o.access, token)
@@ -969,10 +1073,7 @@ func (o *relayOAuth) revokeMatching(clientID, tunnelID string) (access, refresh,
 		}
 	}
 	for code, entry := range o.codes {
-		if entry == nil {
-			continue
-		}
-		if (clientID != "" && entry.ClientID == clientID) || (tunnelID != "" && entry.TunnelID == tunnelID) {
+		if entry != nil && matchIDs(entry.ClientID, entry.TunnelID) {
 			delete(o.codes, code)
 			codes++
 		}
@@ -984,13 +1085,16 @@ func (o *relayOAuth) revokeMatching(clientID, tunnelID string) (access, refresh,
 }
 
 // deleteClient removes a dynamic client registration along with its pending
-// consents, authorization codes and grants.
+// consents, authorization codes and grants. The id is remembered so a client
+// that cached it has to register again instead of being re-adopted.
 func (o *relayOAuth) deleteClient(clientID string) (found bool, access, refresh, codes, consents int) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if _, exists := o.clients[clientID]; exists {
 		delete(o.clients, clientID)
 		found = true
+		evictRelayUntil(o.deleted, relayMaxDeleted, func(at time.Time) time.Time { return at })
+		o.deleted[clientID] = o.now()
 	}
 	for key, consent := range o.consents {
 		if consent != nil && consent.ClientID == clientID {

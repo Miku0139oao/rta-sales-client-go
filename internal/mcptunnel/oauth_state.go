@@ -15,6 +15,7 @@ import (
 type relayOAuthDiskState struct {
 	Version  int                      `json:"version"`
 	Clients  map[string]*relayClient  `json:"clients"`
+	Deleted  map[string]time.Time     `json:"deletedClients,omitempty"`
 	Consents map[string]*relayConsent `json:"consents,omitempty"`
 	Codes    map[string]*relayCode    `json:"codes,omitempty"`
 	Access   map[string]*relayGrant   `json:"access"`
@@ -42,6 +43,9 @@ func (o *relayOAuth) loadStateLocked() {
 			client.ID = id
 			o.clients[id] = client
 		}
+	}
+	for id, at := range state.Deleted {
+		o.deleted[id] = at
 	}
 	for id, consent := range state.Consents {
 		if id != "" && consent != nil {
@@ -76,6 +80,7 @@ func (o *relayOAuth) saveStateLocked() {
 	state := relayOAuthDiskState{
 		Version:  relayOAuthStateVersion,
 		Clients:  make(map[string]*relayClient, len(o.clients)),
+		Deleted:  o.deleted,
 		Consents: make(map[string]*relayConsent, len(o.consents)),
 		Codes:    make(map[string]*relayCode, len(o.codes)),
 		Access:   make(map[string]*relayGrant, len(o.access)),
@@ -128,7 +133,8 @@ func (o *relayOAuth) saveStateLocked() {
 
 // adoptAuthorizeClient re-creates an unknown dynamic client id as a public
 // PKCE client bound to the redirect URI presented on the authorize request.
-// It returns nil when the id or redirect URI is not acceptable.
+// It returns nil when the id or redirect URI is not acceptable, or when an
+// administrator deleted that client.
 func (r *Relay) adoptAuthorizeClient(clientID, redirectURI string) *relayClient {
 	clientID = strings.TrimSpace(clientID)
 	if clientID == "" || len(clientID) > 128 || !strings.HasPrefix(clientID, "rta_relay_") || strings.ContainsAny(clientID, " \t\r\n") {
@@ -142,6 +148,9 @@ func (r *Relay) adoptAuthorizeClient(clientID, redirectURI string) *relayClient 
 	defer o.mu.Unlock()
 	if existing := o.clients[clientID]; existing != nil {
 		return existing
+	}
+	if _, deleted := o.deleted[clientID]; deleted {
+		return nil
 	}
 	now := o.now()
 	o.reapLocked(now)

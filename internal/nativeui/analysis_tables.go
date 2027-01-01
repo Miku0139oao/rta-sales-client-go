@@ -569,7 +569,7 @@ func (s *State) buildViewTables(viewID string) []analysisTable {
 		}}
 
 	case tabCategories:
-		comp := buildCategoryComparison(s.analysisPeriodItems, s.analysisCatLevel, s.currentFilterSpec())
+		comp := s.categoryComparisonRows(s.analysisCatLevel)
 		var totCur, totPrev, totPrev2, totYoY float64
 		for _, r := range comp {
 			totCur += r.Current
@@ -863,15 +863,24 @@ func (s *State) exportViewTablesExcel(viewID string, tables []analysisTable, ove
 	})
 }
 
+// viewTablesFor returns the export/copy tables for a view, including the
+// per-table search filter, memoized until report/filter/sort/search state moves.
+func (s *State) viewTablesFor(viewID string) []analysisTable {
+	return derivedValue(s, "view-tables:"+viewID, func() []analysisTable {
+		tables := s.buildViewTables(viewID)
+		for i := range tables {
+			if q := s.tableSearchQuery(tables[i].ID); q != "" {
+				tables[i] = filterAnalysisTableRows(tables[i], q)
+			}
+		}
+		return tables
+	})
+}
+
 func (s *State) renderDataActionsBar(c *ui.Context, p *palette, viewID string, disabled bool) {
-	tables := s.buildViewTables(viewID)
+	tables := s.viewTablesFor(viewID)
 	if len(tables) == 0 {
 		return
-	}
-	for i := range tables {
-		if q := s.tableSearchQuery(tables[i].ID); q != "" {
-			tables[i] = filterAnalysisTableRows(tables[i], q)
-		}
 	}
 	if s.tableActionView != viewID {
 		s.tableActionView = viewID
@@ -896,7 +905,7 @@ func (s *State) renderDataActionsBar(c *ui.Context, p *palette, viewID string, d
 			break
 		}
 	}
-	busy := s.tableActionBusy || s.exportBusy || disabled
+	busy := s.tableActionBusy || s.exportBusy || disabled || !s.activeViewItemsReady()
 
 	ui.Column(c).FillWidth().Gap(6).Children(func() {
 		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Wrap().Children(func() {

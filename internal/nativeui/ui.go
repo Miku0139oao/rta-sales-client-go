@@ -373,8 +373,18 @@ func (s *State) navigateTo(target string) {
 		return
 	}
 	s.activePage = target
+	if prev == pageAnalysis && target != pageAnalysis {
+		// Release memoized view tables and hydrated item rows while the
+		// analysis screen is off-screen; returning re-hydrates the active view.
+		// An expired report can no longer be re-fetched, so its rows stay.
+		s.clearAnalysisDerived()
+		if !s.analysisExpired {
+			s.prunePeriodItems(map[string]bool{})
+		}
+	}
 	switch target {
 	case pageAnalysis:
+		s.ensureActiveViewHydrated()
 		if len(s.analysisHistory) == 0 {
 			s.refreshHistory()
 		}

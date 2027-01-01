@@ -110,7 +110,6 @@ func (a *App) RunSalesAnalysis(request SalesAnalysisRequest) (SalesAnalysisResul
 			finish()
 		}
 	}()
-
 	a.events.Emit(a.appContext(), salesAnalysisProgressEventName, SalesAnalysisProgress{OperationID: operationID, Status: "running", Phase: "authorizing"})
 	selected, err := a.selectSalesAnalysisStores(ctx, request.ProfileID, storeIDs, request.SimulateStoreCount)
 	if err != nil {
@@ -812,6 +811,30 @@ func finalizeSalesAnalysisTrendTotals(totals *SalesAnalysisTotals, stores []Sale
 	} else {
 		totals.TransactionCount = nil
 	}
+}
+
+// WaitSalesAnalysis blocks until the background supplement of a pending report
+// has finished and returns the settled report, which may still be incomplete.
+func WaitSalesAnalysis(ctx context.Context, a *App, operationID string) (SalesAnalysisResult, error) {
+	a.operationMu.Lock()
+	var done <-chan struct{}
+	if a.salesAnalysisRunning && a.salesAnalysisID == operationID {
+		done = a.salesAnalysisDone
+	}
+	a.operationMu.Unlock()
+	if done != nil {
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return SalesAnalysisResult{}, ctx.Err()
+		}
+	}
+	a.salesResultMu.Lock()
+	defer a.salesResultMu.Unlock()
+	if a.salesResult == nil || a.salesResult.OperationID != operationID || a.salesResult.Pending {
+		return SalesAnalysisResult{}, ErrSalesAnalysisExpired
+	}
+	return salesAnalysisForUpdate(*a.salesResult), nil
 }
 
 func (a *App) CancelSalesAnalysis(request OperationRequest) error {

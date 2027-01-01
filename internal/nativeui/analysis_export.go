@@ -921,6 +921,20 @@ func (s *State) cancelPresetWorkflow() {
 	}
 }
 
+// adoptIncompleteWorkflowResult shows a workflow report that cannot be
+// exported yet. It starts loading the new operation's rows and memo itself
+// because no update event is guaranteed to follow.
+func (s *State) adoptIncompleteWorkflowResult(res *desktop.SalesAnalysisResult) {
+	s.analysisResult = res
+	s.analysisOpID = res.OperationID
+	s.analysisExpired = false
+	s.analysisMemo = nil
+	s.analysisMemoErr = ""
+	s.resetHydrationForOperation(res.OperationID)
+	s.reloadMemo()
+	s.onAnalysisDataReady()
+}
+
 // runPresetWorkflow ports Wails runWorkflow(): stages a preset, executes the
 // analysis (waiting with a 20m deadline and cancel path), packages configured
 // outputs (Excel, PDF, AI markdown, per-store) into a ZIP bundle, writes it via
@@ -1050,14 +1064,36 @@ func (s *State) runPresetWorkflow(pr AnalysisPreset) {
 			})
 			return
 		}
+		if res.Pending {
+			// Comparison periods are still loading in the background. Publish
+			// the operation id so Cancel reaches it, then wait for the rest.
+			opID := res.OperationID
+			s.update(func() { s.analysisOpID = opID })
+			settled, waitErr := desktop.WaitSalesAnalysis(ctx, s.app, opID)
+			if waitErr == nil {
+				res = settled
+			} else if ctx.Err() == nil {
+				s.update(func() { s.analysisErr = formatBackendError(locale, waitErr) })
+				return
+			}
+		}
 		if ctx.Err() != nil {
 			_ = s.app.CancelSalesAnalysis(desktop.OperationRequest{OperationID: res.OperationID})
+			// The backend already replaced the previous report, so show what
+			// was fetched before the cancellation or timeout.
+			timedOut := errors.Is(ctx.Err(), context.DeadlineExceeded)
+			res.Pending = false
+			s.update(func() {
+				s.adoptIncompleteWorkflowResult(&res)
+				if timedOut {
+					s.analysisErr = s.tr("流程逾時，未匯出 ZIP。", "The workflow timed out; no ZIP was exported.")
+				}
+			})
 			return
 		}
 		if !res.Complete {
 			s.update(func() {
-				s.analysisResult = &res
-				s.analysisOpID = res.OperationID
+				s.adoptIncompleteWorkflowResult(&res)
 				s.analysisErr = s.tr("查詢不完整，請先重試失敗項目再匯出 ZIP。", "Query is incomplete. Retry failed queries before exporting ZIP.")
 			})
 			return
@@ -1086,13 +1122,13 @@ func (s *State) runPresetWorkflow(pr AnalysisPreset) {
 		s.update(func() {
 			s.analysisResult = &res
 			s.analysisOpID = res.OperationID
+			s.analysisExpired = false
 			s.analysisMemo = baseMemo
 			s.appliedQuery = ptrDraft(s.captureQueryDraft())
 			s.stagedPreset = nil
 			s.beforePresetQuery = nil
 			s.markPresetUsed(pr.ID)
-			s.hydrateAllPeriods()
-			s.refreshItemsPage()
+			s.onAnalysisDataReady()
 			s.analysisProgressText = s.tr("正在打包 ZIP 報表…", "Packaging ZIP report bundle…")
 		})
 

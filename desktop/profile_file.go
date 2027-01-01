@@ -16,6 +16,17 @@ func writeManCodeFile(path string, data []byte) error {
 }
 
 func writeReplaceFile(path string, data []byte, tempPattern, label string) error {
+	return writeReplaceFileWith(path, tempPattern, label, func(writer io.Writer) error {
+		if _, err := io.WriteString(writer, string(data)); err != nil {
+			return fmt.Errorf("write %s update: %w", label, err)
+		}
+		return nil
+	})
+}
+
+// writeReplaceFileWith writes the next file contents through write into a
+// temporary sibling and atomically replaces path once the write succeeds.
+func writeReplaceFileWith(path, tempPattern, label string, write func(io.Writer) error) error {
 	parent := filepath.Dir(path)
 	if err := os.MkdirAll(parent, 0o700); err != nil {
 		return fmt.Errorf("create %s directory: %w", label, err)
@@ -35,8 +46,8 @@ func writeReplaceFile(path string, data []byte, tempPattern, label string) error
 	if err := temporary.Chmod(0o600); err != nil {
 		return fmt.Errorf("secure %s update: %w", label, err)
 	}
-	if _, err := io.WriteString(temporary, string(data)); err != nil {
-		return fmt.Errorf("write %s update: %w", label, err)
+	if err := write(temporary); err != nil {
+		return err
 	}
 	if err := temporary.Sync(); err != nil {
 		return fmt.Errorf("sync %s update: %w", label, err)

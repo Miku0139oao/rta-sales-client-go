@@ -68,7 +68,7 @@ type RelayConfig struct {
 type Relay struct {
 	cfg      RelayConfig
 	tunnels  map[string]*tunnel
-	attempts map[string]*attemptBucket
+	attempts map[string]map[string]*attemptBucket // endpoint class -> client
 	oauth    *relayOAuth
 	admin    *relayAdmin
 	adminAPI http.Handler
@@ -110,6 +110,9 @@ type attemptBucket struct {
 	updated time.Time
 }
 
+// maxAttemptBuckets caps tracked clients per endpoint class.
+const maxAttemptBuckets = 4096
+
 // NewRelay creates a relay with cfg applied.
 func NewRelay(cfg RelayConfig) *Relay {
 	if cfg.MaxTunnels <= 0 {
@@ -135,7 +138,7 @@ func NewRelay(cfg RelayConfig) *Relay {
 	r := &Relay{
 		cfg:      cfg,
 		tunnels:  make(map[string]*tunnel),
-		attempts: make(map[string]*attemptBucket),
+		attempts: make(map[string]map[string]*attemptBucket),
 		oauth:    newRelayOAuth(cfg.StateFile),
 		admin:    newRelayAdmin(cfg.AdminToken, adminStateFileFor(cfg.StateFile)),
 		ctx:      ctx,
@@ -248,6 +251,7 @@ func (r *Relay) Close() error {
 	for _, tc := range active {
 		tc.shutdown(websocket.StatusGoingAway, "relay shutting down")
 	}
+	r.admin.close()
 	return nil
 }
 
@@ -415,15 +419,30 @@ func (r *Relay) handleConnect(w http.ResponseWriter, req *http.Request) {
 	ws.SetReadLimit(MaxMessageBytes)
 	tc := &tunnelConn{tunnel: t, ws: ws, pending: make(map[string]*pendingResponse)}
 
-	t.mu.Lock()
-	if r.isClosed() {
-		t.mu.Unlock()
-		tc.shutdown(websocket.StatusGoingAway, "relay shutting down")
+	// The accept above ran without r.mu, so the relay may have closed, the
+	// address may have been banned or the tunnel deleted meanwhile. Rechecking
+	// and registering under one r.mu hold means a ban or delete either is seen
+	// here or finds this connection in its own sweep.
+	r.mu.Lock()
+	rejectCode, rejectReason := websocket.StatusCode(0), ""
+	switch {
+	case r.closed:
+		rejectCode, rejectReason = websocket.StatusGoingAway, "relay shutting down"
+	case r.admin.isBanned(ip):
+		rejectCode, rejectReason = websocket.StatusPolicyViolation, "address blocked by relay administrator"
+	case r.tunnels[id] != t:
+		rejectCode, rejectReason = websocket.StatusTryAgainLater, "tunnel was removed while connecting"
+	}
+	if rejectReason != "" {
+		r.mu.Unlock()
+		tc.shutdown(rejectCode, rejectReason)
 		if created {
 			r.dropTunnelIfEmpty(t)
 		}
 		return
 	}
+	t.ownerIP = ip
+	t.mu.Lock()
 	if sessionCode != "" {
 		t.codeHash = sessionCodeHash(sessionCode)
 	}
@@ -434,6 +453,7 @@ func (r *Relay) handleConnect(w http.ResponseWriter, req *http.Request) {
 	t.active = tc
 	t.lastSeen = time.Now()
 	t.mu.Unlock()
+	r.mu.Unlock()
 
 	if old != nil {
 		go old.shutdown(websocket.StatusPolicyViolation, "tunnel reconnected from another connection")
@@ -455,12 +475,6 @@ func (r *Relay) handleConnect(w http.ResponseWriter, req *http.Request) {
 		r.cfg.Logger.Printf("mcptunnel: tunnel %s disconnected", id)
 		r.adminEvent(relayEvent{Type: "tunnel_disconnected", IP: ip, TunnelID: id})
 	}
-}
-
-func (r *Relay) isClosed() bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.closed
 }
 
 // detach clears tc as the tunnel's active connection and reports whether tc
@@ -503,27 +517,66 @@ func (r *Relay) tunnelsOwnedByIPLocked(ip string) int {
 }
 
 func (r *Relay) allowConnect(ip string) bool {
-	return r.allowRequest("connect:"+ip, 20, 20)
+	return r.allowRequest("connect", ip, 20, 20)
 }
 
 // allowOAuth rate-limits the relay's OAuth endpoints per client IP so a
 // public relay cannot be flooded with registrations, consents or pairing-code
 // guesses. The limit is generous for real users sharing one NAT address.
 func (r *Relay) allowOAuth(ip string) bool {
-	return r.allowRequest("oauth:"+ip, 120, 120)
+	return r.allowRequest("oauth", ip, 120, 120)
 }
 
-func (r *Relay) allowRequest(key string, burst, perMinute float64) bool {
+// rateLimitKey groups IPv6 clients by /64, the smallest block one customer
+// normally controls, so rotating addresses inside it gains nothing.
+func rateLimitKey(ip string) string {
+	addr, err := netip.ParseAddr(ip)
+	if err != nil {
+		return ip
+	}
+	if addr = addr.Unmap(); addr.Is4() {
+		return addr.String()
+	}
+	return netip.PrefixFrom(addr.WithZone(""), 64).Masked().String()
+}
+
+// makeBucketRoom frees space in a full bucket map. Buckets that have fully
+// refilled carry no information and go first; otherwise the longest-idle one
+// is dropped, so a flood of addresses never locks out new clients.
+func makeBucketRoom(buckets map[string]*attemptBucket, now time.Time, burst, perMinute float64) {
+	oldestKey := ""
+	var oldest time.Time
+	for key, b := range buckets {
+		if b.tokens+now.Sub(b.updated).Minutes()*perMinute >= burst {
+			delete(buckets, key)
+		} else if oldestKey == "" || b.updated.Before(oldest) {
+			oldestKey, oldest = key, b.updated
+		}
+	}
+	if len(buckets) >= maxAttemptBuckets {
+		delete(buckets, oldestKey)
+	}
+}
+
+// allowRequest takes one token from the client's bucket for an endpoint class.
+// Each class has its own map, so flooding one cannot affect another.
+func (r *Relay) allowRequest(class, ip string, burst, perMinute float64) bool {
+	key := rateLimitKey(ip)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	now := time.Now()
-	b := r.attempts[key]
+	buckets := r.attempts[class]
+	if buckets == nil {
+		buckets = make(map[string]*attemptBucket)
+		r.attempts[class] = buckets
+	}
+	b := buckets[key]
 	if b == nil {
-		if len(r.attempts) >= 4096 {
-			return false
+		if len(buckets) >= maxAttemptBuckets {
+			makeBucketRoom(buckets, now, burst, perMinute)
 		}
 		b = &attemptBucket{tokens: burst, updated: now}
-		r.attempts[key] = b
+		buckets[key] = b
 	}
 	b.tokens = math.Min(burst, b.tokens+now.Sub(b.updated).Minutes()*perMinute)
 	b.updated = now
@@ -545,9 +598,11 @@ func (r *Relay) reapLoop() {
 		case now := <-ticker.C:
 			r.mu.Lock()
 			r.reapStaleTunnelsLocked(now)
-			for key, bucket := range r.attempts {
-				if now.Sub(bucket.updated) > time.Hour {
-					delete(r.attempts, key)
+			for _, buckets := range r.attempts {
+				for key, bucket := range buckets {
+					if now.Sub(bucket.updated) > time.Hour {
+						delete(buckets, key)
+					}
 				}
 			}
 			r.mu.Unlock()

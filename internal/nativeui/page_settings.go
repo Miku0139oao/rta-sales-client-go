@@ -655,10 +655,14 @@ func (s *State) resetAllInMemoryStateAfterClear() {
 	s.analysisCurrent = 0
 	s.analysisTotal = 0
 	s.analysisScope = ""
+	s.clearAnalysisDerived()
 	s.analysisPeriodItems = make(map[string][]analysiscore.SalesAnalysisItem)
+	s.analysisItemsEpoch++
+	s.analysisHydrationGen++
 	s.analysisPeriodItemsOp = ""
 	s.analysisHydrationFailures = make(map[string]string)
-	s.analysisHydratingPeriod = ""
+	s.analysisHydratingKeys = make(map[string]bool)
+	s.syncHydrationLoading()
 	s.analysisItemsErr = ""
 	s.analysisItemResult = reportexport.UnpackedItemPage{}
 	s.analysisItemSearch = ""

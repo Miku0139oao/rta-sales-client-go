@@ -15,7 +15,7 @@ The relay runs on the rtasales.com web host behind Cloudflare, alongside `rta-we
 - **Caddy**: the block from `deploy/rtasales-mcp-tunnel.caddy` serves `mcp.rtasales.com` (internal TLS, no `encode`, `flush_interval -1`, WebSocket-friendly, Cloudflare-aware client IP handling) and proxies it to `127.0.0.1:8790`. Existing `rtasales.com` / `www.rtasales.com` blocks keep serving `rta-web`.
 - **Cloudflare DNS** (proxied, orange cloud): the `A mcp` and `AAAA mcp` records point at the web host. No wildcard record is needed. Keep caching off and WebSockets enabled (default).
 - **Admin dashboard**: `https://mcp.rtasales.com/admin` (token-protected; see [Admin dashboard](#admin-dashboard)). The operator token lives in `/etc/rta-relay.env` as `RTA_RELAY_ADMIN_TOKEN`; bans and audit events persist in `/var/lib/rta-relay/admin-state.json` next to the OAuth state file.
-- **Abuse limits**: connector registrations are rate limited per client IP (burst 20, 20/min), at most `--max-tunnels-per-ip` (default 32) tunnels are owned by one IP, and the OAuth endpoints (`/register`, `/authorize`, `/token`) are rate limited per IP (burst 120, 120/min). The admin dashboard adds IP/CIDR bans and per-client/tunnel token revocation on top.
+- **Abuse limits**: connector registrations are rate limited per client IP (burst 20, 20/min), at most `--max-tunnels-per-ip` (default 32) tunnels are owned by one IP, and the OAuth endpoints (`/register`, `/authorize`, `/token`) are rate limited per IP (burst 120, 120/min); IPv6 clients are limited per /64. The admin dashboard adds IP/CIDR bans and per-client/tunnel token revocation on top.
 
 Run the local connector next to the local MCP server (see `bin/rta-tunnel.exe`):
 
@@ -131,7 +131,7 @@ What it manages:
 - **OAuth clients**: name, id, redirect URIs, registration time and grant counts — never the client secret. Actions: **revoke grants** (all access/refresh tokens and pending codes for that client) and **delete client** (also drops its pending consents; the client must register again).
 - **Grants**: access/refresh token metadata — kind, client, bound session, scope, expiry and a short SHA-256 fingerprint of the token. Token values are never returned.
 - **Bans**: per-IP or CIDR bans with an optional reason. Banning an address immediately closes and deletes every tunnel owned by an address inside the range, revokes their grants, and refuses future connector connects, OAuth requests (`/register`, `/authorize`, `/token`) and forwarded `/mcp` traffic from that range (`403 access_denied`). Bans are persistent (`admin-state.json`) and can be lifted with **unban**.
-- **Audit events**: newest-first log (last 500, persisted) of tunnel connects/disconnects, client registrations, pairing approvals/denials/rejections, token issuance/refresh and every admin action, each with time, client IP, tunnel/client ids and a short message. Events never contain tokens, pairing codes, connector secrets or client secrets.
+- **Audit events**: newest-first log (persisted; the last 500 admin actions plus the last 200 of each public event type, so public traffic cannot push admin actions out) of tunnel connects/disconnects, client registrations, pairing approvals/denials/rejections, token issuance/refresh and every admin action, each with time, client IP, tunnel/client ids and a short message. Events never contain tokens, pairing codes, connector secrets or client secrets.
 
 API (all under `/admin/api/`, JSON, `Authorization: Bearer <admin-token>` required; `401` with `WWW-Authenticate: Bearer` otherwise):
 
@@ -143,7 +143,7 @@ API (all under `/admin/api/`, JSON, `Authorization: Bearer <admin-token>` requir
 | `POST /admin/api/tunnels/{id}/delete` | Delete tunnel + revoke its grants. |
 | `GET /admin/api/clients` | List OAuth clients (no secrets). |
 | `POST /admin/api/clients/{id}/revoke` | Revoke a client's tokens/codes (keeps the registration). |
-| `POST /admin/api/clients/{id}/delete` | Delete the client registration and all its grants/consents. |
+| `POST /admin/api/clients/{id}/delete` | Delete the client registration and all its grants/consents. The id is remembered and refused, so the client must register again. |
 | `GET /admin/api/grants` | List access/refresh grants (metadata + fingerprint). |
 | `POST /admin/api/revoke` | Body `{"clientId":"…"}` and/or `{"tunnelId":"…"}`; revokes matching grants/codes. |
 | `GET /admin/api/bans` | List bans. |
@@ -162,7 +162,7 @@ curl -sS https://mcp.example.com/admin/api/bans \
   -d '{"target":"203.0.113.0/24","reason":"abuse"}'
 ```
 
-The dashboard HTML/JS/CSS is public shell code without any data; every API call needs the token, which is compared against a SHA-256 verifier in constant time. Failed admin auth attempts are throttled per IP (burst 10, 10/min); all admin requests share a 120/min per-IP bucket. The admin API is exempt from IP bans so the operator cannot lock themselves out. Bans and events persist to `admin-state.json` next to `--state-file` (mode `0600`, atomic rename); without a state file they live in memory only.
+The dashboard HTML/JS/CSS is public shell code without any data; every API call needs the token, which is compared against a SHA-256 verifier in constant time. Failed admin auth attempts are throttled per IP (burst 10, 10/min); unauthenticated admin requests are limited to 120/min per IP and requests with a valid token to 1200/min. The admin API is exempt from IP bans so the operator cannot lock themselves out. Bans and admin actions are written immediately, public events within about two seconds, to `admin-state.json` next to `--state-file` (mode `0600`, atomic rename); without a state file they live in memory only.
 
 ## Connector usage
 

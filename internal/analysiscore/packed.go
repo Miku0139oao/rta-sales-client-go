@@ -1,13 +1,17 @@
 package analysiscore
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	rtasales "github.com/Miku0139oao/rta-sales-client-go/rtasales"
+	"io"
 	"math"
+	"reflect"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -22,24 +26,129 @@ type packedStringDict struct {
 	idx  map[string]int
 }
 
+// MarshalJSON writes the compact wire form in one pass. The previous version
+// allocated a closure slice and a json.RawMessage per row and then marshalled
+// every row twice, which roughly doubled the peak memory while saving a report.
 func (p SalesAnalysisPackedItems) MarshalJSON() ([]byte, error) {
-	type wire struct {
-		K string            `json:"k"`
-		D []string          `json:"d"`
-		R []json.RawMessage `json:"r"`
+	return p.AppendJSON(make([]byte, 0, 64+len(p.Dict)*24+len(p.Rows)*96))
+}
+
+// AppendJSON appends the compact wire form to out.
+func (p SalesAnalysisPackedItems) AppendJSON(out []byte) ([]byte, error) {
+	var err error
+	out, err = appendPackedItemsPrefix(out, p)
+	if err != nil {
+		return nil, err
 	}
-	out := wire{K: p.PeriodKey, D: p.Dict, R: make([]json.RawMessage, 0, len(p.Rows))}
-	if out.D == nil {
-		out.D = []string{}
-	}
-	for _, row := range p.Rows {
-		raw, err := json.Marshal(compactPackedRow(row))
+	for index, row := range p.Rows {
+		if index > 0 {
+			out = append(out, ',')
+		}
+		out, err = appendPackedRowJSON(out, row)
 		if err != nil {
 			return nil, err
 		}
-		out.R = append(out.R, raw)
 	}
-	return json.Marshal(out)
+	return append(out, `]}`...), nil
+}
+
+// WriteJSON streams the compact wire form to w in small chunks so saving a
+// multi-period report never holds the entire JSON document in memory.
+func (p SalesAnalysisPackedItems) WriteJSON(w io.Writer) error {
+	buffered := bufio.NewWriterSize(w, 64<<10)
+	out := make([]byte, 0, 64<<10)
+	var err error
+	out, err = appendPackedItemsPrefix(out, p)
+	if err != nil {
+		return err
+	}
+	for index, row := range p.Rows {
+		if index > 0 {
+			out = append(out, ',')
+		}
+		out, err = appendPackedRowJSON(out, row)
+		if err != nil {
+			return err
+		}
+		if len(out) >= 32<<10 {
+			if _, err := buffered.Write(out); err != nil {
+				return err
+			}
+			out = out[:0]
+		}
+	}
+	out = append(out, `]}`...)
+	if _, err := buffered.Write(out); err != nil {
+		return err
+	}
+	return buffered.Flush()
+}
+
+func appendPackedItemsPrefix(out []byte, p SalesAnalysisPackedItems) ([]byte, error) {
+	out = append(out, `{"k":`...)
+	key, err := json.Marshal(p.PeriodKey)
+	if err != nil {
+		return nil, err
+	}
+	out = append(out, key...)
+	out = append(out, `,"d":[`...)
+	for index, value := range p.Dict {
+		if index > 0 {
+			out = append(out, ',')
+		}
+		encoded, err := json.Marshal(value)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, encoded...)
+	}
+	return append(out, `],"r":[`...), nil
+}
+
+func appendPackedRowJSON(out []byte, row SalesAnalysisPackedRow) ([]byte, error) {
+	values := [22]float64{
+		float64(row.S), float64(row.Ac), float64(row.An), float64(row.Br),
+		float64(row.C1), float64(row.K1), float64(row.C2), float64(row.K2),
+		float64(row.C3), float64(row.K3), float64(row.C4), float64(row.K4),
+		float64(row.C5), float64(row.K5),
+		row.T, row.Sq, row.Sa, row.Rq, row.Rt, row.Ra, row.Nq, row.Ns,
+	}
+	end := len(values)
+	for end > 3 && values[end-1] == 0 {
+		end--
+	}
+	out = append(out, '[')
+	for index := 0; index < end; index++ {
+		if index > 0 {
+			out = append(out, ',')
+		}
+		value := values[index]
+		if index < 14 {
+			out = strconv.AppendInt(out, int64(value), 10)
+			continue
+		}
+		if math.IsNaN(value) || math.IsInf(value, 0) {
+			return nil, &json.UnsupportedValueError{Value: reflect.ValueOf(value), Str: strconv.FormatFloat(value, 'g', -1, 64)}
+		}
+		out = appendJSONFloat(out, value)
+	}
+	return append(out, ']'), nil
+}
+
+func appendJSONFloat(out []byte, value float64) []byte {
+	abs := math.Abs(value)
+	format := byte('f')
+	if abs != 0 && (abs < 1e-6 || abs >= 1e21) {
+		format = 'e'
+	}
+	out = strconv.AppendFloat(out, value, format, -1, 64)
+	if format == 'e' {
+		if n := len(out); n >= 4 && out[n-4] == 'e' && out[n-3] == '-' && out[n-2] == '0' {
+			out[n-2] = out[n-1]
+			out = out[:n-1]
+		}
+	}
+	return out
 }
 
 func (p *SalesAnalysisPackedItems) UnmarshalJSON(data []byte) error {
@@ -72,21 +181,6 @@ func (p *SalesAnalysisPackedItems) UnmarshalJSON(data []byte) error {
 		p.Rows = append(p.Rows, row)
 	}
 	return nil
-}
-
-func compactPackedRow(row SalesAnalysisPackedRow) []float64 {
-	values := []float64{
-		float64(row.S), float64(row.Ac), float64(row.An), float64(row.Br),
-		float64(row.C1), float64(row.K1), float64(row.C2), float64(row.K2),
-		float64(row.C3), float64(row.K3), float64(row.C4), float64(row.K4),
-		float64(row.C5), float64(row.K5),
-		row.T, row.Sq, row.Sa, row.Rq, row.Rt, row.Ra, row.Nq, row.Ns,
-	}
-	end := len(values)
-	for end > 3 && values[end-1] == 0 {
-		end--
-	}
-	return values[:end]
 }
 
 func unmarshalPackedRow(raw json.RawMessage) (SalesAnalysisPackedRow, error) {
@@ -375,40 +469,79 @@ func enrichPeriodSummaries(result *SalesAnalysisResult, packed map[string]SalesA
 	}
 }
 
+var summaryCategoryLevels = []struct {
+	key  string
+	name func(SalesAnalysisPackedRow) int
+	code func(SalesAnalysisPackedRow) int
+}{
+	{"category1", func(row SalesAnalysisPackedRow) int { return row.C1 }, func(row SalesAnalysisPackedRow) int { return row.K1 }},
+	{"category2", func(row SalesAnalysisPackedRow) int { return row.C2 }, func(row SalesAnalysisPackedRow) int { return row.K2 }},
+	{"category3", func(row SalesAnalysisPackedRow) int { return row.C3 }, func(row SalesAnalysisPackedRow) int { return row.K3 }},
+	{"category4", func(row SalesAnalysisPackedRow) int { return row.C4 }, func(row SalesAnalysisPackedRow) int { return row.K4 }},
+	{"category5", func(row SalesAnalysisPackedRow) int { return row.C5 }, func(row SalesAnalysisPackedRow) int { return row.K5 }},
+}
+
+// attachPeriodSummary derives the per-period summaries directly from packed
+// rows. Unpacking every row into SalesAnalysisItem first costs ~300 B and
+// several allocations per article, which for a full multi-period report is a
+// large transient spike right after the query finishes.
 func attachPeriodSummary(period *SalesAnalysisPeriodResult, packed SalesAnalysisPackedItems) {
-	items := unpackSalesAnalysisItems(packed, period.Stores)
 	if period.ItemCount == 0 {
-		period.ItemCount = len(items)
+		period.ItemCount = len(packed.Rows)
 	}
-	visible := make([]SalesAnalysisItem, 0, len(items))
-	for _, item := range items {
-		if includeSummaryItem(item) {
-			visible = append(visible, item)
+	dict := packed.Dict
+	trimmed := make([]string, len(dict))
+	for index, value := range dict {
+		trimmed[index] = strings.TrimSpace(value)
+	}
+	byID := make(map[string]*SalesAnalysisRankedItem, 256)
+	grouped := make([]map[string]*SalesAnalysisCategoryGroup, len(summaryCategoryLevels))
+	facets := make([]map[string]struct{}, len(summaryCategoryLevels))
+	for index := range summaryCategoryLevels {
+		grouped[index] = make(map[string]*SalesAnalysisCategoryGroup)
+		facets[index] = make(map[string]struct{})
+	}
+	for _, row := range packed.Rows {
+		name := packedString(dict, row.An)
+		visible := true
+		if stampItemPattern.MatchString(name) {
+			visible = false
+		} else if math.Abs(row.Ns) <= reportNominalAmount &&
+			giftCategoryPattern.MatchString(packedString(dict, row.C2)+" "+packedString(dict, row.C3)) &&
+			!cashCouponPattern.MatchString(name) {
+			visible = false
 		}
-	}
-	period.TopAmount = rankSummaryItems(visible, true, reportTopProducts)
-	period.TopQuantity = rankSummaryItems(visible, false, reportTopProducts)
-	period.FacetOptions = facetOptionsFromItems(items)
-	period.CategoryGroups = categoryGroupsFromItems(visible)
-}
-
-func includeSummaryItem(item SalesAnalysisItem) bool {
-	name := item.ArticleName
-	if stampItemPattern.MatchString(name) {
-		return false
-	}
-	if math.Abs(item.NetSalesAmount) <= reportNominalAmount && giftCategoryPattern.MatchString(item.Category2+" "+item.Category3) && !cashCouponPattern.MatchString(name) {
-		return false
-	}
-	return true
-}
-
-func rankSummaryItems(items []SalesAnalysisItem, byAmount bool, limit int) []SalesAnalysisRankedItem {
-	byID := make(map[string]*SalesAnalysisRankedItem, len(items))
-	for _, item := range items {
-		id := strings.TrimSpace(item.ArticleCode)
+		for index, level := range summaryCategoryLevels {
+			code := packedString(trimmed, level.code(row))
+			labelName := packedString(trimmed, level.name(row))
+			facets[index][summaryCategoryLabel(code, labelName)] = struct{}{}
+			if !visible {
+				continue
+			}
+			groupName := labelName
+			if groupName == "" {
+				groupName = "未分類"
+			}
+			id := code
+			if id == "" {
+				id = groupName
+			}
+			current := grouped[index][id]
+			if current == nil {
+				current = &SalesAnalysisCategoryGroup{ID: id, Code: code, Name: groupName}
+				grouped[index][id] = current
+			}
+			current.Amount += row.Ns
+			current.Quantity += row.Nq
+		}
+		if !visible {
+			continue
+		}
+		code := packedString(trimmed, row.Ac)
+		trimmedName := packedString(trimmed, row.An)
+		id := code
 		if id == "" {
-			id = strings.TrimSpace(item.ArticleName)
+			id = trimmedName
 		}
 		if id == "" {
 			continue
@@ -416,103 +549,54 @@ func rankSummaryItems(items []SalesAnalysisItem, byAmount bool, limit int) []Sal
 		current := byID[id]
 		if current == nil {
 			current = &SalesAnalysisRankedItem{
-				ID: id, Code: strings.TrimSpace(item.ArticleCode), Name: strings.TrimSpace(item.ArticleName),
-				Brand: item.BrandName, Category2Code: item.Category2Code, Category3Code: item.Category3Code, Category4Code: item.Category4Code,
+				ID: id, Code: code, Name: trimmedName,
+				Brand: packedString(dict, row.Br), Category2Code: packedString(dict, row.K2),
+				Category3Code: packedString(dict, row.K3), Category4Code: packedString(dict, row.K4),
 			}
 			byID[id] = current
 		}
-		current.Amount += item.NetSalesAmount
-		current.Quantity += item.NetQuantity
+		current.Amount += row.Ns
+		current.Quantity += row.Nq
 	}
 	ranked := make([]SalesAnalysisRankedItem, 0, len(byID))
 	for _, item := range byID {
 		ranked = append(ranked, *item)
 	}
+	period.TopAmount = topRankedSummary(ranked, true)
+	period.TopQuantity = topRankedSummary(ranked, false)
+	period.FacetOptions = make(map[string][]string, len(summaryCategoryLevels))
+	period.CategoryGroups = make(map[string][]SalesAnalysisCategoryGroup, len(summaryCategoryLevels))
+	for index, level := range summaryCategoryLevels {
+		labels := make([]string, 0, len(facets[index]))
+		for label := range facets[index] {
+			labels = append(labels, label)
+		}
+		sort.Strings(labels)
+		period.FacetOptions[level.key] = labels
+		groups := make([]SalesAnalysisCategoryGroup, 0, len(grouped[index]))
+		for _, group := range grouped[index] {
+			groups = append(groups, *group)
+		}
+		sort.Slice(groups, func(left, right int) bool {
+			return rankedGreater(groups[left].Amount, groups[right].Amount, groups[left].ID, groups[right].ID)
+		})
+		period.CategoryGroups[level.key] = groups
+	}
+}
+
+func topRankedSummary(items []SalesAnalysisRankedItem, byAmount bool) []SalesAnalysisRankedItem {
+	ranked := make([]SalesAnalysisRankedItem, len(items))
+	copy(ranked, items)
 	sort.Slice(ranked, func(i, j int) bool {
 		if byAmount {
 			return rankedGreater(ranked[i].Amount, ranked[j].Amount, ranked[i].ID, ranked[j].ID)
 		}
 		return rankedGreater(ranked[i].Quantity, ranked[j].Quantity, ranked[i].ID, ranked[j].ID)
 	})
-	if len(ranked) > limit {
-		ranked = ranked[:limit]
+	if len(ranked) > reportTopProducts {
+		ranked = ranked[:reportTopProducts]
 	}
 	return ranked
-}
-
-func facetOptionsFromItems(items []SalesAnalysisItem) map[string][]string {
-	levels := []struct {
-		key    string
-		codeOf func(SalesAnalysisItem) string
-		nameOf func(SalesAnalysisItem) string
-	}{
-		{"category1", func(item SalesAnalysisItem) string { return item.Category1Code }, func(item SalesAnalysisItem) string { return item.Category1 }},
-		{"category2", func(item SalesAnalysisItem) string { return item.Category2Code }, func(item SalesAnalysisItem) string { return item.Category2 }},
-		{"category3", func(item SalesAnalysisItem) string { return item.Category3Code }, func(item SalesAnalysisItem) string { return item.Category3 }},
-		{"category4", func(item SalesAnalysisItem) string { return item.Category4Code }, func(item SalesAnalysisItem) string { return item.Category4 }},
-		{"category5", func(item SalesAnalysisItem) string { return item.Category5Code }, func(item SalesAnalysisItem) string { return item.Category5 }},
-	}
-	out := make(map[string][]string, len(levels))
-	for _, level := range levels {
-		seen := map[string]struct{}{}
-		labels := make([]string, 0)
-		for _, item := range items {
-			label := summaryCategoryLabel(level.codeOf(item), level.nameOf(item))
-			if _, ok := seen[label]; ok {
-				continue
-			}
-			seen[label] = struct{}{}
-			labels = append(labels, label)
-		}
-		sort.Strings(labels)
-		out[level.key] = labels
-	}
-	return out
-}
-
-func categoryGroupsFromItems(items []SalesAnalysisItem) map[string][]SalesAnalysisCategoryGroup {
-	levels := []struct {
-		key    string
-		codeOf func(SalesAnalysisItem) string
-		nameOf func(SalesAnalysisItem) string
-	}{
-		{"category1", func(item SalesAnalysisItem) string { return item.Category1Code }, func(item SalesAnalysisItem) string { return item.Category1 }},
-		{"category2", func(item SalesAnalysisItem) string { return item.Category2Code }, func(item SalesAnalysisItem) string { return item.Category2 }},
-		{"category3", func(item SalesAnalysisItem) string { return item.Category3Code }, func(item SalesAnalysisItem) string { return item.Category3 }},
-		{"category4", func(item SalesAnalysisItem) string { return item.Category4Code }, func(item SalesAnalysisItem) string { return item.Category4 }},
-		{"category5", func(item SalesAnalysisItem) string { return item.Category5Code }, func(item SalesAnalysisItem) string { return item.Category5 }},
-	}
-	out := make(map[string][]SalesAnalysisCategoryGroup, len(levels))
-	for _, level := range levels {
-		grouped := map[string]*SalesAnalysisCategoryGroup{}
-		for _, item := range items {
-			code := strings.TrimSpace(level.codeOf(item))
-			name := strings.TrimSpace(level.nameOf(item))
-			if name == "" {
-				name = "未分類"
-			}
-			id := code
-			if id == "" {
-				id = name
-			}
-			current := grouped[id]
-			if current == nil {
-				current = &SalesAnalysisCategoryGroup{ID: id, Code: code, Name: name}
-				grouped[id] = current
-			}
-			current.Amount += item.NetSalesAmount
-			current.Quantity += item.NetQuantity
-		}
-		groups := make([]SalesAnalysisCategoryGroup, 0, len(grouped))
-		for _, group := range grouped {
-			groups = append(groups, *group)
-		}
-		sort.Slice(groups, func(i, j int) bool {
-			return rankedGreater(groups[i].Amount, groups[j].Amount, groups[i].ID, groups[j].ID)
-		})
-		out[level.key] = groups
-	}
-	return out
 }
 
 func summaryCategoryLabel(code, name string) string {

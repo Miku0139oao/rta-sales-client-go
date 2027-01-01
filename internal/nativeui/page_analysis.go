@@ -41,6 +41,246 @@ func (s *State) activeAnalysisTabs() []struct{ id, label string } {
 	return tabs
 }
 
+func (s *State) activeAnalysisTabID() string {
+	tabs := s.activeAnalysisTabs()
+	index := s.analysisTab
+	if index < 0 || index >= len(tabs) {
+		index = 0
+	}
+	return tabs[index].id
+}
+
+func (s *State) effectiveItemPeriodKey() string {
+	if key := strings.TrimSpace(s.analysisItemPeriod); key != "" {
+		return key
+	}
+	return "current"
+}
+
+// activeViewPeriodKeys lists the periods the visible tab actually reads from
+// analyzed item rows. The current/previous pair feeds insights and totals on
+// every tab; other periods are pulled in only when the active view needs them.
+func (s *State) activeViewPeriodKeys() []string {
+	if s.analysisResult == nil {
+		return nil
+	}
+	needs := map[string]bool{"current": true, "previous": true}
+	f := s.currentFilterSpec()
+	scoped := f.hasProductScope() || f.ExcludeZeroGifts || f.ExcludeStamps
+	switch s.activeAnalysisTabID() {
+	case tabOverview:
+		if scoped {
+			for _, p := range s.analysisResult.Periods {
+				needs[p.Key] = true
+			}
+		}
+	case tabStores:
+		if scoped {
+			needs["yearAgo"] = true
+			needs["lastYear"] = true
+		}
+	case tabCategories:
+		needs["previous2"] = true
+		needs["yearAgo"] = true
+		needs["lastYear"] = true
+	case tabProducts:
+		needs[s.effectiveItemPeriodKey()] = true
+	}
+	if s.productDetailOpen {
+		// The product details dialog spans every period and store.
+		for _, p := range s.analysisResult.Periods {
+			needs[p.Key] = true
+		}
+	}
+	keys := make([]string, 0, len(s.analysisResult.Periods))
+	for _, p := range s.analysisResult.Periods {
+		if needs[p.Key] {
+			keys = append(keys, p.Key)
+		}
+	}
+	return keys
+}
+
+// activeViewRequiredPeriodKeys lists the periods whose item rows the visible
+// view's export/copy tables actually read. Weekly, Focus and unscoped Stores
+// tables come from summaries and need no item rows.
+func (s *State) activeViewRequiredPeriodKeys() []string {
+	if s.analysisResult == nil {
+		return nil
+	}
+	tab := s.activeAnalysisTabID()
+	switch tab {
+	case tabWeekly, tabFocus, tabHistory:
+		return nil
+	case tabStores:
+		f := s.currentFilterSpec()
+		if !f.hasProductScope() && !f.ExcludeZeroGifts && !f.ExcludeStamps {
+			return nil
+		}
+		return s.activeViewPeriodKeys()
+	case tabProducts:
+		key := s.effectiveItemPeriodKey()
+		for _, p := range s.analysisResult.Periods {
+			if p.Key == key {
+				return []string{key}
+			}
+		}
+		return nil
+	case tabOverview:
+		needs := map[string]bool{"current": true, "previous": true}
+		f := s.currentFilterSpec()
+		if f.hasProductScope() || f.ExcludeZeroGifts || f.ExcludeStamps {
+			needs["yearAgo"] = true
+			needs["lastYear"] = true
+		}
+		keys := make([]string, 0, len(s.analysisResult.Periods))
+		for _, p := range s.analysisResult.Periods {
+			if needs[p.Key] {
+				keys = append(keys, p.Key)
+			}
+		}
+		return keys
+	}
+	return s.activeViewPeriodKeys()
+}
+
+// activeViewItemsReady reports whether every period the visible view's tables
+// read from item rows has been hydrated. Data actions stay disabled until then.
+func (s *State) activeViewItemsReady() bool {
+	if s.analysisResult == nil || s.analysisResult.OperationID == "" || s.analysisExpired {
+		return true
+	}
+	for _, key := range s.activeViewRequiredPeriodKeys() {
+		if _, ok := s.analysisPeriodItems[key]; !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// resetHydrationForOperation discards hydrated rows, in-flight requests and
+// failures for the report operation so the active view fetches fresh rows.
+func (s *State) resetHydrationForOperation(opID string) {
+	s.analysisPeriodItems = make(map[string][]analysiscore.SalesAnalysisItem)
+	s.analysisPeriodItemsOp = opID
+	s.analysisHydrationFailures = make(map[string]string)
+	s.analysisHydratingKeys = make(map[string]bool)
+	s.analysisItemsEpoch++
+	s.analysisHydrationGen++
+	s.syncHydrationLoading()
+	s.analysisItemResult = reportexport.UnpackedItemPage{}
+	s.clearAnalysisDerived()
+}
+
+func (s *State) prunePeriodItems(keep map[string]bool) {
+	removed := false
+	for key := range s.analysisPeriodItems {
+		if !keep[key] {
+			delete(s.analysisPeriodItems, key)
+			removed = true
+		}
+	}
+	failuresChanged := false
+	for key := range s.analysisHydrationFailures {
+		if !keep[key] {
+			delete(s.analysisHydrationFailures, key)
+			failuresChanged = true
+		}
+	}
+	pendingChanged := false
+	for key := range s.analysisHydratingKeys {
+		if !keep[key] {
+			pendingChanged = true
+			break
+		}
+	}
+	if pendingChanged {
+		// Cancel the whole in-flight generation so stale responses from the
+		// pruned requests can never touch newly issued ones; ensure callers
+		// immediately re-request whatever the active view still needs.
+		s.analysisHydratingKeys = make(map[string]bool)
+		s.analysisHydrationGen++
+	}
+	if removed {
+		s.analysisItemsEpoch++
+	}
+	if failuresChanged {
+		s.syncHydrationErrSummary()
+	}
+	if removed || failuresChanged || pendingChanged {
+		s.syncHydrationLoading()
+	}
+}
+
+func (s *State) syncHydrationLoading() {
+	if len(s.analysisHydratingKeys) == 0 {
+		s.analysisItemsLoading = false
+		s.analysisHydratingPeriod = ""
+		return
+	}
+	s.analysisItemsLoading = true
+	if s.analysisResult != nil {
+		for _, p := range s.analysisResult.Periods {
+			if s.analysisHydratingKeys[p.Key] {
+				s.analysisHydratingPeriod = periodDisplayLabel(p, s.settings.Locale)
+				return
+			}
+		}
+	}
+	s.analysisHydratingPeriod = ""
+}
+
+// ensureActiveViewHydrated keeps exactly the active view's required periods
+// hydrated: releases rows other views pulled in, then requests missing ones.
+func (s *State) ensureActiveViewHydrated() {
+	if s.analysisResult == nil || s.analysisResult.OperationID == "" || s.analysisExpired {
+		return
+	}
+	keys := s.activeViewPeriodKeys()
+	keep := make(map[string]bool, len(keys))
+	for _, key := range keys {
+		keep[key] = true
+	}
+	s.prunePeriodItems(keep)
+	s.hydratePeriods(keys)
+}
+
+// onAnalysisDataReady runs after a new report is in place (query completion,
+// retry, restored snapshot or backend update).
+func (s *State) onAnalysisDataReady() {
+	s.ensureActiveViewHydrated()
+	if s.activeAnalysisTabID() == tabProducts {
+		s.refreshItemsPage()
+	}
+	s.loadArticleNamesForCurrent()
+}
+
+// loadArticleNamesForCurrent collects code→name pairs from every period's
+// packed rows without hydrating full item rows, for the item-code groups page.
+func (s *State) loadArticleNamesForCurrent() {
+	if s.analysisResult == nil || s.analysisResult.OperationID == "" || s.analysisExpired {
+		return
+	}
+	opID := s.analysisResult.OperationID
+	s.runAsync(func() {
+		names, err := s.app.GetSalesAnalysisArticleNames(desktop.OperationRequest{OperationID: opID})
+		if err != nil || len(names) == 0 {
+			return
+		}
+		s.update(func() {
+			if s.analysisResult == nil || s.analysisResult.OperationID != opID {
+				return
+			}
+			if s.latestArticleNames == nil {
+				s.latestArticleNames = make(map[string]string, len(names))
+			}
+			for code, name := range names {
+				s.latestArticleNames[code] = name
+			}
+		})
+	})
+}
+
 func (s *State) currentFilterSpec() itemFilterSpec {
 	f := itemFilterSpec{
 		Search:           s.analysisGlobalSearchApplied,
@@ -625,9 +865,16 @@ func (s *State) renderAnalysisPage(c *ui.Context, p *palette) {
 		underlineTabs(c, p, "analysis-tabs", s.tr("分析檢視", "Analysis views"), &s.analysisTab, tabLabels)
 		if s.analysisTab != prevTab {
 			s.analysisOpenFacet = 0
+			s.ensureActiveViewHydrated()
 			if tabs[s.analysisTab].id == tabHistory {
 				s.refreshHistory()
 			}
+			if tabs[s.analysisTab].id == tabProducts {
+				s.refreshItemsPage()
+			}
+			// Render the newly selected tab in this frame; hydration above
+			// already targets its period set.
+			activeTabID = tabs[s.analysisTab].id
 		}
 
 		// Borderless filter toolbar directly on canvas (no card soup!)
@@ -672,9 +919,6 @@ func (s *State) renderAnalysisPage(c *ui.Context, p *palette) {
 }
 
 func (s *State) renderGlobalFilterBar(c *ui.Context, p *palette) {
-	filter := s.currentFilterSpec()
-	curItems := s.analysisPeriodItems["current"]
-
 	winW, _ := c.Size()
 	srchW := float32(236)
 	grpW := float32(144)
@@ -747,7 +991,13 @@ func (s *State) renderGlobalFilterBar(c *ui.Context, p *palette) {
 					if open {
 						lvlCopy := lvl
 						pop := ui.Popover(c.Key(fmt.Sprintf("facet-pop-%d", lvlCopy)), btn, &open, func() {
-							options := facetOptionsForLevel(curItems, filter, lvlCopy)
+							// Re-read filter and rows at popover render time: the group
+							// selector above can change them earlier in this frame.
+							popFilter := s.currentFilterSpec()
+							popItems := s.analysisPeriodItems["current"]
+							options := derivedValue(s, "facet-options:"+strconv.Itoa(lvlCopy), func() []string {
+								return facetOptionsForLevel(popItems, popFilter, lvlCopy)
+							})
 							q := strings.ToLower(strings.TrimSpace(s.analysisFacetSearch))
 							var filteredOpts []string
 							for _, opt := range options {
@@ -887,6 +1137,12 @@ func (s *State) renderGlobalFilterBar(c *ui.Context, p *palette) {
 }
 
 func (s *State) computePeriodTotals(key string) *filteredTotals {
+	return derivedValue(s, "period-totals:"+key, func() *filteredTotals {
+		return s.computePeriodTotalsUncached(key)
+	})
+}
+
+func (s *State) computePeriodTotalsUncached(key string) *filteredTotals {
 	p := s.periodByKey(key)
 	if p == nil {
 		return nil
@@ -1217,6 +1473,12 @@ func (s *State) renderAnalysisOverviewTab(c *ui.Context, p *palette) {
 }
 
 func (s *State) topRankedForCurrent(metric string, limit int) []analysiscore.SalesAnalysisRankedItem {
+	return derivedValue(s, "top-ranked:"+metric+":"+strconv.Itoa(limit), func() []analysiscore.SalesAnalysisRankedItem {
+		return s.topRankedForCurrentUncached(metric, limit)
+	})
+}
+
+func (s *State) topRankedForCurrentUncached(metric string, limit int) []analysiscore.SalesAnalysisRankedItem {
 	f := s.currentFilterSpec()
 	if items, ok := s.analysisPeriodItems["current"]; ok && len(items) > 0 {
 		return buildTopRankedItems(filterItems(items, f), metric, limit)
@@ -1322,7 +1584,7 @@ func (s *State) renderTopRankedCard(c *ui.Context, p *palette, key string, list 
 }
 
 func (s *State) renderAnalysisStoresTab(c *ui.Context, p *palette) {
-	allRows := buildStoreComparisonRows(s.analysisResult, s.analysisPeriodItems, s.currentFilterSpec())
+	allRows := s.storeComparisonRows()
 	if len(allRows) == 0 {
 		emptyState(c, p, iconStore, s.tr("無門店資料", "No store data"), "")
 		return
@@ -1424,7 +1686,7 @@ func (s *State) renderAnalysisCategoriesTab(c *ui.Context, p *palette) {
 				ui.Spacer(c)
 			})
 
-			compRows := buildCategoryComparison(s.analysisPeriodItems, s.analysisCatLevel, s.currentFilterSpec())
+			compRows := s.categoryComparisonRows(s.analysisCatLevel)
 			var memoGroups []analysiscore.SalesAnalysisCategoryGroup
 			if m := s.periodMemoByKey("current"); m != nil {
 				memoGroups = m.AmountGroups
@@ -1535,6 +1797,9 @@ func (s *State) renderCategoryCompCard(c *ui.Context, p *palette, compRows []cat
 			cols, origIdx := filterTableColsByIDs(allCols, []string{"name", "cur", "share", "prev", "prev2", "yoy", "vsPrev", "vsYoY"}, s.tableVisibleSet("categories", catSpecs))
 			prevCatSort := s.analysisCatSort
 			s.analysisTableCats.Sort = &s.analysisCatSort
+			// compRows may be the memoized comparison slice shared with export
+			// tables; sort a copy so the cached canonical order stays intact.
+			compRows = append([]categoryCompRow(nil), compRows...)
 			sort.SliceStable(compRows, func(i, j int) bool {
 				a, b := compRows[i], compRows[j]
 				less := false
@@ -2296,7 +2561,8 @@ func (s *State) runSalesAnalysis() {
 	s.analysisMemoErr = ""
 	s.analysisItemsErr = ""
 	s.analysisHydrationFailures = make(map[string]string)
-	s.analysisHydratingPeriod = ""
+	s.analysisHydratingKeys = make(map[string]bool)
+	s.syncHydrationLoading()
 	s.analysisRestoredAt = ""
 	s.analysisQueriedAt = ""
 	s.analysisQueryDurMS = 0
@@ -2308,7 +2574,10 @@ func (s *State) runSalesAnalysis() {
 	s.analysisMemo = nil
 	s.analysisOpID = ""
 	s.analysisSavedAt = ""
+	s.clearAnalysisDerived()
 	s.analysisPeriodItems = make(map[string][]analysiscore.SalesAnalysisItem)
+	s.analysisItemsEpoch++
+	s.analysisHydrationGen++
 	s.analysisPeriodItemsOp = ""
 	s.analysisItemResult = reportexport.UnpackedItemPage{}
 	s.analysisGlobalSearch = ""
@@ -2414,8 +2683,7 @@ func (s *State) runSalesAnalysis() {
 					s.analysisErr = fmt.Sprintf("%s (%d)", s.tr("部分門店查詢失敗，可點擊「重試失敗」補抓", "Some store queries failed; click Retry failed"), len(res.Issues))
 				}
 			}
-			s.hydrateAllPeriods()
-			s.refreshItemsPage()
+			s.onAnalysisDataReady()
 		})
 	})
 }
@@ -2448,8 +2716,9 @@ func (s *State) retrySalesAnalysis() {
 			s.analysisResult = &res
 			s.analysisOpID = res.OperationID
 			s.analysisExpired = false
-			s.analysisHydrationFailures = make(map[string]string)
-			s.analysisHydratingPeriod = ""
+			// Retry rewrites packed rows for every period, so drop previously
+			// hydrated rows and pull fresh ones for the active view.
+			s.resetHydrationForOperation(res.OperationID)
 			s.analysisItemsErr = ""
 			s.analysisRestoredAt = ""
 			s.analysisQueriedAt = time.Now().Format(time.RFC3339)
@@ -2457,8 +2726,7 @@ func (s *State) retrySalesAnalysis() {
 				s.analysisQueryDurMS = res.QueryDurationMS
 			}
 			s.reloadMemo()
-			s.hydrateAllPeriods()
-			s.refreshItemsPage()
+			s.onAnalysisDataReady()
 			if res.Complete {
 				s.analysisMsg = s.tr("重試完成，所有門店已補抓成功", "Retry complete; all stores succeeded")
 			} else {
@@ -2521,6 +2789,7 @@ func (s *State) clearSalesAnalysis() {
 			s.analysisMemo = nil
 			s.analysisOpID = ""
 			s.analysisSavedAt = ""
+			s.clearAnalysisDerived()
 			s.analysisRestoredAt = ""
 			s.analysisQueriedAt = ""
 			s.analysisQueryDurMS = 0
@@ -2530,10 +2799,13 @@ func (s *State) clearSalesAnalysis() {
 			s.analysisMemoErr = ""
 			s.analysisItemsErr = ""
 			s.analysisHydrationFailures = make(map[string]string)
-			s.analysisHydratingPeriod = ""
+			s.analysisHydratingKeys = make(map[string]bool)
+			s.syncHydrationLoading()
 			s.analysisProgress = 0
 			s.analysisProgressText = ""
 			s.analysisPeriodItems = make(map[string][]analysiscore.SalesAnalysisItem)
+			s.analysisItemsEpoch++
+			s.analysisHydrationGen++
 			s.analysisPeriodItemsOp = ""
 			s.analysisItemResult = reportexport.UnpackedItemPage{}
 			s.analysisGlobalSearch = ""
@@ -2629,6 +2901,10 @@ func (s *State) hydrateAllPeriods() {
 	s.hydratePeriods(keys)
 }
 
+// hydratePeriods requests packed rows for the given period keys and unpacks
+// them into analysisPeriodItems. It is safe to call repeatedly: keys already
+// hydrated, failed, or in flight are skipped, and results from an older
+// operation are discarded. Results for keys pruned while in flight are dropped.
 func (s *State) hydratePeriods(keys []string) {
 	if s.analysisResult == nil || s.analysisResult.OperationID == "" || s.analysisExpired {
 		return
@@ -2637,10 +2913,19 @@ func (s *State) hydratePeriods(keys []string) {
 	if s.analysisPeriodItemsOp != opID {
 		s.analysisPeriodItems = make(map[string][]analysiscore.SalesAnalysisItem)
 		s.analysisHydrationFailures = make(map[string]string)
+		s.analysisHydratingKeys = make(map[string]bool)
 		s.analysisPeriodItemsOp = opID
+		s.analysisItemsEpoch++
+		s.analysisHydrationGen++
 	}
 	if s.analysisHydrationFailures == nil {
 		s.analysisHydrationFailures = make(map[string]string)
+	}
+	if s.analysisHydratingKeys == nil {
+		s.analysisHydratingKeys = make(map[string]bool)
+	}
+	if s.analysisPeriodItems == nil {
+		s.analysisPeriodItems = make(map[string][]analysiscore.SalesAnalysisItem)
 	}
 	want := make(map[string]bool, len(keys))
 	for _, k := range keys {
@@ -2663,6 +2948,9 @@ func (s *State) hydratePeriods(keys []string) {
 		if _, failed := s.analysisHydrationFailures[p.Key]; failed {
 			continue
 		}
+		if s.analysisHydratingKeys[p.Key] {
+			continue
+		}
 		st := p.Stores
 		if len(st) == 0 {
 			st = s.analysisResult.Stores
@@ -2675,20 +2963,19 @@ func (s *State) hydratePeriods(keys []string) {
 		})
 	}
 	if len(targets) == 0 {
+		s.syncHydrationLoading()
 		return
 	}
-	s.analysisItemsGen++
-	gen := s.analysisItemsGen
-	s.analysisItemsLoading = true
+	for _, tg := range targets {
+		s.analysisHydratingKeys[tg.key] = true
+	}
+	s.syncHydrationLoading()
 	locale := s.settings.Locale
+	incompleteMsg := s.tr("明細筆數不完整，請重試。", "Returned item details were incomplete. Please retry.")
+	gen := s.analysisHydrationGen
 	s.runAsync(func() {
 		expired := false
 		for _, tg := range targets {
-			s.update(func() {
-				if s.analysisItemsGen == gen {
-					s.analysisHydratingPeriod = tg.label
-				}
-			})
 			packed, err := s.app.GetSalesAnalysisItems(desktop.SalesAnalysisItemsRequest{
 				OperationID: opID,
 				PeriodKey:   tg.key,
@@ -2700,49 +2987,60 @@ func (s *State) hydratePeriods(keys []string) {
 				}
 				msg := formatBackendError(locale, err)
 				s.update(func() {
-					if s.analysisItemsGen != gen || s.analysisResult == nil || s.analysisResult.OperationID != opID {
+					if s.analysisHydrationGen != gen || s.analysisResult == nil || s.analysisResult.OperationID != opID || !s.analysisHydratingKeys[tg.key] {
 						return
 					}
+					delete(s.analysisHydratingKeys, tg.key)
 					s.analysisHydrationFailures[tg.key] = msg
 					s.syncHydrationErrSummary()
+					s.syncHydrationLoading()
 				})
 				continue
 			}
 			items := unpackAllPeriodItems(packed, tg.stores)
 			if len(items) < tg.itemCount {
-				msg := s.tr("明細筆數不完整，請重試。", "Returned item details were incomplete. Please retry.")
 				s.update(func() {
-					if s.analysisItemsGen != gen || s.analysisResult == nil || s.analysisResult.OperationID != opID {
+					if s.analysisHydrationGen != gen || s.analysisResult == nil || s.analysisResult.OperationID != opID || !s.analysisHydratingKeys[tg.key] {
 						return
 					}
-					s.analysisHydrationFailures[tg.key] = msg
+					delete(s.analysisHydratingKeys, tg.key)
+					s.analysisHydrationFailures[tg.key] = incompleteMsg
 					s.syncHydrationErrSummary()
+					s.syncHydrationLoading()
 				})
 				continue
 			}
 			s.update(func() {
-				if s.analysisItemsGen != gen || s.analysisResult == nil || s.analysisResult.OperationID != opID {
+				if s.analysisHydrationGen != gen || s.analysisResult == nil || s.analysisResult.OperationID != opID || !s.analysisHydratingKeys[tg.key] {
 					return
 				}
+				delete(s.analysisHydratingKeys, tg.key)
 				delete(s.analysisHydrationFailures, tg.key)
 				s.analysisPeriodItems[tg.key] = items
-				s.syncHydrationErrSummary()
+				s.analysisItemsEpoch++
 				s.rememberArticleNames(items)
+				s.syncHydrationErrSummary()
+				s.syncHydrationLoading()
+				if s.activeAnalysisTabID() == tabProducts && s.effectiveItemPeriodKey() == tg.key {
+					s.refreshItemsPage()
+				}
 			})
 		}
 		s.update(func() {
-			if s.analysisItemsGen != gen {
+			if s.analysisHydrationGen != gen || s.analysisResult == nil || s.analysisResult.OperationID != opID {
 				return
 			}
-			s.analysisItemsLoading = false
-			s.analysisHydratingPeriod = ""
 			if expired {
+				for _, tg := range targets {
+					delete(s.analysisHydratingKeys, tg.key)
+				}
 				s.analysisExpired = true
 				s.analysisHydrationFailures = make(map[string]string)
 				s.analysisItemsErr = ""
 			} else {
 				s.syncHydrationErrSummary()
 			}
+			s.syncHydrationLoading()
 		})
 	})
 }
@@ -2751,6 +3049,7 @@ func (s *State) reloadMemo() {
 	if s.analysisResult == nil || s.analysisResult.OperationID == "" || s.analysisExpired {
 		return
 	}
+	s.ensureActiveViewHydrated()
 	opID := s.analysisResult.OperationID
 	f := s.currentFilterSpec()
 	req := desktop.SalesAnalysisReportMemoRequest{
@@ -2788,10 +3087,7 @@ func (s *State) refreshItemsPage() {
 	if s.analysisResult == nil || s.analysisResult.OperationID == "" {
 		return
 	}
-	periodKey := s.analysisItemPeriod
-	if periodKey == "" {
-		periodKey = "current"
-	}
+	periodKey := s.effectiveItemPeriodKey()
 	// If hydrated in memory, filter + sort + paginate locally with full global filter parity!
 	if allItems, ok := s.analysisPeriodItems[periodKey]; ok {
 		f := s.currentFilterSpec()
@@ -2862,52 +3158,21 @@ func (s *State) refreshItemsPage() {
 	if s.analysisExpired {
 		return
 	}
-	opID := s.analysisResult.OperationID
-	var stores []analysiscore.SalesAnalysisStoreSummary
-	if p := s.periodByKey(periodKey); p != nil && len(p.Stores) > 0 {
-		stores = p.Stores
-	} else {
-		stores = s.analysisResult.Stores
+	// Never keep a previous period's rows on screen under a new period label.
+	cleared := reportexport.UnpackedItemPage{Offset: s.analysisItemPage * 50, Limit: 50}
+	if s.analysisHydratingKeys[periodKey] {
+		s.analysisItemResult = cleared
+		return
 	}
-	searchText := strings.TrimSpace(s.analysisItemSearch)
-	if searchText == "" {
-		searchText = strings.TrimSpace(s.analysisGlobalSearchApplied)
+	if _, failed := s.analysisHydrationFailures[periodKey]; failed {
+		s.analysisItemResult = cleared
+		return
 	}
-	filter := reportexport.ItemFilter{
-		Search:           searchText,
-		StoreID:          strings.TrimSpace(s.analysisItemStore),
-		ExcludeZeroGifts: s.analysisExclGifts,
-		ExcludeStamps:    s.analysisExclStamps,
-		SortBy:           "amount",
-		Descending:       true,
-		Offset:           s.analysisItemPage * 50,
-		Limit:            50,
-	}
-	s.runAsync(func() {
-		packed, err := s.app.GetSalesAnalysisItems(desktop.SalesAnalysisItemsRequest{
-			OperationID: opID,
-			PeriodKey:   periodKey,
-		})
-		s.update(func() {
-			if err != nil {
-				if isAnalysisExpiredError(err) {
-					s.analysisExpired = true
-				} else {
-					s.analysisHydrationFailures[periodKey] = formatBackendError(s.settings.Locale, err)
-					s.syncHydrationErrSummary()
-				}
-				return
-			}
-			if s.analysisResult != nil && s.analysisResult.OperationID == opID {
-				items := unpackAllPeriodItems(packed, stores)
-				s.analysisPeriodItems[periodKey] = items
-				s.rememberArticleNames(items)
-				s.refreshItemsPage()
-				return
-			}
-			s.analysisItemResult = reportexport.UnpackAndFilterItems(packed, stores, filter)
-		})
-	})
+	s.analysisItemResult = cleared
+	// The page is produced from hydrated rows; asking for the selected period
+	// pulls it through the shared hydration pipeline. Completion refreshes this
+	// page when the products tab is showing that period.
+	s.hydratePeriods([]string{periodKey})
 }
 
 func (s *State) exportSalesText(format string, useFilters, exclGifts, exclStamps bool, rankLimit int) {
@@ -3189,8 +3454,13 @@ func (s *State) restoreHistoryReport(h desktop.HistoryReport) {
 	s.analysisQueriedAt = ""
 	s.analysisQueryDurMS = 0
 	s.analysisExpired = true
+	s.clearAnalysisDerived()
 	s.analysisPeriodItems = make(map[string][]analysiscore.SalesAnalysisItem)
+	s.analysisItemsEpoch++
+	s.analysisHydrationGen++
 	s.analysisHydrationFailures = make(map[string]string)
+	s.analysisHydratingKeys = make(map[string]bool)
+	s.syncHydrationLoading()
 	s.analysisItemsErr = ""
 	s.analysisItemResult = reportexport.UnpackedItemPage{}
 	s.analysisTab = 0

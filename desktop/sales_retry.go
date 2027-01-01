@@ -13,13 +13,36 @@ type salesRetryState struct {
 	outcomes [][]storeOutcome
 }
 
+// rememberSalesRetry keeps the raw per-store outcomes only while the report
+// still has failed jobs to retry. Those raw RTA results are several times
+// larger than the packed report, so a complete run drops the state instead of
+// holding it until the next query. Failures can be recorded only on a period's
+// Issues (for example the all-stores trend job), so the outcomes themselves
+// decide whether retry inputs are still needed.
 func (a *App) rememberSalesRetry(id string, request SalesAnalysisRequest, stores []selectedStore, periods []normalizedSalesAnalysisPeriod, outcomes [][]storeOutcome) {
 	a.salesResultMu.Lock()
 	defer a.salesResultMu.Unlock()
 	if a.salesResult == nil || a.salesResult.OperationID != id || a.salesResult.Pending {
 		return
 	}
+	if !salesRetryHasFailedJob(outcomes) {
+		if a.salesRetry != nil && a.salesRetry.id == id {
+			a.salesRetry = nil
+		}
+		return
+	}
 	a.salesRetry = &salesRetryState{id, request, stores, periods, outcomes}
+}
+
+func salesRetryHasFailedJob(outcomes [][]storeOutcome) bool {
+	for _, periodOutcomes := range outcomes {
+		for _, outcome := range periodOutcomes {
+			if outcome.err != nil {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Retry only failed article-store/period and trend jobs; successful outcomes

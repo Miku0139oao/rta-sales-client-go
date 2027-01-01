@@ -110,14 +110,20 @@ type State struct {
 	analysisExclGifts           bool
 	analysisExclStamps          bool
 
-	// Hydrated unpacked items cache keyed by periodKey for current op
+	// Hydrated unpacked items cache keyed by periodKey for current op.
+	// Periods are hydrated lazily: always the base comparison periods plus
+	// whatever the active tab needs, so a finished query no longer holds all
+	// periods' full item rows in memory at once.
 	analysisPeriodItems       map[string][]analysiscore.SalesAnalysisItem
 	analysisPeriodItemsOp     string
 	analysisHydrationFailures map[string]string
+	analysisHydratingKeys     map[string]bool
 	analysisHydratingPeriod   string
+	analysisHydrationGen      int
 	analysisItemsLoading      bool
 	analysisItemsErr          string
-	analysisItemsGen          int
+	analysisItemsEpoch        int
+	analysisDerived           derivedSignatureCache
 
 	// Products tab state
 	analysisItemSearch string
@@ -496,6 +502,7 @@ func New(app *desktop.App, opts Options) *State {
 		analysisRankingInput:       fmt.Sprint(normalizeRankingLimit(s.RankingLimit)),
 		analysisPeriodItems:        make(map[string][]analysiscore.SalesAnalysisItem),
 		analysisHydrationFailures:  make(map[string]string),
+		analysisHydratingKeys:      make(map[string]bool),
 		analysisTableSearch:        make(map[string]string),
 		analysisItemPeriod:         "current",
 		analysisPresets:            presets,
@@ -651,8 +658,7 @@ func (s *State) LoadInitial() {
 					}
 				}
 				s.rememberArticleNamesFromResult(snap.Result)
-				s.hydrateAllPeriods()
-				s.refreshItemsPage()
+				s.onAnalysisDataReady()
 			}
 			// Resolve active profile ID against eligible profiles (enabled + credentials).
 			if s.analysisProfileID != "" {
@@ -820,10 +826,12 @@ func (s *State) OnBackendEvent(name string, payload any) {
 					s.activityErrorSource = "analysis"
 				}
 			}
+			// Same-operation updates (supplement completion, retry) rewrite the
+			// backend's packed rows, so discard anything hydrated or in flight.
+			s.resetHydrationForOperation(res.OperationID)
 			s.rememberArticleNamesFromResult(&res)
 			s.reloadMemo()
-			s.hydrateAllPeriods()
-			s.refreshItemsPage()
+			s.onAnalysisDataReady()
 		})
 	}
 }

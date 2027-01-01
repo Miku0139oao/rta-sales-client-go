@@ -90,6 +90,9 @@ func FilterItems(batch SalesAnalysisPackedItems, stores []SalesAnalysisStoreSumm
 func Enrich(result *SalesAnalysisResult, packed map[string]SalesAnalysisPackedItems) {
 	enrichPeriodSummaries(result, packed)
 }
+func AttachPeriodSummary(period *SalesAnalysisPeriodResult, packed SalesAnalysisPackedItems) {
+	attachPeriodSummary(period, packed)
+}
 func Slim(result SalesAnalysisResult) SalesAnalysisResult { return slimSalesAnalysis(result) }
 func BuildWorkbook(request AnalysisWorkbookRequest) ([]byte, error) {
 	return buildAnalysisWorkbook(request)

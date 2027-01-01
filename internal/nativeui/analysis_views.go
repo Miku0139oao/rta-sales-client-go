@@ -3,6 +3,7 @@ package nativeui
 import (
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/Miku0139oao/rta-sales-client-go/internal/analysiscore"
@@ -29,23 +30,39 @@ func (s *State) persistTableSort(tableID string, order ui.SortOrder) {
 }
 
 func (s *State) currentInsightsReport() salesInsightsReport {
-	curP := s.periodByKey("current")
-	prevP := s.periodByKey("previous")
-	var curItems, prevItems []analysiscore.SalesAnalysisItem
-	var curLoaded, prevLoaded bool
-	if curP != nil {
-		curItems, curLoaded = s.analysisPeriodItems[curP.Key]
-	}
-	if prevP != nil {
-		prevItems, prevLoaded = s.analysisPeriodItems[prevP.Key]
-	}
-	f := s.currentFilterSpec()
-	return buildSalesInsightsReport(
-		curP, prevP,
-		curItems, curLoaded,
-		prevItems, prevLoaded,
-		func(it analysiscore.SalesAnalysisItem) bool { return itemMatchesFilter(it, f) },
-	)
+	return derivedValue(s, "insights-report", func() salesInsightsReport {
+		curP := s.periodByKey("current")
+		prevP := s.periodByKey("previous")
+		var curItems, prevItems []analysiscore.SalesAnalysisItem
+		var curLoaded, prevLoaded bool
+		if curP != nil {
+			curItems, curLoaded = s.analysisPeriodItems[curP.Key]
+		}
+		if prevP != nil {
+			prevItems, prevLoaded = s.analysisPeriodItems[prevP.Key]
+		}
+		f := s.currentFilterSpec()
+		return buildSalesInsightsReport(
+			curP, prevP,
+			curItems, curLoaded,
+			prevItems, prevLoaded,
+			func(it analysiscore.SalesAnalysisItem) bool { return itemMatchesFilter(it, f) },
+		)
+	})
+}
+
+// storeComparisonRows memoizes the (optionally item-filtered) store comparison
+// base rows; the stores tab and its export table both read it every frame.
+func (s *State) storeComparisonRows() []storeCompRow {
+	return derivedValue(s, "store-comparison-rows", func() []storeCompRow {
+		return buildStoreComparisonRows(s.analysisResult, s.analysisPeriodItems, s.currentFilterSpec())
+	})
+}
+
+func (s *State) categoryComparisonRows(level int) []categoryCompRow {
+	return derivedValue(s, "category-comparison:"+strconv.Itoa(level), func() []categoryCompRow {
+		return buildCategoryComparison(s.analysisPeriodItems, level, s.currentFilterSpec())
+	})
 }
 
 func (s *State) renderInsightsCard(c *ui.Context, p *palette) {
@@ -260,69 +277,75 @@ func (s *State) renderContributionsSection(c *ui.Context, p *palette, data sales
 }
 
 func (s *State) sortedFilteredStoreRows() []storeCompRow {
-	rows := buildStoreComparisonRows(s.analysisResult, s.analysisPeriodItems, s.currentFilterSpec())
-	rows = filterStoreComparisonRows(rows, s.analysisStoreSearchTab)
-	sortOrder := s.analysisStoreSort
-	sort.SliceStable(rows, func(i, j int) bool {
-		a, b := rows[i], rows[j]
-		// Unknown/missing values always come last in either direction (matching Wails sortAnalysisTable).
-		optCmp := func(okA bool, valA float64, okB bool, valB float64) (bool, bool) {
-			if !okA || !okB {
-				if okA == okB {
-					return a.BusinessID < b.BusinessID, true
+	return derivedValue(s, "sorted-store-rows", func() []storeCompRow {
+		rows := s.storeComparisonRows()
+		rows = filterStoreComparisonRows(rows, s.analysisStoreSearchTab)
+		if len(rows) > 0 {
+			// filterStoreComparisonRows may return the cached slice unchanged; sort a copy.
+			rows = append([]storeCompRow(nil), rows...)
+		}
+		sortOrder := s.analysisStoreSort
+		sort.SliceStable(rows, func(i, j int) bool {
+			a, b := rows[i], rows[j]
+			// Unknown/missing values always come last in either direction (matching Wails sortAnalysisTable).
+			optCmp := func(okA bool, valA float64, okB bool, valB float64) (bool, bool) {
+				if !okA || !okB {
+					if okA == okB {
+						return a.BusinessID < b.BusinessID, true
+					}
+					return okA, true
 				}
-				return okA, true
+				return valA < valB, false
 			}
-			return valA < valB, false
-		}
-		var less, handled bool
-		switch sortOrder.Column {
-		case "id":
-			less = a.BusinessID < b.BusinessID
-		case "name":
-			less = strings.ToLower(a.Label) < strings.ToLower(b.Label)
-		case "prev":
-			less, handled = optCmp(a.HasPrev, a.PrevNet, b.HasPrev, b.PrevNet)
-		case "yoy":
-			less, handled = optCmp(a.HasYearAgo, a.YearAgoNet, b.HasYearAgo, b.YearAgoNet)
-		case "vsPrev":
-			ra, okA := relativeChange(a.CurrentNet, a.PrevNet)
-			rb, okB := relativeChange(b.CurrentNet, b.PrevNet)
-			less, handled = optCmp(a.HasPrev && okA, ra, b.HasPrev && okB, rb)
-		case "vsYoY":
-			ra, okA := relativeChange(a.CurrentNet, a.YearAgoNet)
-			rb, okB := relativeChange(b.CurrentNet, b.YearAgoNet)
-			less, handled = optCmp(a.HasYearAgo && okA, ra, b.HasYearAgo && okB, rb)
-		case "tx":
-			va, vb := 0.0, 0.0
-			if a.TxCount != nil {
-				va = *a.TxCount
+			var less, handled bool
+			switch sortOrder.Column {
+			case "id":
+				less = a.BusinessID < b.BusinessID
+			case "name":
+				less = strings.ToLower(a.Label) < strings.ToLower(b.Label)
+			case "prev":
+				less, handled = optCmp(a.HasPrev, a.PrevNet, b.HasPrev, b.PrevNet)
+			case "yoy":
+				less, handled = optCmp(a.HasYearAgo, a.YearAgoNet, b.HasYearAgo, b.YearAgoNet)
+			case "vsPrev":
+				ra, okA := relativeChange(a.CurrentNet, a.PrevNet)
+				rb, okB := relativeChange(b.CurrentNet, b.PrevNet)
+				less, handled = optCmp(a.HasPrev && okA, ra, b.HasPrev && okB, rb)
+			case "vsYoY":
+				ra, okA := relativeChange(a.CurrentNet, a.YearAgoNet)
+				rb, okB := relativeChange(b.CurrentNet, b.YearAgoNet)
+				less, handled = optCmp(a.HasYearAgo && okA, ra, b.HasYearAgo && okB, rb)
+			case "tx":
+				va, vb := 0.0, 0.0
+				if a.TxCount != nil {
+					va = *a.TxCount
+				}
+				if b.TxCount != nil {
+					vb = *b.TxCount
+				}
+				less, handled = optCmp(a.TxCount != nil, va, b.TxCount != nil, vb)
+			case "basket":
+				va, vb := 0.0, 0.0
+				if a.Basket != nil {
+					va = *a.Basket
+				}
+				if b.Basket != nil {
+					vb = *b.Basket
+				}
+				less, handled = optCmp(a.Basket != nil, va, b.Basket != nil, vb)
+			default:
+				less = a.CurrentNet < b.CurrentNet
 			}
-			if b.TxCount != nil {
-				vb = *b.TxCount
+			if handled {
+				return less
 			}
-			less, handled = optCmp(a.TxCount != nil, va, b.TxCount != nil, vb)
-		case "basket":
-			va, vb := 0.0, 0.0
-			if a.Basket != nil {
-				va = *a.Basket
+			if sortOrder.Descending {
+				return !less
 			}
-			if b.Basket != nil {
-				vb = *b.Basket
-			}
-			less, handled = optCmp(a.Basket != nil, va, b.Basket != nil, vb)
-		default:
-			less = a.CurrentNet < b.CurrentNet
-		}
-		if handled {
 			return less
-		}
-		if sortOrder.Descending {
-			return !less
-		}
-		return less
+		})
+		return rows
 	})
-	return rows
 }
 
 func (s *State) filteredSortedWeeklyRows(week analysiscore.SalesAnalysisWeek) []weeklySegmentRow {
@@ -345,6 +368,12 @@ func (s *State) filteredSortedWeeklyRows(week analysiscore.SalesAnalysisWeek) []
 }
 
 func (s *State) allFilteredSortedProductRows() []analysiscore.SalesAnalysisItem {
+	return derivedValue(s, "product-rows", func() []analysiscore.SalesAnalysisItem {
+		return s.allFilteredSortedProductRowsUncached()
+	})
+}
+
+func (s *State) allFilteredSortedProductRowsUncached() []analysiscore.SalesAnalysisItem {
 	periodKey := s.analysisItemPeriod
 	if periodKey == "" {
 		periodKey = "current"

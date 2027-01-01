@@ -26,6 +26,7 @@ const (
 	// consent form can be transparently re-issued instead of dead-ending.
 	relayConsentGrace    = 30 * time.Minute
 	relayMaxClients      = 512
+	relayMaxDeleted      = 4096
 	relayMaxConsents     = 512
 	relayMaxCodes        = 1024
 	relayMaxAccess       = 4096
@@ -42,6 +43,7 @@ type relayOAuth struct {
 	now       func() time.Time
 	stateFile string
 	clients   map[string]*relayClient
+	deleted   map[string]time.Time // admin-deleted client ids, never re-adopted
 	consents  map[string]*relayConsent
 	codes     map[string]*relayCode
 	access    map[string]*relayGrant
@@ -97,6 +99,7 @@ func newRelayOAuth(stateFile string) *relayOAuth {
 		now:       time.Now,
 		stateFile: strings.TrimSpace(stateFile),
 		clients:   make(map[string]*relayClient),
+		deleted:   make(map[string]time.Time),
 		consents:  make(map[string]*relayConsent),
 		codes:     make(map[string]*relayCode),
 		access:    make(map[string]*relayGrant),
@@ -360,9 +363,7 @@ func (r *Relay) handleRegister(w http.ResponseWriter, req *http.Request) {
 	if name == "" {
 		name = "MCP client"
 	}
-	if len(name) > 120 {
-		name = name[:120]
-	}
+	name = truncateRunes(name, 120)
 	clientID, err := relayRandomSecret(18)
 	if err != nil {
 		writeRelayOAuthError(w, http.StatusInternalServerError, "server_error", "cannot allocate client")
@@ -458,7 +459,6 @@ var relayConsentPage = template.Must(template.New("relay-consent").Parse(`<!doct
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-{{if not .Online}}<meta http-equiv="refresh" content="5">{{end}}
 <title>RTA MCP Relay — 輸入配對碼 / Authorize</title>
 <style>
 body{font-family:system-ui,-apple-system,"Segoe UI","Microsoft JhengHei",sans-serif;background:#f4f6f8;color:#16232a;margin:0;padding:32px 16px}
@@ -493,7 +493,7 @@ button.primary{background:#087f78;border-color:#087f78;color:#fff}
 {{if .Online}}
 <p class="status">目前有 {{.Online}} 個本機 Session 上線中。請輸入要連線的那台電腦上顯示的配對碼。</p>
 {{else}}
-<div class="empty">目前沒有已連線的 session。請先在本機啟動 MCP Relay（rta-tunnel 或桌面 App 的 Relay 頁面），此頁會自動重新整理。<br>No session is connected yet. Start the connector on your machine (rta-tunnel or the desktop app's Relay page); this page refreshes automatically.</div>
+<div class="empty">目前沒有已連線的 session。請先在本機啟動 MCP Relay（rta-tunnel 或桌面 App 的 Relay 頁面），連線後直接在下方輸入配對碼即可，不需要重新整理此頁。<br>No session is connected yet. Start the connector on your machine (rta-tunnel or the desktop app's Relay page); then enter its pairing code below. There is no need to reload this page.</div>
 {{end}}
 <form method="post" action="/authorize">
 <input type="hidden" name="request_id" value="{{.RequestID}}">
