@@ -1,14 +1,18 @@
 // Package mcptunnel implements a public MCP tunnel: a relay server reachable
-// through a CDN/TLS forwards HTTP requests (MCP Streamable HTTP and the OAuth
-// endpoints of the local MCP server) over a single outbound WebSocket
+// through a CDN/TLS forwards HTTP requests over a single outbound WebSocket
 // connection to a connector running next to the local MCP server.
 //
-// The public side addresses each connector through its own host name
-// (<tunnel-id>.<tunnel-domain>), so MCP OAuth metadata and the consent form's
-// root-relative paths resolve to the public origin without prefix rewriting.
+// In shared mode every connector is published at the same public MCP URL
+// (https://<relay-host>/mcp). The relay runs the OAuth 2.1 authorization
+// server for that URL: on the login/consent page the user chooses which
+// connected session to authorize by entering that session's pairing code, and
+// access tokens issued afterwards route MCP requests to the chosen connector.
+// A legacy host-per-tunnel mode (<tunnel-id>.<tunnel-domain>) is still
+// available for relays configured with only a tunnel domain.
 package mcptunnel
 
 import (
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -23,6 +27,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
 )
 
 const (
@@ -122,6 +127,78 @@ func GenerateTunnelCredentials() (id, secret string, err error) {
 // hashSecret derives the stored verifier for a connector secret.
 func hashSecret(secret string) [32]byte {
 	return sha256.Sum256([]byte(secret))
+}
+
+// sessionCodeAlphabet omits characters that are easy to confuse when typed
+// from another screen (I, O, 0, 1).
+const sessionCodeAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+
+// SessionCodeFor derives the 8-character pairing code (shown as XXXX-XXXX) for
+// a tunnel from its credentials. The connector presents it when it connects;
+// the relay's OAuth login page asks for it, so only someone who can read the
+// code on the local machine can authorize that session.
+func SessionCodeFor(tunnelID, secret string) string {
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte("rta-session-code:" + tunnelID))
+	sum := mac.Sum(nil)
+	var b strings.Builder
+	for i := 0; i < 8; i++ {
+		b.WriteByte(sessionCodeAlphabet[int(sum[i])%len(sessionCodeAlphabet)])
+	}
+	raw := b.String()
+	return raw[:4] + "-" + raw[4:]
+}
+
+// NormalizeSessionCode canonicalizes a connector- or user-supplied session
+// code ("abcd efgh" -> "ABCD-EFGH") and returns "" when it is not a valid code.
+func NormalizeSessionCode(raw string) string {
+	raw = strings.ToUpper(strings.TrimSpace(raw))
+	var b strings.Builder
+	for _, r := range raw {
+		if r == '-' || unicode.IsSpace(r) {
+			continue
+		}
+		if !strings.ContainsRune(sessionCodeAlphabet, r) {
+			return ""
+		}
+		b.WriteRune(r)
+	}
+	if b.Len() != 8 {
+		return ""
+	}
+	digits := b.String()
+	return digits[:4] + "-" + digits[4:]
+}
+
+func sessionCodeHash(normalized string) [32]byte {
+	return sha256.Sum256([]byte(normalized))
+}
+
+// sanitizeSessionName trims a display label for the relay's session picker to
+// printable single-spaced text of at most 64 characters.
+func sanitizeSessionName(raw string) string {
+	var b strings.Builder
+	lastSpace := false
+	count := 0
+	for _, r := range strings.TrimSpace(raw) {
+		if unicode.IsControl(r) || unicode.IsSpace(r) {
+			r = ' '
+		}
+		if r == ' ' {
+			if lastSpace || b.Len() == 0 {
+				continue
+			}
+			lastSpace = true
+		} else {
+			lastSpace = false
+		}
+		if count >= 64 {
+			break
+		}
+		b.WriteRune(r)
+		count++
+	}
+	return strings.TrimSpace(b.String())
 }
 
 func secretMatches(hash [32]byte, secret string) bool {

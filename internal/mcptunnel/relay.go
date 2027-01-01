@@ -21,8 +21,20 @@ import (
 
 // RelayConfig configures the public tunnel relay.
 type RelayConfig struct {
-	// TunnelDomain is the public DNS suffix tunnels are served under, e.g.
-	// "mcp.rtasales.com" serves tunnel "abc" at https://abc.mcp.rtasales.com/.
+	// PublicHost is the host[:port] of the shared relay host that publishes
+	// every tunnel at one common MCP URL, https://<PublicHost>/mcp. The relay
+	// runs the OAuth 2.1 authorization server for that URL: when a client
+	// signs in, the user picks which connected session to authorize (each
+	// connector presents a pairing code), and requests carrying the issued
+	// bearer token are forwarded to that session. The connector's ready frame
+	// reports https://<PublicHost> as its public base URL (clients append
+	// /mcp). When empty and TunnelDomain is also empty, the host from the
+	// connector handshake is used.
+	PublicHost string
+	// TunnelDomain is the legacy public DNS suffix for host-per-tunnel URLs
+	// (<id>.<TunnelDomain>, e.g. "mcp.example.com" serves tunnel "abc" at
+	// https://abc.mcp.example.com/). Optional; ignored for public URLs when
+	// PublicHost is set.
 	TunnelDomain string
 	// PublicScheme is used in the connector's public URL and forwarded
 	// X-Forwarded-Proto when the request does not arrive over TLS or through
@@ -38,6 +50,9 @@ type RelayConfig struct {
 	MaxTunnels int
 	// MaxInflight caps concurrent forwarded requests per tunnel.
 	MaxInflight int
+	// StateFile optionally persists OAuth dynamic clients and issued tokens so
+	// they survive relay restarts. Empty keeps all state in memory.
+	StateFile string
 	// Logger receives connection diagnostics; nil discards them.
 	Logger *log.Logger
 }
@@ -47,6 +62,7 @@ type Relay struct {
 	cfg      RelayConfig
 	tunnels  map[string]*tunnel
 	attempts map[string]*attemptBucket
+	oauth    *relayOAuth
 
 	mu        sync.Mutex
 	closed    bool
@@ -58,6 +74,8 @@ type Relay struct {
 type tunnel struct {
 	id         string
 	secretHash [32]byte
+	codeHash   [32]byte
+	name       string
 	mu         sync.Mutex
 	active     *tunnelConn
 	lastSeen   time.Time
@@ -91,6 +109,7 @@ func NewRelay(cfg RelayConfig) *Relay {
 		cfg.PublicScheme = "https"
 	}
 	cfg.TunnelDomain = strings.ToLower(strings.TrimSpace(cfg.TunnelDomain))
+	cfg.PublicHost = strings.ToLower(strings.TrimSpace(cfg.PublicHost))
 	logger := cfg.Logger
 	if logger == nil {
 		logger = log.New(io.Discard, "", 0)
@@ -101,25 +120,88 @@ func NewRelay(cfg RelayConfig) *Relay {
 		cfg:      cfg,
 		tunnels:  make(map[string]*tunnel),
 		attempts: make(map[string]*attemptBucket),
+		oauth:    newRelayOAuth(cfg.StateFile),
 		ctx:      ctx,
 		cancel:   cancel,
 	}
 }
 
-// Handler returns the relay HTTP handler: relay control endpoints on the
-// tunnel domain itself and tunneled requests on <id>.<tunnel-domain> hosts.
+// sharedMode reports whether tunnels are published at the shared
+// <public-origin>/mcp endpoint with the relay's OAuth session picker instead of
+// legacy host-per-tunnel URLs.
+func (r *Relay) sharedMode() bool {
+	return r.cfg.PublicHost != "" || r.cfg.TunnelDomain == ""
+}
+
+// Handler returns the relay HTTP handler: relay control endpoints, the shared
+// MCP endpoint and its OAuth 2.1 endpoints (OAuth flow, token, metadata) when
+// in shared mode, and legacy per-tunnel requests on <id>.<tunnel-domain> hosts
+// when TunnelDomain is configured.
 func (r *Relay) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", r.handleHealth)
 	mux.HandleFunc("GET /api/tunnels/{id}/connect", r.handleConnect)
 	r.startOnce.Do(func() { go r.reapLoop() })
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		if _, ok := r.tunnelIDForHost(req.Host); ok {
-			r.serveTunnel(w, req)
+		if id, ok := r.tunnelIDForHost(req.Host); ok {
+			r.serveTunnel(w, req, id, req.URL.Path, "")
+			return
+		}
+		if r.sharedMode() && r.handleShared(w, req) {
 			return
 		}
 		mux.ServeHTTP(w, req)
 	})
+}
+
+// handleShared serves the shared-host endpoints: one public /mcp endpoint
+// authenticated by relay-issued OAuth tokens plus the OAuth 2.1 authorization
+// server that binds each token to the session chosen at login time.
+func (r *Relay) handleShared(w http.ResponseWriter, req *http.Request) bool {
+	path := req.URL.Path
+	switch path {
+	case "/":
+		r.handleLanding(w, req)
+		return true
+	case "/mcp":
+		r.handleRelayMCP(w, req)
+		return true
+	case "/register":
+		if req.Method != http.MethodPost {
+			relayMethodNotAllowed(w)
+			return true
+		}
+		r.handleRegister(w, req)
+		return true
+	case "/authorize":
+		switch req.Method {
+		case http.MethodGet:
+			r.handleAuthorizeGet(w, req)
+		case http.MethodPost:
+			r.handleAuthorizePost(w, req)
+		default:
+			relayMethodNotAllowed(w)
+		}
+		return true
+	case "/token":
+		if req.Method != http.MethodPost {
+			relayMethodNotAllowed(w)
+			return true
+		}
+		r.handleToken(w, req)
+		return true
+	case "/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp":
+		r.handleProtectedResourceMetadata(w, req)
+		return true
+	case "/.well-known/oauth-authorization-server", "/.well-known/openid-configuration":
+		r.handleAuthServerMetadata(w, req)
+		return true
+	}
+	if strings.HasPrefix(path, "/.well-known/") || strings.HasPrefix(path, "/s/") {
+		writeRelayError(w, http.StatusNotFound, "not_found", "Not found")
+		return true
+	}
+	return false
 }
 
 // Close terminates all tunnel connections and stops background work.
@@ -192,7 +274,29 @@ func (r *Relay) tunnelIDForHost(host string) (string, bool) {
 	return id, true
 }
 
-func (r *Relay) publicOrigin(id string) string {
+// publicOrigin returns the public origin visitors use to reach the relay on
+// the shared host (scheme://host[:port]).
+func (r *Relay) publicOrigin(req *http.Request) string {
+	scheme := r.cfg.PublicScheme
+	if req != nil {
+		scheme = RequestScheme(req, r.cfg.TrustedProxies, r.cfg.PublicScheme)
+	}
+	host := r.cfg.PublicHost
+	if host == "" && req != nil {
+		host = strings.ToLower(strings.TrimSpace(req.Host))
+	}
+	if host == "" {
+		host = "localhost"
+	}
+	return scheme + "://" + host
+}
+
+// publicBaseURL returns the public base URL of tunnel id as reported in the
+// ready frame. Callers append their MCP path (typically "/mcp").
+func (r *Relay) publicBaseURL(id string, req *http.Request) string {
+	if r.sharedMode() {
+		return r.publicOrigin(req)
+	}
 	return r.cfg.PublicScheme + "://" + id + "." + r.cfg.TunnelDomain
 }
 
@@ -221,6 +325,15 @@ func (r *Relay) handleConnect(w http.ResponseWriter, req *http.Request) {
 		writeRelayError(w, http.StatusTooManyRequests, "rate_limited", "Too many tunnel connection attempts")
 		return
 	}
+	sessionCode := NormalizeSessionCode(req.Header.Get("X-Session-Code"))
+	if r.sharedMode() && sessionCode == "" {
+		writeRelayError(w, http.StatusBadRequest, "session_code_required", "Connector must present a valid X-Session-Code (XXXX-XXXX)")
+		return
+	}
+	sessionName := sanitizeSessionName(req.Header.Get("X-Session-Name"))
+	if sessionName == "" {
+		sessionName = "RTA MCP session"
+	}
 
 	r.mu.Lock()
 	if r.closed {
@@ -245,7 +358,10 @@ func (r *Relay) handleConnect(w http.ResponseWriter, req *http.Request) {
 			writeRelayError(w, http.StatusServiceUnavailable, "tunnel_capacity", "Relay tunnel capacity reached")
 			return
 		}
-		t = &tunnel{id: id, secretHash: hashSecret(secret), lastSeen: time.Now()}
+		t = &tunnel{id: id, secretHash: hashSecret(secret), name: sessionName, lastSeen: time.Now()}
+		if sessionCode != "" {
+			t.codeHash = sessionCodeHash(sessionCode)
+		}
 		r.tunnels[id] = t
 		created = true
 	}
@@ -270,6 +386,12 @@ func (r *Relay) handleConnect(w http.ResponseWriter, req *http.Request) {
 		}
 		return
 	}
+	if sessionCode != "" {
+		t.codeHash = sessionCodeHash(sessionCode)
+	}
+	if sessionName != "" {
+		t.name = sessionName
+	}
 	old := t.active
 	t.active = tc
 	t.lastSeen = time.Now()
@@ -281,7 +403,7 @@ func (r *Relay) handleConnect(w http.ResponseWriter, req *http.Request) {
 	if err := tc.writeFrame(r.ctx, frame{
 		Type:      frameReady,
 		TunnelID:  id,
-		PublicURL: r.publicOrigin(id),
+		PublicURL: r.publicBaseURL(id, req),
 	}); err != nil {
 		tc.shutdown(websocket.StatusInternalError, "cannot send ready frame")
 		r.detach(t, tc)
@@ -463,17 +585,18 @@ func (tc *tunnelConn) shutdown(code websocket.StatusCode, reason string) {
 	}
 }
 
-func (r *Relay) serveTunnel(w http.ResponseWriter, req *http.Request) {
-	id, ok := r.tunnelIDForHost(req.Host)
-	if !ok {
-		writeRelayError(w, http.StatusNotFound, "tunnel_not_found", "Unknown tunnel host")
-		return
+func (r *Relay) serveTunnel(w http.ResponseWriter, req *http.Request, id, forwardPath, prefix string) {
+	if forwardPath == "" {
+		forwardPath = "/"
+	}
+	if !strings.HasPrefix(forwardPath, "/") {
+		forwardPath = "/" + forwardPath
 	}
 	r.mu.Lock()
 	t := r.tunnels[id]
 	r.mu.Unlock()
 	if t == nil {
-		writeRelayError(w, http.StatusNotFound, "tunnel_not_found", "Unknown tunnel host")
+		writeRelayError(w, http.StatusNotFound, "tunnel_not_found", "Unknown tunnel")
 		return
 	}
 	t.mu.Lock()
@@ -521,16 +644,21 @@ func (r *Relay) serveTunnel(w http.ResponseWriter, req *http.Request) {
 	}()
 
 	scheme := RequestScheme(req, r.cfg.TrustedProxies, r.cfg.PublicScheme)
+	headers := stripHopByHop(req.Header)
+	headers.Del("X-Forwarded-Prefix")
+	if prefix != "" {
+		headers.Set("X-Forwarded-Prefix", prefix)
+	}
 	requestFrame := frame{
 		Type:       frameRequest,
 		ID:         requestID,
 		Method:     req.Method,
-		Path:       req.URL.Path,
+		Path:       forwardPath,
 		RawQuery:   req.URL.RawQuery,
 		Host:       req.Host,
 		Scheme:     scheme,
 		RemoteAddr: ClientIP(req, r.cfg.TrustedProxies),
-		Headers:    stripHopByHop(req.Header),
+		Headers:    headers,
 		Body:       body,
 	}
 	if err := tc.writeFrame(r.ctx, requestFrame); err != nil {

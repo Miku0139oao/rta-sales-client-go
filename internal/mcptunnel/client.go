@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -18,19 +19,36 @@ import (
 	"github.com/coder/websocket"
 )
 
+// ErrConnectKeyRejected wraps connector 403 responses from the relay, which
+// happen when the relay requires a different (or missing) X-Relay-Key or when
+// the tunnel credentials no longer match a registered tunnel.
+var ErrConnectKeyRejected = errors.New("relay rejected the connector (403 Forbidden): connect key missing/invalid or tunnel credentials do not match")
+
 // ClientConfig configures the local connector that exposes a local MCP HTTP
 // server through a public relay.
 type ClientConfig struct {
 	// RelayURL is the relay origin, e.g. https://mcp.example.com (or wss://).
 	RelayURL string
 	// TunnelID and Secret are the connector credentials; see
-	// GenerateTunnelCredentials. The public URL is https://<id>.<tunnel-domain>.
+	// GenerateTunnelCredentials. In shared-relay mode the public MCP URL is
+	// the relay origin + "/mcp" for every connector, and the user selects this
+	// session on the relay's OAuth login page with its pairing code.
 	TunnelID string
 	Secret   string
+	// SessionCode is the pairing code shown on the relay login page; empty
+	// derives SessionCodeFor(TunnelID, Secret).
+	SessionCode string
+	// SessionName is the label shown in the relay's session picker; empty uses
+	// the local host name.
+	SessionName string
 	// ConnectKey is presented as X-Relay-Key when the relay requires one.
 	ConnectKey string
 	// Upstream is the local MCP HTTP origin, e.g. http://127.0.0.1:8788.
 	Upstream string
+	// UpstreamToken is an optional static bearer token of the local MCP server
+	// (rta-mcp --auth-token). When empty, the connector obtains a local OAuth
+	// token automatically on the first 401 from the local server.
+	UpstreamToken string
 	// HTTPClient optionally overrides the WebSocket dial client (TLS roots,
 	// test servers). Nil uses an HTTP client with default TLS settings.
 	HTTPClient *http.Client
@@ -80,6 +98,9 @@ func Run(ctx context.Context, cfg ClientConfig) error {
 	if !ValidSecret(cfg.Secret) {
 		return errors.New("invalid tunnel secret")
 	}
+	if strings.TrimSpace(cfg.SessionCode) != "" && NormalizeSessionCode(cfg.SessionCode) == "" {
+		return errors.New("invalid session code: expected XXXX-XXXX")
+	}
 	logger := cfg.Logger
 	if logger == nil {
 		logger = log.New(io.Discard, "", 0)
@@ -118,6 +139,20 @@ func runClientOnce(ctx context.Context, cfg ClientConfig, wsBase, upstream strin
 	if cfg.ConnectKey != "" {
 		header.Set("X-Relay-Key", cfg.ConnectKey)
 	}
+	sessionCode := NormalizeSessionCode(cfg.SessionCode)
+	if sessionCode == "" {
+		sessionCode = SessionCodeFor(cfg.TunnelID, cfg.Secret)
+	}
+	sessionName := sanitizeSessionName(cfg.SessionName)
+	if sessionName == "" {
+		if hostname, hostErr := os.Hostname(); hostErr == nil {
+			sessionName = sanitizeSessionName(hostname)
+		}
+	}
+	header.Set("X-Session-Code", sessionCode)
+	if sessionName != "" {
+		header.Set("X-Session-Name", sessionName)
+	}
 	header.Set("User-Agent", "rta-mcp-tunnel/1")
 
 	dialCtx, cancelDial := context.WithTimeout(ctx, connectReadyWait)
@@ -127,6 +162,9 @@ func runClientOnce(ctx context.Context, cfg ClientConfig, wsBase, upstream strin
 		status := ""
 		if resp != nil {
 			status = resp.Status
+		}
+		if resp != nil && resp.StatusCode == http.StatusForbidden {
+			return fmt.Errorf("%w (%s)", ErrConnectKeyRejected, status)
 		}
 		if status != "" {
 			return fmt.Errorf("connect relay: %w (%s)", err, status)
@@ -183,6 +221,10 @@ func runClientOnce(ctx context.Context, cfg ClientConfig, wsBase, upstream strin
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
+	}
+	local := &upstreamAuth{
+		upstreamToken: strings.TrimSpace(cfg.UpstreamToken),
+		auth:          newLocalAuth(upstream, client),
 	}
 
 	var pingWg sync.WaitGroup
@@ -254,7 +296,7 @@ func runClientOnce(ctx context.Context, cfg ClientConfig, wsBase, upstream strin
 					mu.Unlock()
 					cancel()
 				}()
-				serveUpstream(connCtx, reqCtx, upstream, f, client, send, logger)
+				serveUpstream(connCtx, reqCtx, upstream, f, client, local, send, logger)
 			}(f, reqCtx)
 		case frameCancel:
 			mu.Lock()
@@ -267,7 +309,14 @@ func runClientOnce(ctx context.Context, cfg ClientConfig, wsBase, upstream strin
 	}
 }
 
-func serveUpstream(connCtx, reqCtx context.Context, upstream string, f frame, client *http.Client, send func(frame) error, logger *log.Logger) {
+// upstreamAuth carries the local MCP credentials a relay-authenticated
+// request needs once the connector has consumed the relay's own token.
+type upstreamAuth struct {
+	upstreamToken string
+	auth          *localAuth
+}
+
+func serveUpstream(connCtx, reqCtx context.Context, upstream string, f frame, client *http.Client, local *upstreamAuth, send func(frame) error, logger *log.Logger) {
 	fail := func(message string) {
 		_ = send(frame{Type: frameError, ID: f.ID, Status: http.StatusBadGateway, Message: message})
 	}
@@ -283,49 +332,102 @@ func serveUpstream(connCtx, reqCtx context.Context, upstream string, f frame, cl
 	if f.RawQuery != "" {
 		target += "?" + f.RawQuery
 	}
-	var body io.Reader = http.NoBody
-	if len(f.Body) > 0 || (f.Method != http.MethodGet && f.Method != http.MethodHead && f.Method != http.MethodDelete) {
-		body = bytes.NewReader(f.Body)
-	}
-	req, err := http.NewRequestWithContext(reqCtx, f.Method, target, body)
-	if err != nil {
-		fail("invalid upstream request")
-		return
-	}
-	if f.Host != "" {
-		req.Host = f.Host
-	}
-	for key, values := range stripHopByHop(f.Headers) {
-		canonical := http.CanonicalHeaderKey(key)
-		switch canonical {
-		case "X-Forwarded-For", "X-Real-Ip", "X-Forwarded-Proto", "X-Forwarded-Host":
-			continue
-		}
-		for _, value := range values {
-			req.Header.Add(canonical, value)
-		}
-	}
+	gateway := strings.TrimSpace(f.Headers.Get("X-Rta-Relay-Session")) != ""
 	scheme := f.Scheme
 	if scheme != "http" && scheme != "https" {
 		scheme = "https"
 	}
-	req.Header.Set("X-Forwarded-Proto", scheme)
-	if f.Host != "" {
-		req.Header.Set("X-Forwarded-Host", f.Host)
+	// resource mirrors the OAuth resource identifier the local MCP server
+	// derives from the relayed request (public scheme, Host and endpoint
+	// path). The local server binds its tokens to it, so the connector's own
+	// local authorization requests must use the same value.
+	resource := ""
+	if gateway && f.Host != "" {
+		resource = scheme + "://" + f.Host
+		if path != "/" {
+			resource += path
+		}
 	}
-	if clientIP := hostWithoutPort(f.RemoteAddr); clientIP != "" {
-		req.Header.Set("X-Forwarded-For", clientIP)
-		req.Header.Set("X-Real-IP", clientIP)
+	buildRequest := func(bearer string) (*http.Request, error) {
+		var body io.Reader = http.NoBody
+		if len(f.Body) > 0 || (f.Method != http.MethodGet && f.Method != http.MethodHead && f.Method != http.MethodDelete) {
+			body = bytes.NewReader(f.Body)
+		}
+		req, err := http.NewRequestWithContext(reqCtx, f.Method, target, body)
+		if err != nil {
+			return nil, err
+		}
+		if f.Host != "" {
+			req.Host = f.Host
+		}
+		for key, values := range stripHopByHop(f.Headers) {
+			canonical := http.CanonicalHeaderKey(key)
+			switch canonical {
+			case "X-Forwarded-For", "X-Real-Ip", "X-Forwarded-Proto", "X-Forwarded-Host", "X-Rta-Relay-Session":
+				continue
+			case "Authorization":
+				if gateway {
+					continue
+				}
+			}
+			for _, value := range values {
+				req.Header.Add(canonical, value)
+			}
+		}
+		req.Header.Set("X-Forwarded-Proto", scheme)
+		if f.Host != "" {
+			req.Header.Set("X-Forwarded-Host", f.Host)
+		}
+		if clientIP := hostWithoutPort(f.RemoteAddr); clientIP != "" {
+			req.Header.Set("X-Forwarded-For", clientIP)
+			req.Header.Set("X-Real-IP", clientIP)
+		}
+		if bearer != "" {
+			req.Header.Set("Authorization", "Bearer "+bearer)
+		}
+		return req, nil
 	}
 
-	resp, err := client.Do(req)
-	if err != nil {
-		if reqCtx.Err() != nil || connCtx.Err() != nil {
+	bearer := ""
+	if gateway && local != nil {
+		if local.upstreamToken != "" {
+			bearer = local.upstreamToken
+		} else if local.auth != nil {
+			bearer = local.auth.cached(resource)
+		}
+	}
+	var resp *http.Response
+	for attempt := 0; attempt < 2; attempt++ {
+		req, err := buildRequest(bearer)
+		if err != nil {
+			fail("invalid upstream request")
 			return
 		}
-		logger.Printf("mcptunnel: request %s %s failed: %v", f.Method, path, err)
-		fail("upstream unavailable")
-		return
+		resp, err = client.Do(req)
+		if err != nil {
+			if reqCtx.Err() != nil || connCtx.Err() != nil {
+				return
+			}
+			logger.Printf("mcptunnel: request %s %s failed: %v", f.Method, path, err)
+			fail("upstream unavailable")
+			return
+		}
+		if attempt == 0 && gateway && local != nil && local.upstreamToken == "" && local.auth != nil && resp.StatusCode == http.StatusUnauthorized {
+			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 16<<10))
+			resp.Body.Close()
+			token, authErr := local.auth.bearer(reqCtx, bearer, resource)
+			if authErr != nil {
+				if reqCtx.Err() != nil || connCtx.Err() != nil {
+					return
+				}
+				logger.Printf("mcptunnel: local MCP authentication failed: %v", authErr)
+				fail("local MCP authentication failed")
+				return
+			}
+			bearer = token
+			continue
+		}
+		break
 	}
 	defer resp.Body.Close()
 	if err := send(frame{Type: frameResponse, ID: f.ID, Status: resp.StatusCode, Headers: stripHopByHop(resp.Header)}); err != nil {

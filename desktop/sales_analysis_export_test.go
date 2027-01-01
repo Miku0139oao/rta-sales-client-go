@@ -112,4 +112,11 @@ func TestWriteSalesAnalysisPDFRejectsUnsafeInput(t *testing.T) {
 			t.Fatalf("unsafe request was accepted: %#v", request)
 		}
 	}
+	rawPath, err := app.WriteSalesAnalysisPDFToPath(output, "RTA-raw.pdf", []byte("%PDF-1.7\nraw"))
+	if err != nil {
+		t.Fatalf("WriteSalesAnalysisPDFToPath: %v", err)
+	}
+	if got, _ := os.ReadFile(rawPath); string(got) != "%PDF-1.7\nraw" {
+		t.Fatalf("raw PDF bytes changed: %q", got)
+	}
 }

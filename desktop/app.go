@@ -53,6 +53,8 @@ type App struct {
 
 	contextMu               sync.RWMutex
 	ctx                     context.Context
+	productImageMu          sync.Mutex
+	productImageCache       map[string]productImageCacheEntry
 	profileMu               sync.Mutex
 	manCodeMu               sync.Mutex
 	operationMu             sync.Mutex

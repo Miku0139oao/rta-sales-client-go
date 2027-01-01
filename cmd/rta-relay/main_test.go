@@ -56,7 +56,19 @@ func TestParseFlagsValidation(t *testing.T) {
 		t.Errorf("trusted proxies = %d, want %d", len(proxies), len(mcptunnel.CloudflarePrefixStrings)+1)
 	}
 
+	pathMode, err := parseFlags([]string{"--public-host", "MCP.Rtasales.com"}, noEnv, io.Discard)
+	if err != nil {
+		t.Fatalf("public-host flags: %v", err)
+	}
+	if pathMode.PublicHost != "mcp.rtasales.com" || pathMode.TunnelDomain != "" {
+		t.Errorf("public-host normalization failed: %+v", pathMode)
+	}
+	if bare, err := parseFlags(nil, noEnv, io.Discard); err != nil || bare.PublicHost != "" {
+		t.Errorf("flags without tunnel-domain/public-host should be valid: %+v, %v", bare, err)
+	}
+
 	fromEnv, err := parseFlags(nil, envMap(map[string]string{
+		"RTA_RELAY_PUBLIC_HOST":   "mcp.example.com",
 		"RTA_RELAY_TUNNEL_DOMAIN": "mcp.example.com",
 		"RTA_RELAY_LISTEN":        "0.0.0.0:9443",
 		"RTA_RELAY_TLS_CERT":      "cert.pem",
@@ -69,7 +81,7 @@ func TestParseFlagsValidation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("env flags: %v", err)
 	}
-	if fromEnv.Listen != "0.0.0.0:9443" || fromEnv.TLSCert != "cert.pem" || fromEnv.ConnectKey != "connector-shared-key-123" || fromEnv.MaxTunnels != 12 || fromEnv.MaxInflight != 4 {
+	if fromEnv.Listen != "0.0.0.0:9443" || fromEnv.TLSCert != "cert.pem" || fromEnv.ConnectKey != "connector-shared-key-123" || fromEnv.MaxTunnels != 12 || fromEnv.MaxInflight != 4 || fromEnv.PublicHost != "mcp.example.com" {
 		t.Errorf("env values not applied: %+v", fromEnv)
 	}
 
@@ -82,8 +94,9 @@ func TestParseFlagsValidation(t *testing.T) {
 	}
 
 	invalid := [][]string{
-		{}, // missing tunnel domain
 		{"--tunnel-domain", "https://mcp.example.com"},            // not a domain
+		{"--public-host", "https://mcp.example.com"},              // not a bare host
+		{"--public-host", "mcp.example.com/path"},                 // path not allowed
 		{"--tunnel-domain", "mcp.example.com", "--tls-cert", "c"}, // cert without key
 		{"--tunnel-domain", "mcp.example.com", "--tls-key", "k"},  // key without cert
 		{"--tunnel-domain", "mcp.example.com", "--cdn", "akamai"}, // unknown cdn

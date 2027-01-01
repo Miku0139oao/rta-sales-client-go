@@ -18,6 +18,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"os"
 	"os/signal"
 	"strconv"
@@ -35,6 +36,7 @@ const (
 
 type options struct {
 	Listen         string
+	PublicHost     string
 	TunnelDomain   string
 	PublicScheme   string
 	TLSCert        string
@@ -44,6 +46,7 @@ type options struct {
 	ConnectKey     string
 	MaxTunnels     int
 	MaxInflight    int
+	StateFile      string
 	AllowPlainHTTP bool
 }
 
@@ -59,7 +62,8 @@ func parseFlags(args []string, getenv func(string) string, output io.Writer) (op
 	fs := flag.NewFlagSet("rta-relay", flag.ContinueOnError)
 	fs.SetOutput(output)
 	fs.StringVar(&opts.Listen, "listen", envOrDefault(getenv, "RTA_RELAY_LISTEN", defaultListen), "listen address for the relay (behind a CDN or TLS terminator, keep it on loopback)")
-	fs.StringVar(&opts.TunnelDomain, "tunnel-domain", envOrDefault(getenv, "RTA_RELAY_TUNNEL_DOMAIN", ""), "public DNS suffix for tunnels, e.g. mcp.example.com serves tunnel abc at https://abc.mcp.example.com/")
+	fs.StringVar(&opts.PublicHost, "public-host", envOrDefault(getenv, "RTA_RELAY_PUBLIC_HOST", ""), "shared public host[:port] serving every tunnel at https://<public-host>/mcp with an OAuth session picker (e.g. mcp.rtasales.com; when empty the connector handshake Host is used)")
+	fs.StringVar(&opts.TunnelDomain, "tunnel-domain", envOrDefault(getenv, "RTA_RELAY_TUNNEL_DOMAIN", ""), "legacy host-per-tunnel DNS suffix, e.g. mcp.example.com serves tunnel abc at https://abc.mcp.example.com/ (optional; ignored when --public-host is set)")
 	fs.StringVar(&opts.PublicScheme, "public-scheme", envOrDefault(getenv, "RTA_RELAY_PUBLIC_SCHEME", ""), "scheme used in public tunnel URLs and X-Forwarded-Proto (https or http; default https)")
 	fs.StringVar(&opts.TLSCert, "tls-cert", envOrDefault(getenv, "RTA_RELAY_TLS_CERT", ""), "PEM certificate chain for serving HTTPS/WSS directly")
 	fs.StringVar(&opts.TLSKey, "tls-key", envOrDefault(getenv, "RTA_RELAY_TLS_KEY", ""), "PEM private key for --tls-cert")
@@ -68,6 +72,7 @@ func parseFlags(args []string, getenv func(string) string, output io.Writer) (op
 	fs.StringVar(&opts.ConnectKey, "connect-key", envOrDefault(getenv, "RTA_RELAY_CONNECT_KEY", ""), "shared key connectors must send as X-Relay-Key (optional; 16+ characters)")
 	fs.IntVar(&opts.MaxTunnels, "max-tunnels", envInt(getenv, "RTA_RELAY_MAX_TUNNELS", mcptunnel.DefaultMaxTunnels), "maximum registered tunnels")
 	fs.IntVar(&opts.MaxInflight, "max-inflight", envInt(getenv, "RTA_RELAY_MAX_INFLIGHT", mcptunnel.DefaultMaxInflight), "maximum concurrent forwarded requests per tunnel")
+	fs.StringVar(&opts.StateFile, "state-file", envOrDefault(getenv, "RTA_RELAY_STATE_FILE", ""), "file to persist OAuth dynamic clients and tokens across restarts (optional; in-memory when empty)")
 	fs.BoolVar(&opts.AllowPlainHTTP, "allow-plain-http", envBool(getenv, "RTA_RELAY_ALLOW_PLAIN_HTTP", false), "allow serving plain HTTP on a non-loopback address (not recommended; without TLS or a CDN, client secrets cross the network in clear text)")
 	if err := fs.Parse(args); err != nil {
 		return options{}, err
@@ -114,11 +119,12 @@ func (o options) validate() (options, error) {
 	if _, _, err := net.SplitHostPort(o.Listen); err != nil {
 		return options{}, fmt.Errorf("invalid --listen %q: %w", o.Listen, err)
 	}
-	o.TunnelDomain = strings.ToLower(strings.TrimSpace(o.TunnelDomain))
-	if o.TunnelDomain == "" {
-		return options{}, errors.New("--tunnel-domain is required (e.g. mcp.example.com)")
+	o.PublicHost = strings.ToLower(strings.TrimSpace(o.PublicHost))
+	if o.PublicHost != "" && !validPublicHost(o.PublicHost) {
+		return options{}, fmt.Errorf("invalid --public-host %q: use a host[:port] such as mcp.example.com", o.PublicHost)
 	}
-	if !mcptunnel.ValidateTunnelDomain(o.TunnelDomain) {
+	o.TunnelDomain = strings.ToLower(strings.TrimSpace(o.TunnelDomain))
+	if o.TunnelDomain != "" && !mcptunnel.ValidateTunnelDomain(o.TunnelDomain) {
 		return options{}, fmt.Errorf("invalid --tunnel-domain %q: use a lowercase DNS name such as mcp.example.com", o.TunnelDomain)
 	}
 	o.TLSCert = strings.TrimSpace(o.TLSCert)
@@ -166,6 +172,14 @@ func (o options) validate() (options, error) {
 		return options{}, fmt.Errorf("refusing to serve plain HTTP on non-loopback address %q: provide --tls-cert/--tls-key, bind loopback behind a CDN/TLS proxy, or pass --allow-plain-http", host)
 	}
 	return o, nil
+}
+
+func validPublicHost(raw string) bool {
+	if raw == "" || len(raw) > 253 || strings.ContainsAny(raw, "/\\?#@ \t\r\n") {
+		return false
+	}
+	u, err := url.Parse("https://" + raw)
+	return err == nil && u.Host == raw && u.Hostname() != "" && u.Path == "" && u.User == nil
 }
 
 func isLoopbackListenHost(host string) bool {
@@ -257,12 +271,14 @@ func newRelayServer(opts options, logger *log.Logger) (*http.Server, *mcptunnel.
 		return nil, nil, fmt.Errorf("--trusted-proxies: %w", err)
 	}
 	relay := mcptunnel.NewRelay(mcptunnel.RelayConfig{
+		PublicHost:     opts.PublicHost,
 		TunnelDomain:   opts.TunnelDomain,
 		PublicScheme:   opts.PublicScheme,
 		ConnectKey:     opts.ConnectKey,
 		TrustedProxies: proxies,
 		MaxTunnels:     opts.MaxTunnels,
 		MaxInflight:    opts.MaxInflight,
+		StateFile:      opts.StateFile,
 		Logger:         logger,
 	})
 	server := &http.Server{

@@ -53,7 +53,7 @@ func chartTip(c *ui.Context, p *palette, bounds ui.Rect, x, y float32, text stri
 			ClipY().
 			Transition(tipFit).
 			Children(func() {
-				ui.Text(c, text).FontSize(tipFontSize).FontWeight(500).TextColor(p.pageTop).NoWrap().ContentTransition(tipDigits)
+				ui.Text(c, text).FontSize(tipFontSize).FontWeight(500).TextColor(p.pageTop).NoWrap().FontFeatures("tnum").ContentTransition(tipDigits)
 			})
 	}).IgnoreInput(true).Transition(markMotion)
 }
@@ -90,7 +90,7 @@ func periodBarChart(c *ui.Context, p *palette, label string, labels []string, va
 		if side == chart.Left {
 			txt = formatCompactMoney(tick.Value)
 		}
-		ui.Text(c, txt).FontSize(12.5).TextColor(p.muted).NoWrap()
+		ui.Text(c, txt).FontSize(12.5).TextColor(p.muted).NoWrap().FontFeatures("tnum")
 	}
 
 	chart.Plot(c, chart.Axes{Left: ticks, Bottom: x.Ticks(), Label: axisLabel}, func(area ui.Element) {
@@ -153,7 +153,8 @@ func periodBarChart(c *ui.Context, p *palette, label string, labels []string, va
 						FontWeight(600).
 						TextColor(valColor).
 						Margin(0, 0, 5, 0).
-						NoWrap()
+						NoWrap().
+						FontFeatures("tnum")
 				}).IgnoreInput(true)
 			}
 		}
@@ -208,7 +209,7 @@ func weeklyCompareChart(c *ui.Context, p *palette, label, twLabel, lwLabel strin
 		if side == chart.Left {
 			txt = formatCompactMoney(tick.Value)
 		}
-		ui.Text(c, txt).FontSize(12.5).TextColor(p.muted).NoWrap()
+		ui.Text(c, txt).FontSize(12.5).TextColor(p.muted).NoWrap().FontFeatures("tnum")
 	}
 
 	ui.Column(c).FillWidth().Gap(12).Children(func() {
@@ -338,7 +339,7 @@ func categoryDonutChart(c *ui.Context, p *palette, label, centerCaption, othersL
 			rows[i].Background(p.hover.Alpha(lit[i])).Children(func() {
 				ui.Box(c).Size(10, 10).Radius(5).Shrink(0).Background(sliceColor(i).Mix(p.card, donutFade*(dim-lit[i])))
 				ui.Text(c, it.name).FontSize(13).TextColor(p.ink.Mix(p.muted, 0.5*(dim-lit[i]))).Grow(1).MinWidth(0).SingleLine()
-				ui.Text(c, fmt.Sprintf("%.1f%%", it.share)).FontSize(13).FontWeight(600).TextColor(p.body.Mix(p.ink, lit[i])).NoWrap()
+				ui.Text(c, fmt.Sprintf("%.1f%%", it.share)).FontSize(13).FontWeight(600).TextColor(p.body.Mix(p.ink, lit[i])).NoWrap().FontFeatures("tnum")
 			})
 		}
 
@@ -352,7 +353,7 @@ func categoryDonutChart(c *ui.Context, p *palette, label, centerCaption, othersL
 			}
 		}).Children(func() {
 			ui.Box(c).ClipY().Children(func() {
-				ui.Text(c, formatCompactMoney(total)).FontSize(20).Bold().TextColor(p.ink).ContentTransition(rollDigits)
+				ui.Text(c, formatCompactMoney(total)).FontSize(20).Bold().TextColor(p.ink).FontFeatures("tnum").ContentTransition(rollDigits)
 			})
 			ui.Text(c, centerCaption).FontSize(12.5).TextColor(p.muted).Margin(2, 0, 0, 0)
 			if active >= 0 && active < len(items) {

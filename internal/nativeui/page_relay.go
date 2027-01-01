@@ -15,226 +15,313 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-func (s *State) renderRelayPage(c *ui.Context, p *palette) {
-	running, listen, _, lastErr := s.relayStatus()
-	check := s.remoteRelayCheckStatus()
+// renderMCPRelaySection renders the multi-session MCP Relay tunnel controls
+// inside Settings > MCP & Relay.
+func (s *State) renderMCPRelaySection(c *ui.Context, p *palette) {
 	mcp := s.mcpRelayStatus()
 
-	ui.Scroll(c).Fill().Padding(24, 28, 32, 28).Children(func() {
-		ui.Column(c).MaxWidth(900).FillWidth().Gap(18).Children(func() {
-			// Live status KPIs
-			mcpLabel := s.tr("已停止", "Stopped")
-			mcpSub := s.tr("尚未連線至 Relay Server", "Not connected to a Relay Server")
-			mcpBadge := ""
-			mcpTone := p.info
-			if mcp.Running {
-				mcpLabel = s.tr("連線中…", "Connecting…")
-				mcpSub = s.mcpRelayURLInput
-				mcpTone = p.info
+	statusLabel := s.tr("未啟動", "Stopped")
+	statusDot, statusInk := p.muted.Alpha(0.55), p.muted
+	if mcp.Connected {
+		if len(mcp.Sessions) > 1 {
+			connected := 0
+			for _, sess := range mcp.Sessions {
+				if sess.Connected {
+					connected++
+				}
 			}
-			if mcp.Connected {
-				mcpLabel = s.tr("已連線", "Connected")
-				mcpBadge = "LIVE"
-				mcpTone = p.good
-			}
-			tunnelID := mcp.TunnelID
-			if tunnelID == "" {
-				tunnelID = "—"
-			}
-			statusLabel := s.tr("已停止", "Stopped")
-			statusSub := s.tr("尚未監聽連接埠", "Not listening")
-			statusBadge := ""
-			statusTone := p.good
-			if running {
-				statusLabel = s.tr("運作中", "Running")
-				statusSub = "http://" + listen
-				statusBadge = s.tr("執行中", "LIVE")
-			}
-			ui.Row(c).FillWidth().Gap(16).AlignItems(ui.Stretch).Wrap().Children(func() {
-				kpiMetricCard(c, p, iconShield, s.tr("MCP Relay 狀態", "MCP Relay"), mcpLabel, mcpSub, mcpBadge, mcpTone, nil)
-				kpiMetricCard(c, p, iconActivity, s.tr("MCP 通道 ID", "MCP Tunnel ID"), tunnelID, s.tr("公開 URL 見下方", "Public URL below"), "", p.info, nil)
-				kpiMetricCard(c, p, iconServer, s.tr("本機 RTA Relay", "Local RTA Relay"), statusLabel, statusSub, statusBadge, statusTone, nil)
-			})
+			statusLabel = fmt.Sprintf(s.tr("已連線 %d/%d", "%d/%d connected"), connected, len(mcp.Sessions))
+		} else {
+			statusLabel = s.tr("已連線", "Connected")
+		}
+		statusDot, statusInk = p.good.dot, p.good.ink
+	} else if mcp.Running {
+		statusLabel = s.tr("連線中…", "Connecting…")
+		statusDot, statusInk = p.info.dot, p.info.ink
+	}
 
-			// MCP Relay (public tunnel exposing the local MCP server)
-			surfaceCard(c, p).FillWidth().Padding(20, 24, 20, 24).Gap(14).Children(func() {
-				cardHeader(c, p,
-					s.tr("MCP Relay（本機 MCP 對外通道）", "MCP Relay (Public Tunnel for Local MCP)"),
-					s.tr("透過 WebSocket 將本機 MCP 發佈為公開 HTTPS 網址，讓 Copilot Studio、ChatGPT、Claude 等雲端 AI 直接加入，無需開埠。", "Publishes the local MCP server over an outbound WebSocket as a public HTTPS URL for Copilot Studio, ChatGPT and Claude — no port forwarding needed."),
-					func() {
-						if mcp.Connected {
-							statusPill(c, p.good, s.tr("已連線", "Connected"))
-						} else if mcp.Running {
-							statusPill(c, p.info, s.tr("連線中…", "Connecting…"))
-						} else {
-							statusPill(c, tone{p.field, p.muted, p.muted}, s.tr("未啟動", "Off"))
-						}
-					},
-				)
-				ui.Box(c).FillWidth().Height(1).Background(p.line)
-
-				formRow(c, p, s.tr("Relay Server URL", "Relay Server URL"), 150, func() {
-					ui.TextInput(c.Key("mcp-relay-url"), &s.mcpRelayURLInput).Placeholder("https://mcp.rtasales.com").Grow(1).Disabled(mcp.Running)
-				})
-				formRow(c, p, s.tr("Connect Key（選填）", "Connect Key (optional)"), 150, func() {
-					ui.TextInput(c.Key("mcp-relay-key"), &s.mcpRelayKeyInput).Placeholder(s.tr("Relay 設定 --connect-key 時填寫", "Required only when the Relay sets --connect-key")).Grow(1).Disabled(mcp.Running)
-				})
-
-				ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, fmt.Sprintf("%s %s", s.tr("本機 MCP 上游：", "Local MCP upstream:"), strings.TrimSpace(s.settings.MCPHTTPAddr))).FontSize(12.5).TextColor(p.muted).SingleLine()
-					ui.Spacer(c)
+	surfaceCard(c, p).FillWidth().Padding(18, 22, 18, 22).Gap(14).Children(func() {
+		sectionHeader(c, p,
+			s.tr("MCP 對外通道（Relay）", "MCP Public Tunnel (Relay)"),
+			s.tr("開啟後會產生公開網址，讓 Copilot Studio、ChatGPT 或 Claude 連到這台電腦。可同時綁定多個 Session，各自有獨立的配對碼。", "Creates a public URL so Copilot Studio, ChatGPT, or Claude can reach this computer. Bind multiple sessions at once, each with its own pairing code."),
+			func() {
+				ui.Row(c).Gap(12).AlignItems(ui.Center).Shrink(0).Children(func() {
+					inlineStatusDot(c, statusDot, statusInk, statusLabel)
 					if mcp.Running {
-						if dangerButton(c, p, s.tr("停止 MCP Relay", "Stop MCP Relay"), iconStop, false).Clicked() {
+						if dangerButton(c.Key("mcp-relay-stop"), p, s.tr("停止連線", "Stop"), iconStop, false).Clicked() {
 							s.StopMCPRelay()
 						}
 					} else {
-						if softButton(c, p, s.tr("重設通道 ID", "Reset Tunnel ID"), iconRefresh, false).Clicked() {
-							s.ResetMCPTunnelCredentials()
-						}
-						if primaryButton(c, p, s.tr("啟動 MCP Relay", "Start MCP Relay"), iconPlay, false).Clicked() {
+						if primaryButton(c.Key("mcp-relay-start"), p, s.tr("啟動連線", "Start"), iconPlay, false).Clicked() {
 							s.StartMCPRelay(s.mcpRelayURLInput, s.mcpRelayKeyInput)
 						}
 					}
 				})
+			},
+		)
 
-				if mcp.Connected && mcp.PublicURL != "" {
-					ui.Column(c).FillWidth().Padding(14, 16, 14, 16).Radius(12).Background(p.codeBg).Border(1, p.line).Gap(8).Children(func() {
-						ui.Text(c, s.tr("公開 MCP URL（貼到 AI 服務的 MCP 伺服器設定）", "Public MCP URL (paste into your AI service's MCP server settings)")).FontSize(12.5).Bold().TextColor(p.ink)
-						codeStrip(c, p, mcp.PublicURL)
-						ui.Text(c, s.tr("Microsoft Copilot Studio／ChatGPT／Claude：新增遠端 MCP 伺服器，傳輸選 Streamable HTTP，驗證選 OAuth（自動探索）。若設定頁有設定存取 Token，授權同意頁需輸入該 Token 作為 PIN；也可作為 API Key 直接填在 Authorization: Bearer。", "Microsoft Copilot Studio / ChatGPT / Claude: add a remote MCP server with Streamable HTTP transport and OAuth (auto-discovery). If an access token is configured in Settings, enter it as the PIN on the consent page; it also works directly as an API key in Authorization: Bearer.")).FontSize(12.5).TextColor(p.muted)
+		// Connected: one shared Public MCP URL for every session.
+		if mcp.Connected && mcp.PublicURL != "" {
+			ui.Box(c).FillWidth().Height(1).Background(p.subtleLine)
+			ui.Column(c).FillWidth().Gap(8).Children(func() {
+				ui.Column(c).FillWidth().Gap(4).Children(func() {
+					ui.Text(c, s.tr("公開 MCP URL（所有 Session 共用）", "Public MCP URL (shared by all sessions)")).FontSize(12).FontWeight(600).TextColor(p.muted)
+					ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Padding(8, 10, 8, 12).Radius(8).Background(p.codeBg).Border(1, p.subtleLine).Children(func() {
+						ui.Text(c, mcp.PublicURL).FontSize(13).FontWeight(500).TextColor(p.ink).Grow(1).MinWidth(0).SingleLine()
+						if softButton(c.Key("mcp-relay-copy-url"), p, s.tr("複製 URL", "Copy URL"), nil, false).Height(28).PaddingX(11).Clicked() {
+							mygo.Clipboard.WriteText(mcp.PublicURL)
+							s.toast(s.tr("已複製公開 MCP URL", "Public MCP URL copied"))
+						}
 					})
-				}
-				if mcp.Err != "" {
-					errTone := p.bad
-					if mcp.Running && !mcp.Connected {
-						errTone = p.warn
-					}
-					noticeBannerTone(c, p, errTone, iconAlert, mcp.Err)
-				}
-				ui.Text(c, s.tr("需要已部署的 Relay Server（cmd/rta-relay，部署方式見 docs/public-mcp-relay.md）。啟動時會自動開啟本機 HTTP MCP 伺服器（設定頁的位址／Token）。", "Requires a deployed Relay Server (cmd/rta-relay; see docs/public-mcp-relay.md). Starting the tunnel also starts the local HTTP MCP server using the address and token from Settings.")).FontSize(12).TextColor(p.muted)
+				})
+				ui.Text(c, s.tr("在 AI 用戶端的登入頁選擇要連線的 Session，並輸入該 Session 的配對碼即可完成授權。", "On the AI client's login page, pick the session to connect and enter its pairing code to authorize.")).
+					FontSize(12.5).TextColor(p.body)
 			})
+		}
 
-			// Local built-in relay server card
-			surfaceCard(c, p).FillWidth().Padding(20, 24, 20, 24).Gap(14).Children(func() {
-				cardHeader(c, p,
-					s.tr("本機內建 RTA 中繼伺服器（網頁版用）", "Local Built-in RTA Relay Server (for the web app)"),
-					s.tr("重用 desktop.NewWebServer()，僅代理白名單 RTA 端點與短期記憶體 Cookie，不儲存報表或密碼。", "Uses desktop.NewWebServer(). Relays only allowlisted RTA endpoints with in-memory short-lived cookies; never stores reports or passwords."),
-					nil,
-				)
-				ui.Box(c).FillWidth().Height(1).Background(p.line)
+		ui.Box(c).FillWidth().Height(1).Background(p.subtleLine)
 
-				formRow(c, p, s.tr("監聽位址", "Listen Address"), 128, func() {
-					ui.TextInput(c.Key("relay-listen"), &s.relayListenInput).Placeholder("127.0.0.1:8787").Width(220).Disabled(running)
-					ui.Spacer(c)
-					if running {
-						if softButton(c, p, s.tr("連線至此本機 Relay", "Use this local Relay"), iconRelay, false).Clicked() {
-							s.relayRemoteInput = "http://" + listen
-							s.relayEnabledInput = true
-							s.applyRelayClientConfig()
-						}
-						if iconActionButton(c, p, s.tr("重新整理狀態", "Refresh"), iconRefresh, false).Clicked() {
-							// Triggers rebuild to sample Stats().
-						}
-						if dangerButton(c, p, s.tr("停止 Relay", "Stop Relay"), iconStop, false).Clicked() {
-							s.StopRelay()
-						}
-					} else {
-						if primaryButton(c, p, s.tr("啟動 Relay", "Start Relay"), iconPlay, false).Clicked() {
-							s.StartRelay(s.relayListenInput, s.relayStaticInput)
-						}
+		// Bound sessions (each connects as its own relay tunnel)
+		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+				ui.Text(c, s.tr("本機 Session", "Local sessions")).FontSize(13.5).Bold().TextColor(p.ink).Role(ui.RoleHeading)
+				ui.Text(c, s.tr("每個 Session 在登入頁各有一組配對碼，可分別授權給不同的 AI 連線。", "Each session appears separately on the login page with its own pairing code and can authorize a different AI connection.")).FontSize(12).TextColor(p.muted)
+			})
+			if len(mcp.Sessions) < maxMCPTunnelSessions {
+				if softButton(c.Key("mcp-relay-add-session"), p, s.tr("新增 Session", "Add session"), iconPlus, false).Clicked() {
+					s.AddMCPTunnelSession()
+				}
+			}
+		})
+
+		if len(mcp.Sessions) == 0 {
+			ui.Column(c).FillWidth().Padding(14, 16, 14, 16).Radius(8).Background(p.cardInner).Border(1, p.subtleLine).Gap(4).Children(func() {
+				ui.Text(c, s.tr("尚未建立 Session", "No sessions yet")).FontSize(13).FontWeight(600).TextColor(p.ink)
+				ui.Text(c, s.tr("按「啟動連線」時會自動建立第一個 Session 與配對碼。", "Starting the connection creates the first session and pairing code automatically.")).FontSize(12).TextColor(p.muted)
+			})
+		}
+		for _, sess := range mcp.Sessions {
+			s.renderMCPRelaySessionCard(c, p, sess, len(mcp.Sessions))
+		}
+
+		// Relay-wide error (invalid URL, missing MCP server, ...)
+		if mcp.ConfigErr != "" {
+			noticeBannerTone(c, p, p.bad, iconAlert, mcp.ConfigErr)
+		}
+
+		ui.Box(c).FillWidth().Height(1).Background(p.subtleLine)
+
+		// Expandable quick guide for cloud AI clients
+		disclosureRow(c, p, "mcp-relay-guide", &s.mcpGuideExpanded, s.tr("如何加入 Copilot Studio / ChatGPT / Claude", "How to add to Copilot Studio / ChatGPT / Claude"), func() {
+			ui.Text(c, s.tr("1. 新增遠端 MCP 伺服器，貼上上方公開 MCP URL。", "1. Add a remote MCP server and paste the Public MCP URL above.")).FontSize(12.5).TextColor(p.body)
+			ui.Text(c, s.tr("2. 傳輸方式選 Streamable HTTP，驗證選 OAuth（自動探索）。", "2. Select Streamable HTTP transport and OAuth (auto-discovery).")).FontSize(12.5).TextColor(p.body)
+			ui.Text(c, s.tr("3. 跳轉到登入頁時選擇要連線的 Session（電腦名稱＋通道 ID），輸入該 Session 的配對碼後按核准。", "3. On the login page choose the session to connect (computer name + tunnel ID), enter its pairing code, and approve.")).FontSize(12.5).TextColor(p.body)
+			ui.Text(c, s.tr("若下方有設定存取 Token，授權同意頁需輸入該 Token 作為 PIN；也可直接填在 Authorization: Bearer。", "If you set a Bearer Token below, enter it as the PIN on the consent page (or pass it as Authorization: Bearer).")).FontSize(12).TextColor(p.muted)
+		})
+
+		// Expandable advanced connection settings (Relay URL, Connect Key)
+		disclosureRow(c, p, "mcp-relay-adv", &s.mcpAdvancedExpanded, s.tr("進階設定（Relay URL、Connect Key）", "Advanced settings (Relay URL, Connect Key)"), func() {
+			formRow(c, p, s.tr("Relay Server URL", "Relay Server URL"), 156, func() {
+				ui.TextInput(c.Key("mcp-relay-url"), &s.mcpRelayURLInput).Placeholder("https://mcp.rtasales.com").Height(36).Grow(1).Disabled(mcp.Running)
+			})
+			ui.Column(c).FillWidth().Gap(3).Children(func() {
+				formRow(c, p, s.tr("Connect Key（選填）", "Connect Key (optional)"), 156, func() {
+					ui.TextInput(c.Key("mcp-relay-key"), &s.mcpRelayKeyInput).Placeholder(s.tr("留空時自動從資料夾讀取", "Auto-loaded from data folder if blank")).Height(36).Grow(1).Disabled(mcp.Running)
+				})
+				ui.Text(c, s.tr("會自動讀取應用程式資料夾中的 mcp-relay-connect-key 檔案。", "Automatically reads the mcp-relay-connect-key file from the app data folder.")).
+					FontSize(11.5).TextColor(p.muted)
+			})
+			ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Wrap().Children(func() {
+				ui.Text(c, fmt.Sprintf("%s %s", s.tr("上游：", "Upstream:"), strings.TrimSpace(s.settings.MCPHTTPAddr))).FontSize(12).TextColor(p.muted)
+				ui.Text(c, fmt.Sprintf("%s %d / %d", s.tr("Session 數：", "Sessions:"), len(mcp.Sessions), maxMCPTunnelSessions)).FontSize(12).TextColor(p.muted)
+				ui.Spacer(c)
+			})
+			ui.Text(c, s.tr("啟動通道時會自動開啟本機 HTTP MCP 伺服器。每個 Session 使用自己的通道 ID 與配對碼；重新產生或移除後，舊配對碼與已發出的 token 會失效。自架 Relay 細節請參考專案說明文件（docs/public-mcp-relay.md）。", "Starting the tunnel also starts the local HTTP MCP server. Each session uses its own tunnel ID and pairing code; regenerating or removing one invalidates its old code and issued tokens. Self-hosting details live in docs/public-mcp-relay.md.")).
+				FontSize(11.5).TextColor(p.muted)
+		})
+	})
+}
+
+// renderMCPRelaySessionCard renders one bound relay session: its online state,
+// tunnel id, pairing code and per-session actions.
+func (s *State) renderMCPRelaySessionCard(c *ui.Context, p *palette, sess mcpRelaySessionStatus, total int) {
+	dotColor, dotInk, stateLabel := p.muted.Alpha(0.55), p.muted, s.tr("未連線", "Offline")
+	if sess.Connected {
+		dotColor, dotInk, stateLabel = p.good.dot, p.good.ink, s.tr("已連線", "Connected")
+	} else if sess.Running {
+		dotColor, dotInk, stateLabel = p.info.dot, p.info.ink, s.tr("連線中…", "Connecting…")
+	}
+	keyPrefix := "mcp-sess-" + sess.ID + "-"
+	ui.Column(c).FillWidth().Gap(8).Padding(12, 14, 12, 14).Radius(9).Background(p.cardInner).Border(1, p.subtleLine).Children(func() {
+		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+			inlineStatusDot(c, dotColor, dotInk, stateLabel)
+			ui.Text(c, sess.Name).FontSize(13).FontWeight(600).TextColor(p.ink).Grow(1).MinWidth(0).SingleLine()
+			if iconActionButton(c.Key(keyPrefix+"reset"), p, s.tr("重新產生配對碼（舊配對碼與 token 會失效）", "Regenerate pairing code (old code and tokens stop working)"), iconRefresh, false).Clicked() {
+				s.ResetMCPTunnelSession(sess.ID)
+			}
+			if total > 1 {
+				if iconActionButton(c.Key(keyPrefix+"remove"), p, s.tr("移除此 Session", "Remove this session"), iconTrash, false).Clicked() {
+					s.RemoveMCPTunnelSession(sess.ID)
+				}
+			}
+		})
+		if sess.PairingCode != "" {
+			ui.Column(c).FillWidth().Gap(4).Children(func() {
+				ui.Text(c, s.tr("Session 配對碼", "Session Pairing Code")).FontSize(11.5).FontWeight(600).TextColor(p.muted)
+				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Padding(8, 10, 8, 14).Radius(8).Background(p.codeBg).Border(1, p.subtleLine).Children(func() {
+					ui.Text(c, sess.PairingCode).FontSize(18).Bold().TextColor(p.ink).Grow(1).MinWidth(0).SingleLine().FontFeatures("tnum").LetterSpacing(1.2)
+					if softButton(c.Key(keyPrefix+"copy"), p, s.tr("複製配對碼", "Copy code"), nil, false).Height(28).PaddingX(11).Clicked() {
+						mygo.Clipboard.WriteText(sess.PairingCode)
+						s.toast(s.tr("已複製配對碼", "Pairing code copied"))
 					}
 				})
+			})
+		}
+		ui.Text(c, fmt.Sprintf("%s %s", s.tr("通道 ID：", "Tunnel ID:"), sess.ID)).FontSize(11.5).TextColor(p.muted).SingleLine()
+		if sess.Err != "" {
+			errTone := p.bad
+			if sess.Running && !sess.Connected {
+				errTone = p.warn
+			}
+			noticeBannerTone(c, p, errTone, iconAlert, sess.Err)
+		}
+	})
+}
 
-				formRow(c, p, s.tr("靜態網頁目錄", "Static Web Dir"), 128, func() {
-					ui.TextInput(c.Key("relay-static"), &s.relayStaticInput).Placeholder(s.tr("選填（留空僅提供 /api 中繼）", "Optional (blank = API relay only)")).Grow(1).Disabled(running)
-					if softButton(c, p, s.tr("選擇", "Browse"), iconFolder, running).Clicked() {
-						s.pickRelayStaticDir()
-					}
-				})
+// renderAdvancedRelaySection renders the local built-in RTA relay server and
+// Relay Server client routing controls under Settings > Advanced.
+func (s *State) renderAdvancedRelaySection(c *ui.Context, p *palette) {
+	running, listen, _, lastErr := s.relayStatus()
+	check := s.remoteRelayCheckStatus()
 
-				if host, _, err := net.SplitHostPort(strings.TrimSpace(s.relayListenInput)); err == nil && !isLoopbackHost(host) {
-					noticeBannerTone(c, p, p.warn, iconAlert, s.tr("警告：非本機 loopback 位址請務必置於 HTTPS 反向代理後方。", "Warning: non-loopback addresses must be placed behind an HTTPS reverse proxy."))
-				}
-				if lastErr != "" {
-					noticeBannerTone(c, p, p.bad, iconAlert, lastErr)
-				}
-				if s.relayMsg != "" {
-					noticeBannerTone(c, p, p.good, iconCheck, s.relayMsg)
-				}
-
+	// Local built-in RTA relay server
+	surfaceCard(c, p).FillWidth().Padding(18, 22, 18, 22).Gap(14).Children(func() {
+		sectionHeader(c, p,
+			s.tr("本機 RTA 中繼伺服器", "Local RTA Relay Server"),
+			s.tr("供網頁版在本機透過 /api 中繼呼叫 RTA。", "Relays allowlisted RTA endpoints for the web app."),
+			func() {
 				if running {
-					ui.Column(c).FillWidth().Padding(14, 16, 14, 16).Radius(12).Background(p.codeBg).Border(1, p.line).Gap(8).Children(func() {
-						ui.Text(c, s.tr("可用端點", "Endpoints")).FontSize(13).Bold().TextColor(p.ink)
-						endpoints := []struct{ method, path string }{
-							{"GET", "/api/health"},
-							{"GET", "/api/rta/challenge"},
-							{"POST", "/api/rta/session"},
-							{"POST", "/api/rta/request"},
-							{"DELETE", "/api/rta/lane/{id}"},
-						}
-						for _, ep := range endpoints {
-							ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-								methodBadge(c, p, ep.method)
-								ui.Text(c, fmt.Sprintf("http://%s%s", listen, ep.path)).FontSize(13).TextColor(p.body).SingleLine()
-							})
-						}
-					})
+					inlineStatusDot(c, p.good.dot, p.good.ink, s.tr("運作中", "Running"))
+				} else {
+					inlineStatusDot(c, p.muted.Alpha(0.55), p.muted, s.tr("已停止", "Stopped"))
 				}
-			})
+			},
+		)
+		ui.Box(c).FillWidth().Height(1).Background(p.subtleLine)
 
-			// Client connection to a Relay Server card
-			surfaceCard(c, p).FillWidth().Padding(20, 24, 20, 24).Gap(14).Children(func() {
-				cardHeader(c, p,
-					s.tr("連線到 Relay Server（客戶端路由）", "Connect to Relay Server"),
-					s.tr("啟用後，桌面版 UI 與 MCP Server 的所有 RTA 查詢、登入與驗證碼皆會透過此 Relay Server 轉發（自動處理 PoW 與 Session Cookie）。", "When enabled, all RTA logins and queries from both the desktop UI and MCP server route through this Relay Server (handles PoW and session cookies automatically)."),
-					func() {
-						if s.relayClientApplied != "" {
-							statusPill(c, p.info, s.tr("已啟用 Relay 路由", "Relay routing ON"))
-						} else {
-							statusPill(c, tone{p.field, p.muted, p.muted}, s.tr("直連 RTA", "Direct RTA"))
-						}
-					},
-				)
-				ui.Box(c).FillWidth().Height(1).Background(p.line)
-
-				if ui.Checkbox(c, &s.relayEnabledInput, s.tr("透過 Relay Server 連線 RTA", "Route RTA requests through Relay Server")).Changed() {
+		formRow(c, p, s.tr("監聽位址", "Listen Address"), 156, func() {
+			ui.TextInput(c.Key("relay-listen"), &s.relayListenInput).Placeholder("127.0.0.1:8787").Width(210).Disabled(running)
+			ui.Spacer(c)
+			if running {
+				if softButton(c.Key("relay-use-local"), p, s.tr("連線至此本機 Relay", "Use this local Relay"), iconRelay, false).Clicked() {
+					s.relayRemoteInput = "http://" + listen
+					s.relayEnabledInput = true
 					s.applyRelayClientConfig()
 				}
+				if iconActionButton(c.Key("relay-refresh"), p, s.tr("重新整理狀態", "Refresh"), iconRefresh, false).Clicked() {
+					// Triggers rebuild to sample Stats().
+				}
+				if dangerButton(c.Key("relay-stop"), p, s.tr("停止 Relay", "Stop Relay"), iconStop, false).Clicked() {
+					s.StopRelay()
+				}
+			} else {
+				if primaryButton(c.Key("relay-start"), p, s.tr("啟動 Relay", "Start Relay"), iconPlay, false).Clicked() {
+					s.StartRelay(s.relayListenInput, s.relayStaticInput)
+				}
+			}
+		})
 
-				formRow(c, p, s.tr("Relay URL", "Relay URL"), 128, func() {
-					ui.TextInput(c.Key("relay-remote"), &s.relayRemoteInput).Placeholder("https://rtasales.com or http://127.0.0.1:8787").Grow(1)
-					if softButton(c, p, s.tr("套用並儲存", "Apply & Save"), iconCheck, false).Clicked() {
-						s.applyRelayClientConfig()
-					}
-					if check.Busy {
-						ui.Spinner(c)
-					} else {
-						if primaryButton(c, p, s.tr("測試連線", "Test Health"), iconActivity, false).Clicked() {
-							s.CheckRemoteRelay(s.relayRemoteInput)
-						}
-					}
-				})
+		formRow(c, p, s.tr("靜態網頁目錄", "Static Web Dir"), 156, func() {
+			ui.TextInput(c.Key("relay-static"), &s.relayStaticInput).Placeholder(s.tr("選填（留空僅提供 /api 中繼）", "Optional (blank = API relay only)")).Grow(1).Disabled(running)
+			if softButton(c.Key("relay-browse"), p, s.tr("選擇", "Browse"), iconFolder, running).Clicked() {
+				s.pickRelayStaticDir()
+			}
+		})
 
-				if s.relayClientApplied != "" {
-					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, s.tr("目前生效：", "Active route:")).FontSize(13).TextColor(p.muted)
-						ui.Text(c, s.relayClientApplied).FontSize(13).FontWeight(600).TextColor(p.accentInk)
+		if host, _, err := net.SplitHostPort(strings.TrimSpace(s.relayListenInput)); err == nil && !isLoopbackHost(host) {
+			noticeBannerTone(c, p, p.warn, iconAlert, s.tr("警告：非本機位址請務必置於 HTTPS 反向代理後方。", "Warning: non-loopback addresses must sit behind an HTTPS reverse proxy."))
+		}
+		if lastErr != "" {
+			noticeBannerTone(c, p, p.bad, iconAlert, lastErr)
+		}
+		if s.relayMsg != "" {
+			noticeBannerTone(c, p, p.good, iconCheck, s.relayMsg)
+		}
+
+		if running {
+			ui.Column(c).FillWidth().Padding(10, 14, 10, 14).Radius(8).Background(p.codeBg).Border(1, p.subtleLine).Gap(6).Children(func() {
+				ui.Text(c, s.tr("可用端點", "Endpoints")).FontSize(12).FontWeight(600).TextColor(p.muted)
+				endpoints := []struct{ method, path string }{
+					{"GET", "/api/health"},
+					{"GET", "/api/rta/challenge"},
+					{"POST", "/api/rta/session"},
+					{"POST", "/api/rta/request"},
+					{"DELETE", "/api/rta/lane/{id}"},
+				}
+				for _, ep := range endpoints {
+					ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+						methodBadge(c, p, ep.method)
+						ui.Text(c, fmt.Sprintf("http://%s%s", listen, ep.path)).FontSize(12.5).TextColor(p.body).SingleLine()
 					})
 				}
-				if check.Err != "" {
-					noticeBannerTone(c, p, p.bad, iconAlert, check.Err)
-				}
-				if check.HasRes {
-					colors := p.good
-					ic := iconCheck
-					if !check.OK {
-						colors = p.warn
-						ic = iconAlert
-					}
-					noticeBannerTone(c, p, colors, ic, check.Summary)
-				}
 			})
+		}
+
+		ui.Text(c, s.tr("技術說明：使用短期記憶體 Cookie 代理白名單端點，不儲存報表或密碼。", "Technical note: proxies allowlisted endpoints with in-memory cookies; never stores reports or passwords.")).
+			FontSize(11.5).TextColor(p.muted)
+	})
+
+	// Client routing through a Relay Server
+	surfaceCard(c, p).FillWidth().Padding(18, 22, 18, 22).Gap(14).Children(func() {
+		sectionHeader(c, p,
+			s.tr("透過 Relay Server 轉發 RTA 連線", "Route RTA via Relay Server"),
+			s.tr("啟用後，桌面版與 MCP 的 RTA 查詢都會改經此伺服器轉發。", "Routes desktop and MCP RTA requests through the selected server."),
+			func() {
+				if s.relayClientApplied != "" {
+					inlineStatusDot(c, p.info.dot, p.info.ink, s.tr("已啟用", "Enabled"))
+				} else {
+					inlineStatusDot(c, p.muted.Alpha(0.55), p.muted, s.tr("直連 RTA", "Direct"))
+				}
+			},
+		)
+		ui.Box(c).FillWidth().Height(1).Background(p.subtleLine)
+
+		if ui.Checkbox(c.Key("relay-client-en"), &s.relayEnabledInput, s.tr("透過 Relay Server 連線 RTA", "Route RTA requests through Relay Server")).Changed() {
+			s.applyRelayClientConfig()
+		}
+
+		formRow(c, p, s.tr("Relay URL", "Relay URL"), 156, func() {
+			ui.TextInput(c.Key("relay-remote"), &s.relayRemoteInput).Placeholder("https://rtasales.com or http://127.0.0.1:8787").Grow(1)
+			if softButton(c.Key("relay-apply"), p, s.tr("套用並儲存", "Apply & Save"), iconCheck, false).Clicked() {
+				s.applyRelayClientConfig()
+			}
+			if check.Busy {
+				ui.Spinner(c)
+			} else {
+				if primaryButton(c.Key("relay-test"), p, s.tr("測試連線", "Test Health"), iconActivity, false).Clicked() {
+					s.CheckRemoteRelay(s.relayRemoteInput)
+				}
+			}
 		})
+
+		if s.relayClientApplied != "" {
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, s.tr("目前生效：", "Active route:")).FontSize(12.5).TextColor(p.muted)
+				ui.Text(c, s.relayClientApplied).FontSize(12.5).FontWeight(600).TextColor(p.accentInk)
+			})
+		}
+		if check.Err != "" {
+			noticeBannerTone(c, p, p.bad, iconAlert, check.Err)
+		}
+		if check.HasRes {
+			colors := p.good
+			ic := iconCheck
+			if !check.OK {
+				colors = p.warn
+				ic = iconAlert
+			}
+			noticeBannerTone(c, p, colors, ic, check.Summary)
+		}
 	})
 }
 

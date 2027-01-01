@@ -37,19 +37,21 @@ func TestParseFlagsValidation(t *testing.T) {
 	}
 
 	fromEnv, err := parseFlags(nil, envMap(map[string]string{
-		"RTA_TUNNEL_RELAY":       "https://mcp.example.com",
-		"RTA_TUNNEL_UPSTREAM":    "http://127.0.0.1:9000/",
-		"RTA_TUNNEL_CONNECT_KEY": "connector-shared-key-123",
-		"RTA_TUNNEL_STATE":       "custom-state.json",
-		"RTA_TUNNEL_MCP_PATH":    "/mcp",
-		"RTA_TUNNEL_RESET":       "true",
-		"RTA_TUNNEL_ID":          "fromenv",
-		"RTA_TUNNEL_SECRET":      "secret-0123456789abcdef",
+		"RTA_TUNNEL_RELAY":          "https://mcp.example.com",
+		"RTA_TUNNEL_UPSTREAM":       "http://127.0.0.1:9000/",
+		"RTA_TUNNEL_CONNECT_KEY":    "connector-shared-key-123",
+		"RTA_TUNNEL_UPSTREAM_TOKEN": "local-mcp-token-123456",
+		"RTA_TUNNEL_SESSION_NAME":   "Office PC",
+		"RTA_TUNNEL_STATE":          "custom-state.json",
+		"RTA_TUNNEL_MCP_PATH":       "/mcp",
+		"RTA_TUNNEL_RESET":          "true",
+		"RTA_TUNNEL_ID":             "fromenv",
+		"RTA_TUNNEL_SECRET":         "secret-0123456789abcdef",
 	}), io.Discard)
 	if err != nil {
 		t.Fatalf("env flags: %v", err)
 	}
-	if fromEnv.Upstream != "http://127.0.0.1:9000" || fromEnv.ConnectKey != "connector-shared-key-123" || fromEnv.StatePath != "custom-state.json" || !fromEnv.Reset || fromEnv.TunnelID != "fromenv" {
+	if fromEnv.Upstream != "http://127.0.0.1:9000" || fromEnv.ConnectKey != "connector-shared-key-123" || fromEnv.UpstreamToken != "local-mcp-token-123456" || fromEnv.SessionName != "Office PC" || fromEnv.StatePath != "custom-state.json" || !fromEnv.Reset || fromEnv.TunnelID != "fromenv" {
 		t.Errorf("env values not applied: %+v", fromEnv)
 	}
 

@@ -29,14 +29,16 @@ const (
 )
 
 type options struct {
-	Relay      string
-	Upstream   string
-	TunnelID   string
-	Secret     string
-	ConnectKey string
-	StatePath  string
-	MCPPath    string
-	Reset      bool
+	Relay         string
+	Upstream      string
+	UpstreamToken string
+	SessionName   string
+	TunnelID      string
+	Secret        string
+	ConnectKey    string
+	StatePath     string
+	MCPPath       string
+	Reset         bool
 }
 
 // tunnelState is persisted between runs so the public tunnel id and its
@@ -60,7 +62,9 @@ func parseFlags(args []string, getenv func(string) string, output io.Writer) (op
 	fs.SetOutput(output)
 	fs.StringVar(&opts.Relay, "relay", envOrDefault(getenv, "RTA_TUNNEL_RELAY", ""), "public relay origin, e.g. https://mcp.example.com (required)")
 	fs.StringVar(&opts.Upstream, "upstream", envOrDefault(getenv, "RTA_TUNNEL_UPSTREAM", defaultUpstream), "local MCP HTTP origin to expose, e.g. http://127.0.0.1:8788")
-	fs.StringVar(&opts.TunnelID, "id", envOrDefault(getenv, "RTA_TUNNEL_ID", ""), "tunnel id (DNS label); defaults to the saved state or a generated id")
+	fs.StringVar(&opts.UpstreamToken, "upstream-token", envOrDefault(getenv, "RTA_TUNNEL_UPSTREAM_TOKEN", ""), "optional bearer token/PIN of the local MCP HTTP server (rta-mcp --auth-token); when empty the connector obtains a local OAuth token automatically")
+	fs.StringVar(&opts.SessionName, "session-name", envOrDefault(getenv, "RTA_TUNNEL_SESSION_NAME", ""), "label shown in the relay's session picker (default: local host name)")
+	fs.StringVar(&opts.TunnelID, "id", envOrDefault(getenv, "RTA_TUNNEL_ID", ""), "session id (DNS label); defaults to the saved state or a generated id")
 	fs.StringVar(&opts.Secret, "secret", envOrDefault(getenv, "RTA_TUNNEL_SECRET", ""), "tunnel secret; defaults to the saved state or a generated secret")
 	fs.StringVar(&opts.ConnectKey, "connect-key", envOrDefault(getenv, "RTA_TUNNEL_CONNECT_KEY", ""), "X-Relay-Key shared with the relay, if it requires one")
 	fs.StringVar(&opts.StatePath, "state", envOrDefault(getenv, "RTA_TUNNEL_STATE", ""), "path of the tunnel credential state file (default: user config dir/RTA Excel Filler/mcp-tunnel.json)")
@@ -107,6 +111,9 @@ func (o options) validate() (options, error) {
 		return options{}, fmt.Errorf("invalid --upstream: %w", err)
 	}
 	o.Upstream = upstream
+
+	o.UpstreamToken = strings.TrimSpace(o.UpstreamToken)
+	o.SessionName = strings.TrimSpace(o.SessionName)
 
 	o.TunnelID = strings.TrimSpace(o.TunnelID)
 	o.Secret = strings.TrimSpace(o.Secret)
@@ -165,14 +172,19 @@ func run(ctx context.Context, opts options, logger *log.Logger) error {
 	if err != nil {
 		return err
 	}
-	logger.Printf("rta-tunnel: connecting to %s as tunnel %s (upstream %s)", opts.Relay, resolved.TunnelID, opts.Upstream)
+	sessionCode := mcptunnel.SessionCodeFor(resolved.TunnelID, resolved.Secret)
+	logger.Printf("rta-tunnel: connecting to %s as session %s (upstream %s)", opts.Relay, resolved.TunnelID, opts.Upstream)
+	logger.Printf("rta-tunnel: session pairing code: %s (enter it on the relay login page to authorize this session)", sessionCode)
 	err = mcptunnel.Run(ctx, mcptunnel.ClientConfig{
-		RelayURL:   opts.Relay,
-		TunnelID:   resolved.TunnelID,
-		Secret:     resolved.Secret,
-		ConnectKey: opts.ConnectKey,
-		Upstream:   opts.Upstream,
-		Logger:     logger,
+		RelayURL:      opts.Relay,
+		TunnelID:      resolved.TunnelID,
+		Secret:        resolved.Secret,
+		SessionCode:   sessionCode,
+		SessionName:   opts.SessionName,
+		ConnectKey:    opts.ConnectKey,
+		Upstream:      opts.Upstream,
+		UpstreamToken: opts.UpstreamToken,
+		Logger:        logger,
 		OnReady: func(publicOrigin string) {
 			publicURL := strings.TrimRight(publicOrigin, "/") + opts.MCPPath
 			logger.Printf("rta-tunnel: public MCP URL: %s", publicURL)

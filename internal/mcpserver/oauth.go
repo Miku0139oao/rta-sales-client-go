@@ -149,7 +149,12 @@ func (s *Server) RegisterHTTP(mux *http.ServeMux, endpointPath string, opts HTTP
 		path = strings.TrimRight(path, "/")
 	}
 	p := newOAuthProvider(path, opts)
-	streamable := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s.mcp }, nil)
+	// The SDK rejects non-localhost Host headers on loopback listeners as DNS
+	// rebinding protection. Behind the public MCP tunnel or a reverse proxy the
+	// legitimate Host is the public origin (e.g. mcp.rtasales.com), so that
+	// check is disabled here; every MCP request still has to pass the OAuth
+	// bearer protection middleware below.
+	streamable := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s.mcp }, &mcp.StreamableHTTPOptions{DisableLocalhostProtection: true})
 	mux.Handle(path, p.protect(streamable))
 	mux.HandleFunc("/.well-known/oauth-protected-resource", p.handleProtectedResourceMetadata(false))
 	if path != "/" {
@@ -183,20 +188,49 @@ func (p *oauthProvider) origin(r *http.Request) string {
 	return scheme + "://" + host
 }
 
-func (p *oauthProvider) resourceFor(r *http.Request) string {
-	origin := p.origin(r)
-	if p.mcpPath == "" || p.mcpPath == "/" {
-		return origin
+// publicPrefix returns the validated path prefix a reverse proxy or tunnel
+// forwards in X-Forwarded-Prefix (for example "/s/abc" for a shared-host
+// session URL https://mcp.example.com/s/abc/mcp). Empty when absent/invalid.
+func (p *oauthProvider) publicPrefix(r *http.Request) string {
+	raw := strings.TrimSpace(r.Header.Get("X-Forwarded-Prefix"))
+	if raw == "" || raw == "/" || len(raw) > 128 || !strings.HasPrefix(raw, "/") {
+		return ""
 	}
-	return origin + p.mcpPath
+	raw = strings.TrimRight(raw, "/")
+	segments := strings.Split(strings.TrimPrefix(raw, "/"), "/")
+	for _, segment := range segments {
+		if segment == "" || segment == "." || segment == ".." || len(segment) > 63 {
+			return ""
+		}
+		for _, c := range segment {
+			if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_' || c == '.') {
+				return ""
+			}
+		}
+	}
+	return "/" + strings.Join(segments, "/")
+}
+
+// issuer is the OAuth issuer / authorization-server base URL: the request
+// origin plus any X-Forwarded-Prefix path prefix.
+func (p *oauthProvider) issuer(r *http.Request) string {
+	return p.origin(r) + p.publicPrefix(r)
+}
+
+func (p *oauthProvider) resourceFor(r *http.Request) string {
+	issuer := p.issuer(r)
+	if p.mcpPath == "" || p.mcpPath == "/" {
+		return issuer
+	}
+	return issuer + p.mcpPath
 }
 
 func (p *oauthProvider) protectedResourceMetadataURL(r *http.Request) string {
-	origin := p.origin(r)
+	base := p.origin(r) + "/.well-known/oauth-protected-resource" + p.publicPrefix(r)
 	if p.mcpPath == "" || p.mcpPath == "/" {
-		return origin + "/.well-known/oauth-protected-resource"
+		return base
 	}
-	return origin + "/.well-known/oauth-protected-resource" + p.mcpPath
+	return base + p.mcpPath
 }
 
 func (p *oauthProvider) protect(next http.Handler) http.Handler {
@@ -256,13 +290,13 @@ func (p *oauthProvider) handleProtectedResourceMetadata(fullResource bool) http.
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		resource := p.origin(r)
+		resource := p.issuer(r)
 		if fullResource {
 			resource = p.resourceFor(r)
 		}
 		meta := oauthex.ProtectedResourceMetadata{
 			Resource:               resource,
-			AuthorizationServers:   []string{p.origin(r)},
+			AuthorizationServers:   []string{p.issuer(r)},
 			BearerMethodsSupported: []string{"header"},
 			ResourceName:           "RTA 銷售分析 MCP",
 		}
@@ -284,12 +318,12 @@ func (p *oauthProvider) handleAuthServerMetadata(w http.ResponseWriter, r *http.
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	origin := p.origin(r)
+	issuer := p.issuer(r)
 	meta := oauthex.AuthServerMeta{
-		Issuer:                            origin,
-		AuthorizationEndpoint:             origin + "/authorize",
-		TokenEndpoint:                     origin + "/token",
-		RegistrationEndpoint:              origin + "/register",
+		Issuer:                            issuer,
+		AuthorizationEndpoint:             issuer + "/authorize",
+		TokenEndpoint:                     issuer + "/token",
+		RegistrationEndpoint:              issuer + "/register",
 		ResponseTypesSupported:            []string{"code"},
 		ResponseModesSupported:            []string{"query"},
 		GrantTypesSupported:               []string{"authorization_code", "refresh_token"},
@@ -553,7 +587,7 @@ button.primary{background:#087f78;border-color:#087f78;color:#fff}
 {{if .Scope}}<dt>Scope</dt><dd>{{.Scope}}</dd>{{end}}
 </dl>
 <p class="warn">核准後，此用戶端將能以你已設定的 RTA 帳號查詢銷售報表、分析資料，並可分析／填寫 Excel 活頁簿（不會取得你的帳號密碼）。若這不是你剛啟動的連線，請按「拒絕」。</p>
-<form method="post" action="/authorize">
+<form method="post" action="{{.AuthorizeAction}}">
 <input type="hidden" name="request_id" value="{{.RequestID}}">
 {{if .PINRequired}}
 <label for="pin">存取密碼 / Access token (PIN)</label>
@@ -679,13 +713,14 @@ func (p *oauthProvider) handleAuthorizeGet(w http.ResponseWriter, r *http.Reques
 	p.mu.Unlock()
 
 	p.renderConsent(w, http.StatusOK, map[string]any{
-		"ClientName":  client.Name,
-		"ClientID":    client.ID,
-		"RedirectURI": redirectURI,
-		"Resource":    p.resourceFor(r),
-		"Scope":       scope,
-		"RequestID":   consentID,
-		"PINRequired": p.hasStatic,
+		"ClientName":      client.Name,
+		"ClientID":        client.ID,
+		"RedirectURI":     redirectURI,
+		"Resource":        p.resourceFor(r),
+		"Scope":           scope,
+		"RequestID":       consentID,
+		"PINRequired":     p.hasStatic,
+		"AuthorizeAction": p.publicPrefix(r) + "/authorize",
 	})
 }
 
@@ -742,14 +777,15 @@ func (p *oauthProvider) handleAuthorizePost(w http.ResponseWriter, r *http.Reque
 				return
 			}
 			p.renderConsent(w, http.StatusBadRequest, map[string]any{
-				"ClientName":  client.Name,
-				"ClientID":    client.ID,
-				"RedirectURI": redirectURI,
-				"Resource":    p.resourceFor(r),
-				"Scope":       consent.Scope,
-				"RequestID":   requestID,
-				"PINRequired": true,
-				"Error":       "PIN 不正確，請重新輸入。Incorrect access token (PIN).",
+				"ClientName":      client.Name,
+				"ClientID":        client.ID,
+				"RedirectURI":     redirectURI,
+				"Resource":        p.resourceFor(r),
+				"Scope":           consent.Scope,
+				"RequestID":       requestID,
+				"PINRequired":     true,
+				"AuthorizeAction": p.publicPrefix(r) + "/authorize",
+				"Error":           "PIN 不正確，請重新輸入。Incorrect access token (PIN).",
 			})
 			return
 		}

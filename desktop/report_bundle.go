@@ -31,6 +31,31 @@ func (a *App) WriteReportBundle(request SalesAnalysisPDFWriteRequest) (string, e
 	if err != nil {
 		return "", err
 	}
+	return writeValidatedReportBundle(directory, name, data)
+}
+
+// WriteReportBundleToPath writes raw validated ZIP bundle bytes without base64 overhead or overwriting.
+func (a *App) WriteReportBundleToPath(directory, filename string, data []byte) (string, error) {
+	release, err := a.admitWork()
+	if err != nil {
+		return "", err
+	}
+	defer release()
+	dir, err := validPDFDirectory(directory)
+	if err != nil {
+		return "", err
+	}
+	name := strings.TrimSpace(filename)
+	if len(name) > 180 || name == "" || filepath.Base(name) != name || strings.ContainsAny(name, `/\:<>"|?*`) || !strings.HasSuffix(name, ".zip") {
+		return "", errors.New("invalid report archive filename")
+	}
+	if len(data) == 0 || len(data) > (200<<20) {
+		return "", errors.New("report archive exceeds 200 MiB")
+	}
+	return writeValidatedReportBundle(dir, name, data)
+}
+
+func writeValidatedReportBundle(directory, name string, data []byte) (string, error) {
 	archive, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
 		return "", errors.New("invalid report archive")

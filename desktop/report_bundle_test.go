@@ -36,4 +36,11 @@ func TestReportBundleValidationAndNoOverwrite(t *testing.T) {
 	if _, err := app.WriteReportBundle(request); err == nil {
 		t.Fatal("accepted invalid archive")
 	}
+	rawPath, err := app.WriteReportBundleToPath(request.Directory, "RTA-raw.zip", buffer.Bytes())
+	if err != nil {
+		t.Fatalf("WriteReportBundleToPath: %v", err)
+	}
+	if data, _ := os.ReadFile(rawPath); !bytes.Equal(data, buffer.Bytes()) {
+		t.Fatal("raw archive bytes changed")
+	}
 }

@@ -29,6 +29,7 @@ const (
 // Options configures a native UI State.
 type Options struct {
 	SystemDarkFn func() bool
+	OpenURLFn    func(string) error
 	MCPServer    *mcpserver.Server
 }
 
@@ -36,7 +37,10 @@ type Options struct {
 type State struct {
 	app          *desktop.App
 	win          *mygo.Window
+	headlessMu   sync.Mutex
 	systemDarkFn func() bool
+	openURLFn    func(string) error
+	themeOff     func()
 	mcpSrv       *mcpserver.Server
 
 	settings     Settings
@@ -47,99 +51,343 @@ type State struct {
 	toastPending string
 
 	// Global profiles cache
-	profiles    []desktop.Profile
-	profilesErr string
+	profiles        []desktop.Profile
+	profilesLoading bool
+	profilesErr     string
+	catalogEpoch    int
 
 	// Sales analysis page state
-	analysisTab          int
-	analysisProfileIdx   int
-	analysisProfileID    string
-	analysisStores       []desktop.SalesAnalysisStore
-	analysisSelected     map[string]bool
-	analysisStoreModal   bool
-	analysisStoreSearch  string
-	analysisMode         int // 0: month comparison, 1: date range
-	analysisMonth        string
-	analysisFrom         string
-	analysisTo           string
-	analysisBusy         bool
-	analysisProgress     float64
-	analysisProgressText string
-	analysisOpID         string
-	analysisErr          string
-	analysisMsg          string
-	analysisSavedAt      string
-	analysisResult       *desktop.SalesAnalysisResult
-	analysisMemo         *desktop.SalesAnalysisReportMemo
-	analysisCatLevel     int // 0..4 => category1..category5
-	analysisItemSearch   string
-	analysisItemSort     int // 0: amount, 1: qty, 2: code, 3: name
-	analysisExclGifts    bool
-	analysisExclStamps   bool
-	analysisItemPage     int
-	analysisItemResult   reportexport.UnpackedItemPage
-	analysisItemPeriod   string
-	analysisItemStore    string
+	analysisTab            int
+	analysisProfileIdx     int
+	analysisProfileID      string
+	analysisStores         []desktop.SalesAnalysisStore
+	analysisStoresLoading  bool
+	analysisStoresErr      string
+	analysisStoreLoadGen   int
+	analysisSelected       map[string]bool
+	analysisStoreModal     bool
+	analysisStoreSearch    string
+	analysisMode           int // 0: month, 1: date range, 2: week compare
+	analysisMonth          string
+	analysisFrom           string
+	analysisTo             string
+	analysisBusy           bool
+	analysisCancelling     bool
+	analysisExpired        bool
+	analysisProgress       float64
+	analysisProgressText   string
+	analysisPhase          string
+	analysisCurrent        int
+	analysisTotal          int
+	analysisScope          string
+	analysisOpID           string
+	analysisErr            string
+	analysisMsg            string
+	analysisSavedAt        string
+	analysisRestoredAt     string
+	analysisQueriedAt      string
+	analysisQueryDurMS     int64
+	analysisSummaryOpen    bool
+	analysisResult         *desktop.SalesAnalysisResult
+	analysisMemo           *desktop.SalesAnalysisReportMemo
+	analysisMemoErr        string
+	analysisCatLevel       int // 0..4 => category1..category5
+	analysisCatSalesPeriod string
+	analysisCatQtyPeriod   string
+	analysisPerfExpanded   bool
+	analysisInsightsBasis  bool
+	analysisRankingInput   string
+	analysisRankingEditing bool
+
+	// Global report filters (above tabs)
+	analysisGlobalSearch        string
+	analysisGlobalSearchApplied string
+	analysisSearchGen           int
+	analysisGroupID             string
+	analysisFacets              [5]map[string]bool
+	analysisOpenFacet           int // 0 = closed, 1..5 = L1..L5 popover open
+	analysisFacetSearch         string
+	analysisExclGifts           bool
+	analysisExclStamps          bool
+
+	// Hydrated unpacked items cache keyed by periodKey for current op
+	analysisPeriodItems       map[string][]analysiscore.SalesAnalysisItem
+	analysisPeriodItemsOp     string
+	analysisHydrationFailures map[string]string
+	analysisHydratingPeriod   string
+	analysisItemsLoading      bool
+	analysisItemsErr          string
+	analysisItemsGen          int
+
+	// Products tab state
+	analysisItemSearch string
+	analysisItemSort   int // 0: amount, 1: qty, 2: code, 3: name
+	analysisItemPage   int
+	analysisItemResult reportexport.UnpackedItemPage
+	analysisItemPeriod string
+	analysisItemStore  string
+	analysisItemSortSt ui.SortOrder
+
+	// Weekly & Stores tab state
+	analysisWeekIdx        int
+	analysisWeekSearch     string
+	analysisStoreSearchTab string
+	analysisTableSearch    map[string]string
+
+	// Table states and sort orders
+	analysisTableTop     ui.ListState
+	analysisTableTopQty  ui.ListState
+	analysisTablePerf    ui.ListState
 	analysisTableStores  ui.ListState
+	analysisStoreSort    ui.SortOrder
 	analysisTableCats    ui.ListState
+	analysisCatSort      ui.SortOrder
+	analysisTableCatS    ui.ListState
+	analysisTableCatQ    ui.ListState
 	analysisTableItems   ui.ListState
 	analysisTableWeeks   ui.ListState
-	analysisTableTop     ui.ListState
-	analysisHistory      []desktop.HistoryReport
+	analysisWeekSort     ui.SortOrder
+	analysisTableFocusS  ui.ListState
+	analysisTableFocusQ  ui.ListState
 	analysisTableHistory ui.ListState
+	analysisHistory      []desktop.HistoryReport
+	analysisHistoryDelID string
+	analysisHistoryErr   string
+	analysisHistoryMsg   string
+	analysisHistoryBusy  bool
+	analysisHistoryTabOK bool
+	historyModalOpen     bool
+	historyCurrent       *desktop.HistoryReport
+	historyLeftID        string
+	historyRightID       string
+	historyCompList      ui.ListState
+	historyCompSort      ui.SortOrder
+
+	// Table actions (TSV copy & Excel export) state
+	tableActionView   string
+	tableActionPickID string
+	tableActionBusy   bool
+	tableActionNotice string
+	tableActionErr    string
+	manualCopyOpen    bool
+	manualCopyText    string
+	clipboardWriteFn  func(string) error
+
+	// Product details dialog state
+	productDetailOpen       bool
+	productDetailCode       string
+	productDetailName       string
+	productDetailPeriod     string
+	productDetailPeriodSort ui.SortOrder
+	productDetailStoreSort  ui.SortOrder
+	productDetailPeriodList ui.ListState
+	productDetailStoreList  ui.ListState
+	productImageMu          sync.Mutex
+	productImages           map[string]*productImageEntry
+
+	// Export options dialog state
+	exportModalOpen       bool
+	exportCanUseFilters   bool
+	exportUseFilters      bool
+	exportExclGifts       bool
+	exportExclStamps      bool
+	exportFormat          int // legacy/quick format
+	exportRankLimit       int
+	exportRankInput       string
+	exportCatMode         string // "blacklist" | "whitelist"
+	exportCategories      map[string]bool
+	exportCatModalOpen    bool
+	exportIncludeCombined bool
+	exportStoreIDs        map[string]bool
+	exportGroupIDs        map[string]bool
+	exportGroupDetail     bool
+	exportAIEnabled       bool
+	exportJSONEnabled     bool
+	exportExcelEnabled    bool
+	exportPDFEnabled      bool
+	exportCurrent         int
+	exportTotal           int
+	lastExportDir         string
+
+	// Query presets & workflow state
+	analysisPresets      []AnalysisPreset
+	presetsModalOpen     bool
+	presetSelectedID     string
+	presetNewName        string
+	presetRenameName     string
+	presetAction         string // "", "rename", "update", "delete"
+	presetNotice         string
+	presetLoadFailed     bool
+	presetBusy           bool
+	presetNameInput      string
+	presetMonthMode      int // 0: fixed, 1: current, 2: previous
+	presetRecipePDF      bool
+	presetRecipeExcel    bool
+	presetRecipeAI       bool
+	presetRecipePerStore bool
+	presetEditID         string
+	presetErr            string
+	presetDeleteID       string
+	presetLoadErr        string
+
+	// Staged preset & dirty query tracking (Wails parity)
+	appliedQuery      *analysisQueryDraft
+	beforePresetQuery *analysisQueryDraft
+	stagedPreset      *AnalysisPreset
+	presetWarning     string
+
+	// One-click preset workflow execution
+	workflowRunning bool
+	workflowLabel   string
+	workflowCancel  context.CancelFunc
+
+	// Per-table column visibility picker
+	columnPickerTable string
+	productDetailFail map[string]string
+	chooseDirFn       func(title string) (string, error)
 
 	// Excel fill page state
-	excelPath         string
-	excelSheet        string
-	excelFrom         string
-	excelTo           string
-	excelOverwrite    bool
-	excelSkipIssues   bool
-	excelScan         *desktop.WorkbookScan
-	excelResult       *desktop.AnalysisResult
-	excelSavedPath    string
-	excelBusy         bool
-	excelProgress     float64
-	excelProgressText string
-	excelFilter       int // 0: all, 1: change, 2: unchanged, 3: issues/failed
-	excelErr          string
-	excelMsg          string
-	excelTable        ui.ListState
+	excelPath                 string
+	excelSheet                string
+	excelFrom                 string
+	excelTo                   string
+	excelOverwrite            bool
+	excelAllowPartial         bool
+	excelKeepIssueOriginal    bool
+	excelPartialDialog        bool
+	excelScan                 *desktop.WorkbookScan
+	excelResult               *desktop.AnalysisResult
+	excelApplyResult          *desktop.ApplyResult
+	excelSavedPath            string
+	excelBusy                 bool
+	excelOpening              bool
+	excelScanning             bool
+	excelAnalyzing            bool
+	excelCancelling           bool
+	excelRetrying             bool
+	excelSaving               bool
+	excelOpeningSaved         bool
+	excelRevealingSaved       bool
+	excelGen                  int
+	excelOpID                 string
+	excelRestored             bool
+	excelAccountRefreshNotice bool
+	excelCatalogEpoch         int
+	excelProgress             float64
+	excelProgressText         string
+	excelProgressEv           *analysiscore.ProgressEvent
+	excelFilter               int // 0: all, 1: change, 2: unchanged, 3: issues/failed
+	excelErr                  string
+	excelMsg                  string
+	excelTable                ui.ListState
 
 	// Accounts page state
-	accountsBusy        bool
-	accountsErr         string
-	accountsMsg         string
-	accountModalOpen    bool
-	accountEditID       string
-	accountDisplayName  string
-	accountLogin        string
-	accountPassword     string
-	accountEnabled      bool
-	accountDeleteID     string
-	accountDeleteName   string
-	accountDeleteDialog bool
+	accountsBusy           bool
+	accountsErr            string
+	accountsMsg            string
+	accountDialogErr       string
+	accountModalOpen       bool
+	accountEditingProfile  *desktop.Profile
+	accountEditID          string
+	accountDisplayName     string
+	accountLogin           string
+	accountPassword        string
+	accountEnabled         bool
+	accountFormErrs        accountFormErrors
+	accountSaving          bool
+	accountDeletingBusy    bool
+	accountEnablePendingID string
+	accountReorderBusy     bool
+	accountTestingID       string
+	accountTestOpID        string
+	accountCancellingTest  bool
+	accountTestResults     map[string]profileTestState
+	accountDeleteID        string
+	accountDeleteName      string
+	accountDeletingProfile *desktop.Profile
+	accountDeleteDialog    bool
 
 	// Item codes page state
-	manGroups        []desktop.ManCodeGroup
-	manSelectedID    string
-	manEditName      string
-	manEditRaw       string
-	manBusy          bool
-	manErr           string
-	manMsg           string
-	manDeleteConfirm bool
+	manGroups           []desktop.ManCodeGroup
+	manLoading          bool
+	manLoadErr          string
+	manSearch           string
+	manLastSearchExpand string
+	manExpanded         map[string]bool
+	manPasteDrafts      map[string]string
+	manGroupDuplicate   map[string]string
+	manSelectedID       string
+	manEditName         string
+	manEditRaw          string
+	manPasteDraft       string
+	manNameDialogOpen   bool
+	manNameDialogID     string // "" = create, non-empty = rename
+	manNameDialogValue  string
+	manBulkDialogOpen   bool
+	manBulkDialogID     string
+	manNameErr          string
+	manDialogErr        string
+	manDuplicateNotice  string
+	manTransferKind     string // "", "export", "import"
+	manTransferNotice   string
+	manImportConfirm    bool
+	manFocusName        bool
+	manUnsavedOpen      bool
+	manPendingAction    func()
+	manCatalogEpoch     int
+	manBusy             bool
+	manErr              string
+	manMsg              string
+	manDeleteConfirm    bool
+	latestArticleNames  map[string]string
 
 	// Settings page state
-	settingsMaxJobsText     string
-	settingsConcurrencyText string
-	settingsMappingPath     string
-	settingsMCPAddr         string
-	settingsMCPPublicURL    string
-	settingsMCPToken        string
-	clearConfirmOpen        bool
-	updateStatus            *desktop.UpdateStatus
-	updateBusy              bool
+	settingsTab                int // 0: general, 1: MCP & Relay, 2: advanced/developer
+	mcpGuideExpanded           bool
+	mcpAdvancedExpanded        bool
+	stdioHintExpanded          bool
+	settingsMaxJobsText        string
+	settingsConcurrency        int
+	settingsSimulateStoreCount int
+	settingsRankingLimit       int
+	settingsRankingLimitText   string
+	settingsUseLocalMapping    bool
+	settingsMappingPath        string
+	settingsMappingErr         string
+	settingsMCPAddr            string
+	settingsMCPPublicURL       string
+	settingsMCPToken           string
+	settingsMCPURLErr          string
+	settingsSavedNotice        bool
+	settingsResetConfirm       bool
+	clearConfirmOpen           bool
+	settingsClearBusy          bool
+	settingsClearErr           string
+
+	// Updater state
+	updateStatus              *desktop.UpdateStatus
+	updateChecking            bool
+	updateInstalling          bool
+	updateErr                 string
+	updateConfirmCandidate    string
+	updateBusy                bool
+	updateNotesExpanded       bool
+	updateDialogNotesExpanded bool
+	updatePollMu              sync.Mutex
+	updatePolling             bool
+	updatePollStop            chan struct{}
+
+	// Global activity notice fallback error
+	activityError       string
+	activityErrorSource string
+	exportBusy          bool
+	exportLabel         string
+	leaseMu             sync.Mutex
+	activeExportLeases  int
+	beginLeaseFn        func() (string, error)
+	endLeaseFn          func(string) error
+	errDetailExpanded   map[string]bool
+	facetJustClosed     bool
 
 	// Built-in optional MCP HTTP server
 	mcpMu      sync.Mutex
@@ -149,15 +397,14 @@ type State struct {
 	mcpErr     string
 
 	// MCP Relay (public tunnel exposing the local MCP HTTP server)
-	mcpRelayMu        sync.Mutex
-	mcpRelayURLInput  string
-	mcpRelayKeyInput  string
-	mcpRelayCancel    context.CancelFunc
-	mcpRelayRunning   bool
-	mcpRelayConnected bool
-	mcpRelayPublicURL string
-	mcpRelayTunnelID  string
-	mcpRelayErr       string
+	mcpRelayMu       sync.Mutex
+	mcpRelayURLInput string
+	mcpRelayKeyInput string
+	mcpRelayCtx      context.Context
+	mcpRelayCancel   context.CancelFunc
+	mcpRelayRunning  bool
+	mcpRelayErr      string
+	mcpRelaySessions []*mcpRelaySession
 
 	// Relay page state (local built-in WebServer + client routing)
 	relayListenInput   string
@@ -193,33 +440,110 @@ var (
 func New(app *desktop.App, opts Options) *State {
 	now := time.Now()
 	s := loadSettings(desktop.DataRoot(app))
+	if strings.TrimSpace(s.MCPRelayConnectKey) == "" {
+		s.MCPRelayConnectKey = readSavedRelayConnectKey(desktop.DataRoot(app))
+	}
+	presets, presetLoadErr := loadPresets(desktop.DataRoot(app))
+	initMonth := s.AnalysisMonth
+	if !validateMonth(initMonth) {
+		initMonth = now.Format("2006-01")
+	}
+	initFrom := s.AnalysisFrom
+	initTo := s.AnalysisTo
+	if ok, _ := validateDateRange(initFrom, initTo); !ok {
+		initFrom = time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.Local).Format("2006-01-02")
+		initTo = now.Format("2006-01-02")
+	}
+	initSelected := make(map[string]bool, len(s.AnalysisStoreIDs))
+	for _, id := range s.AnalysisStoreIDs {
+		if id = strings.TrimSpace(id); id != "" {
+			initSelected[id] = true
+		}
+	}
+	presetErrText := ""
+	presetLoadFailed := false
+	if presetLoadErr != nil {
+		presetLoadFailed = true
+		presetErrText = formatPresetError(s.Locale, presetLoadErr)
+	}
+	presetSelID := ""
+	if len(presets) > 0 {
+		presetSelID = presets[0].ID
+	}
+	initialToken := strings.TrimSpace(s.MCPBearerToken)
+	if initialToken == "" {
+		initialToken = strings.TrimSpace(os.Getenv("RTA_MCP_TOKEN"))
+	}
 	st := &State{
-		app:                     app,
-		systemDarkFn:            opts.SystemDarkFn,
-		mcpSrv:                  opts.MCPServer,
-		settings:                s,
-		activePage:              pageAnalysis,
-		navOpen:                 true,
-		analysisSelected:        make(map[string]bool),
-		analysisMonth:           now.Format("2006-01"),
-		analysisFrom:            time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.Local).Format("2006-01-02"),
-		analysisTo:              now.Format("2006-01-02"),
-		analysisItemPeriod:      "current",
-		excelFrom:               now.Format("2006-01-02"),
-		excelTo:                 now.Format("2006-01-02"),
-		settingsMaxJobsText:     fmt.Sprint(s.MaxJobs),
-		settingsConcurrencyText: fmt.Sprint(s.Concurrency),
-		settingsMappingPath:     s.MappingPath,
-		settingsMCPAddr:         s.MCPHTTPAddr,
-		settingsMCPPublicURL:    s.MCPPublicURL,
-		settingsMCPToken:        os.Getenv("RTA_MCP_TOKEN"),
-		mcpRelayURLInput:        s.MCPRelayURL,
-		mcpRelayKeyInput:        s.MCPRelayConnectKey,
-		mcpRelayTunnelID:        s.MCPTunnelID,
-		relayListenInput:        s.RelayListenAddr,
-		relayStaticInput:        s.RelayStaticDir,
-		relayRemoteInput:        s.RelayRemoteURL,
-		relayEnabledInput:       s.RelayClientEnabled,
+		app:                        app,
+		systemDarkFn:               opts.SystemDarkFn,
+		openURLFn:                  opts.OpenURLFn,
+		mcpSrv:                     opts.MCPServer,
+		settings:                   s,
+		activePage:                 pageAnalysis,
+		navOpen:                    true,
+		analysisProfileID:          s.AnalysisProfileID,
+		analysisSelected:           initSelected,
+		analysisMode:               s.AnalysisMode,
+		analysisMonth:              initMonth,
+		analysisFrom:               initFrom,
+		analysisTo:                 initTo,
+		analysisCatLevel:           s.AnalysisCatLevel,
+		analysisCatSalesPeriod:     "current",
+		analysisCatQtyPeriod:       "current",
+		analysisExclGifts:          s.AnalysisExclGifts,
+		analysisExclStamps:         s.AnalysisExclStamps,
+		analysisRankingInput:       fmt.Sprint(normalizeRankingLimit(s.RankingLimit)),
+		analysisPeriodItems:        make(map[string][]analysiscore.SalesAnalysisItem),
+		analysisHydrationFailures:  make(map[string]string),
+		analysisTableSearch:        make(map[string]string),
+		analysisItemPeriod:         "current",
+		analysisPresets:            presets,
+		presetSelectedID:           presetSelID,
+		presetLoadFailed:           presetLoadFailed,
+		presetLoadErr:              presetErrText,
+		errDetailExpanded:          make(map[string]bool),
+		presetRecipePDF:            true,
+		presetRecipeExcel:          true,
+		exportUseFilters:           true,
+		exportExclGifts:            true,
+		exportExclStamps:           true,
+		exportRankLimit:            normalizeRankingLimit(s.RankingLimit),
+		exportRankInput:            fmt.Sprint(normalizeRankingLimit(s.RankingLimit)),
+		exportCatMode:              "blacklist",
+		exportCategories:           make(map[string]bool),
+		exportStoreIDs:             make(map[string]bool),
+		exportGroupIDs:             make(map[string]bool),
+		exportPDFEnabled:           true,
+		exportAIEnabled:            false,
+		analysisStoreSort:          toUISortOrder(s.TableSorts["stores"]),
+		analysisCatSort:            toUISortOrder(s.TableSorts["categories"]),
+		analysisWeekSort:           toUISortOrder(s.TableSorts["weekly"]),
+		analysisItemSortSt:         toUISortOrder(s.TableSorts["products"]),
+		excelFrom:                  "",
+		excelTo:                    "",
+		accountTestResults:         make(map[string]profileTestState),
+		latestArticleNames:         make(map[string]string),
+		manExpanded:                make(map[string]bool),
+		manPasteDrafts:             make(map[string]string),
+		manGroupDuplicate:          make(map[string]string),
+		settingsMaxJobsText:        fmt.Sprint(normalizeMaxJobs(s.MaxJobs)),
+		settingsConcurrency:        normalizeConcurrency(s.Concurrency),
+		settingsSimulateStoreCount: normalizeSimulateStoreCount(s.SimulateStoreCount),
+		settingsRankingLimit:       normalizeRankingLimit(s.RankingLimit),
+		settingsRankingLimitText:   fmt.Sprint(normalizeRankingLimit(s.RankingLimit)),
+		settingsUseLocalMapping:    s.UseLocalMapping,
+		settingsMappingPath:        s.MappingPath,
+		settingsMCPAddr:            s.MCPHTTPAddr,
+		settingsMCPPublicURL:       s.MCPPublicURL,
+		settingsMCPToken:           initialToken,
+		mcpRelayURLInput:           s.MCPRelayURL,
+		mcpRelayKeyInput:           s.MCPRelayConnectKey,
+		mcpRelaySessions:           buildRelaySessions(s.MCPTunnelSessions),
+		relayListenInput:           s.RelayListenAddr,
+		relayStaticInput:           s.RelayStaticDir,
+		relayRemoteInput:           s.RelayRemoteURL,
+		relayEnabledInput:          s.RelayClientEnabled,
 	}
 	// Honor CLI --relay-url if already configured on app; otherwise apply persisted setting.
 	if existing := desktop.RelayURL(app); existing != "" {
@@ -238,107 +562,370 @@ func New(app *desktop.App, opts Options) *State {
 
 // SetWindow attaches the host mygo.Window so background goroutines can update UI safely.
 func (s *State) SetWindow(w *mygo.Window) {
+	if s.themeOff != nil {
+		s.themeOff()
+		s.themeOff = nil
+	}
 	s.win = w
+	if w != nil {
+		s.syncWindowTitle()
+		s.themeOff = mygo.Theme.OnUpdated(func() {
+			s.update(func() {})
+		})
+	}
+}
+
+func (s *State) syncWindowTitle() {
+	title := s.tr("RTA 銷售分析", "RTA Sales Analyzer")
+	if s.win != nil {
+		s.win.SetTitle(title)
+	}
 }
 
 // LoadInitial loads profiles, cached sales report, last workbook, item-code groups,
-// and report history asynchronously.
+// report history, and update status asynchronously.
 func (s *State) LoadInitial() {
+	s.profilesLoading = true
+	s.manLoading = true
+	s.manLoadErr = ""
 	s.runAsync(func() {
 		profiles, pErr := s.app.ListProfiles()
 		snap, sErr := s.app.LoadSalesAnalysisSnapshot()
-		groups, _ := s.app.ListManCodeGroups()
+		groups, gErr := s.app.ListManCodeGroups()
 		history, _ := s.app.ListReportHistory()
 		lastWB, _ := s.app.LoadLastWorkbook()
-		updateStatus, _ := s.app.GetUpdateStatus()
+		updateStatus, uErr := s.app.GetUpdateStatus()
 		var memo *desktop.SalesAnalysisReportMemo
+		var memoErr error
 		if snap.Result != nil && snap.Result.OperationID != "" {
 			if m, err := s.app.GetSalesAnalysisReportMemo(desktop.SalesAnalysisReportMemoRequest{
-				OperationID:   snap.Result.OperationID,
-				CategoryLevel: "category1",
+				OperationID:      snap.Result.OperationID,
+				CategoryLevel:    fmt.Sprintf("category%d", s.analysisCatLevel+1),
+				ExcludeZeroGifts: s.analysisExclGifts,
+				ExcludeStamps:    s.analysisExclStamps,
 			}); err == nil {
 				memo = &m
+			} else {
+				memoErr = err
 			}
 		}
+		var autoCheck bool
 		s.update(func() {
+			s.profilesLoading = false
+			s.manLoading = false
 			if pErr != nil {
-				s.profilesErr = pErr.Error()
+				s.profilesErr = formatBackendError(s.settings.Locale, pErr)
 			} else {
-				s.profiles = profiles
+				s.profiles = sortProfilesByPriority(profiles)
 				s.profilesErr = ""
 			}
+			eligible := eligibleAnalysisProfiles(s.profiles)
 			if sErr == nil && snap.Result != nil {
 				s.analysisResult = snap.Result
 				s.analysisOpID = snap.Result.OperationID
 				s.analysisSavedAt = snap.SavedAt
+				s.analysisRestoredAt = snap.SavedAt
+				s.analysisQueriedAt = ""
+				s.analysisQueryDurMS = snap.Result.QueryDurationMS
 				s.analysisMemo = memo
+				s.analysisExpired = isAnalysisExpiredError(memoErr)
+				if memoErr != nil && !s.analysisExpired {
+					s.analysisMemoErr = formatBackendError(s.settings.Locale, memoErr)
+				}
+				if snap.ProfileID != "" {
+					s.analysisProfileID = snap.ProfileID
+				}
 				if len(snap.Result.Periods) > 0 {
 					s.analysisItemPeriod = snap.Result.Periods[0].Key
+					s.analysisCatSalesPeriod = snap.Result.Periods[0].Key
+					s.analysisCatQtyPeriod = snap.Result.Periods[0].Key
+					if hasWeekAlignedComparison(snap.Result.Periods) {
+						s.analysisMode = analysisModeWeek
+					}
 				}
+				if len(s.analysisSelected) == 0 && len(snap.Result.Stores) > 0 {
+					for _, st := range snap.Result.Stores {
+						if st.BusinessID != "" {
+							s.analysisSelected[st.BusinessID] = true
+						}
+					}
+				}
+				s.rememberArticleNamesFromResult(snap.Result)
+				s.hydrateAllPeriods()
 				s.refreshItemsPage()
 			}
-			s.manGroups = groups
-			if len(groups) > 0 && s.manSelectedID == "" {
-				s.selectManGroup(groups[0])
+			// Resolve active profile ID against eligible profiles (enabled + credentials).
+			if s.analysisProfileID != "" {
+				found := false
+				for _, prof := range eligible {
+					if prof.ID == s.analysisProfileID {
+						found = true
+						break
+					}
+				}
+				if !found && len(eligible) > 0 {
+					s.analysisProfileID = ""
+				}
+			}
+			if s.analysisProfileID == "" && len(eligible) > 0 {
+				s.analysisProfileID = eligible[0].ID
+			}
+			// Auto-load stores for the selected analysis account.
+			if len(eligible) > 0 && s.analysisProfileID != "" {
+				s.loadAnalysisStores(true)
+			}
+			if gErr != nil {
+				s.manLoadErr = formatBackendError(s.settings.Locale, gErr)
+			} else {
+				s.manGroups = groups
+				s.manLoadErr = ""
+				if len(groups) > 0 && s.manSelectedID == "" {
+					s.selectManGroup(groups[0])
+				}
 			}
 			s.analysisHistory = history
-			if lastWB.InputPath != "" {
-				s.excelPath = lastWB.InputPath
-				s.excelSheet = lastWB.SheetName
+			if s.excelPath == "" && !s.excelWorkflowBusy() && isXlsxPath(lastWB.InputPath) {
+				s.excelPath = strings.TrimSpace(lastWB.InputPath)
+				s.excelSheet = strings.TrimSpace(lastWB.SheetName)
+				s.excelRestored = true
+				s.scanWorkbook(s.excelSheet)
 			}
-			if updateStatus.CurrentVersion != "" {
+			if uErr == nil && (updateStatus.CurrentVersion != "" || updateStatus.Phase != "") {
 				us := updateStatus
 				s.updateStatus = &us
+				s.syncUpdateBusy()
+				s.syncUpdatePolling()
+				autoCheck = shouldAutoCheckUpdates(s.settings, s.updateStatus)
 			}
 		})
+		if autoCheck {
+			s.checkForUpdate(true)
+		}
 	})
 	if s.settings.MCPAutoStart && s.mcpSrv != nil {
 		s.StartMCPHTTP(s.settings.MCPHTTPAddr)
 	}
 }
 
-// OnBackendEvent forwards backend progress events into the native UI thread.
+// OnBackendEvent forwards backend progress and live update events into the native UI thread.
 func (s *State) OnBackendEvent(name string, payload any) {
-	if name != "rta:progress" {
-		return
+	switch name {
+	case "rta:progress":
+		var ev analysiscore.ProgressEvent
+		switch p := payload.(type) {
+		case analysiscore.ProgressEvent:
+			ev = p
+		case *analysiscore.ProgressEvent:
+			if p == nil {
+				return
+			}
+			ev = *p
+		default:
+			return
+		}
+		s.update(func() {
+			s.routeProgressEvent(ev)
+		})
+
+	case "rta:sales-analysis-progress":
+		var ev analysiscore.SalesAnalysisProgress
+		switch p := payload.(type) {
+		case analysiscore.SalesAnalysisProgress:
+			ev = p
+		case *analysiscore.SalesAnalysisProgress:
+			if p == nil {
+				return
+			}
+			ev = *p
+		default:
+			return
+		}
+		s.update(func() {
+			active := s.analysisBusy || (s.analysisResult != nil && s.analysisResult.Pending)
+			if !active {
+				return
+			}
+			if s.analysisOpID != "" && ev.OperationID != "" && ev.OperationID != s.analysisOpID {
+				return
+			}
+			if ev.OperationID != "" {
+				s.analysisOpID = ev.OperationID
+			}
+			if ev.Total > 0 {
+				s.analysisProgress = float64(ev.Current) / float64(ev.Total)
+			}
+			s.analysisCurrent = ev.Current
+			s.analysisTotal = ev.Total
+			if strings.TrimSpace(ev.Phase) != "" {
+				s.analysisPhase = strings.TrimSpace(ev.Phase)
+			}
+			var parts []string
+			if lbl := strings.TrimSpace(ev.PeriodLabel); lbl != "" {
+				parts = append(parts, lbl)
+			} else if lbl := strings.TrimSpace(ev.PeriodKey); lbl != "" {
+				parts = append(parts, periodLabel(lbl, s.settings.Locale))
+			}
+			if st := strings.TrimSpace(ev.StoreLabel); st != "" {
+				parts = append(parts, st)
+			} else if st := strings.TrimSpace(ev.StoreID); st != "" {
+				parts = append(parts, st)
+			}
+			if msg := strings.TrimSpace(ev.Message); msg != "" && len(parts) == 0 {
+				parts = append(parts, msg)
+			}
+			if len(parts) == 0 && ev.Phase != "" {
+				parts = append(parts, ev.Phase)
+			}
+			text := strings.Join(parts, " · ")
+			s.analysisScope = text
+			if ev.Total > 0 {
+				text = fmt.Sprintf("%s (%d/%d)", text, ev.Current, ev.Total)
+			}
+			s.analysisProgressText = text
+		})
+
+	case "rta:sales-analysis-update":
+		var res analysiscore.SalesAnalysisResult
+		switch p := payload.(type) {
+		case analysiscore.SalesAnalysisResult:
+			res = p
+		case *analysiscore.SalesAnalysisResult:
+			if p == nil {
+				return
+			}
+			res = *p
+		default:
+			return
+		}
+		s.update(func() {
+			if s.analysisResult == nil || s.analysisResult.OperationID == "" || res.OperationID != s.analysisResult.OperationID {
+				return
+			}
+			s.analysisResult = &res
+			s.analysisOpID = res.OperationID
+			if !res.Pending {
+				s.analysisBusy = false
+				s.analysisCancelling = false
+				s.analysisProgress = 0
+				s.analysisProgressText = ""
+				s.analysisPhase = ""
+				s.analysisCurrent = 0
+				s.analysisTotal = 0
+				s.analysisScope = ""
+				if res.Complete {
+					s.analysisMsg = s.tr("銷售分析完成", "Sales analysis complete")
+				} else if len(res.Issues) > 0 {
+					s.analysisErr = fmt.Sprintf("%s (%d)", s.tr("部分門店查詢失敗，可點擊「重試失敗」補抓", "Some store queries failed; click Retry failed"), len(res.Issues))
+					s.activityError = s.analysisErr
+					s.activityErrorSource = "analysis"
+				}
+			}
+			s.rememberArticleNamesFromResult(&res)
+			s.reloadMemo()
+			s.hydrateAllPeriods()
+			s.refreshItemsPage()
+		})
 	}
-	ev, ok := payload.(analysiscore.ProgressEvent)
-	if !ok {
-		return
-	}
-	s.update(func() {
-		var ratio float64
-		if ev.Total > 0 {
-			ratio = float64(ev.Current) / float64(ev.Total)
-		}
-		msg := ev.Message
-		if ev.StoreID != "" && msg == "" {
-			msg = ev.StoreID
-		}
-		if ev.Total > 0 {
-			msg = fmt.Sprintf("%s (%d/%d)", msg, ev.Current, ev.Total)
-		}
-		if s.analysisBusy {
-			s.analysisProgress = ratio
-			s.analysisProgressText = msg
-		}
-		if s.excelBusy {
-			s.excelProgress = ratio
-			s.excelProgressText = msg
-		}
-	})
 }
 
-// HandleDroppedFiles accepts .xlsx paths dropped onto the window.
+// HandleDroppedFiles accepts workbook drops only when on the Excel workflow
+// and not busy; non-.xlsx files surface a localized error without resetting.
 func (s *State) HandleDroppedFiles(paths []string) {
+	if s.activePage != pageExcel || s.excelWorkflowBusy() || len(paths) == 0 {
+		return
+	}
+	selected := paths[0]
 	for _, p := range paths {
-		if strings.HasSuffix(strings.ToLower(p), ".xlsx") {
-			s.activePage = pageExcel
-			s.excelPath = p
-			s.scanWorkbook()
+		if isXlsxPath(p) {
+			selected = p
+			break
+		}
+	}
+	s.acceptWorkbook(selected)
+}
+
+func (s *State) routeProgressEvent(ev analysiscore.ProgressEvent) {
+	evCopy := ev
+	var ratio float64
+	if ev.Total > 0 {
+		ratio = float64(ev.Current) / float64(ev.Total)
+		if ratio > 1 {
+			ratio = 1
+		}
+	}
+	msg := strings.TrimSpace(ev.Message)
+	if ev.StoreID != "" && msg == "" {
+		msg = ev.StoreID
+	}
+	if ev.Total > 0 {
+		msg = fmt.Sprintf("%s (%d/%d)", msg, ev.Current, ev.Total)
+	}
+
+	// 1. Account test operation routing (by explicit opID or sole active test).
+	if s.accountTestingID != "" {
+		if ev.OperationID != "" && ev.OperationID == s.accountTestOpID {
+			return
+		}
+		if s.accountTestOpID == "" && ev.OperationID != "" &&
+			!s.excelAnalyzing && !s.excelRetrying && !s.analysisBusy &&
+			ev.OperationID != s.excelOpID && ev.OperationID != s.analysisOpID {
+			s.accountTestOpID = ev.OperationID
 			return
 		}
 	}
+
+	// 2. Excel workflow routing (by explicit opID or active Excel op).
+	excelActive := s.excelAnalyzing || s.excelRetrying || s.excelScanning
+	if excelActive {
+		if ev.OperationID != "" && (ev.OperationID == s.analysisOpID || ev.OperationID == s.accountTestOpID) {
+			// Belongs to another subsystem.
+		} else if s.excelOpID == "" || ev.OperationID == "" || ev.OperationID == s.excelOpID {
+			if ev.OperationID != "" && (s.excelAnalyzing || s.excelRetrying) {
+				s.excelOpID = ev.OperationID
+			}
+			s.excelProgressEv = &evCopy
+			s.excelProgress = ratio
+			s.excelProgressText = msg
+			return
+		}
+	}
+
+	// 3. Sales analysis routing (preserve existing behavior).
+	if s.analysisBusy || (s.analysisResult != nil && s.analysisResult.Pending) {
+		if ev.OperationID != "" && (ev.OperationID == s.excelOpID || ev.OperationID == s.accountTestOpID) {
+			return
+		}
+		if ev.OperationID != "" && (s.analysisOpID == "" || s.analysisOpID == ev.OperationID) {
+			s.analysisOpID = ev.OperationID
+		}
+		s.analysisProgress = ratio
+		s.analysisProgressText = msg
+	}
+}
+
+func (s *State) bumpCatalogEpoch() {
+	s.catalogEpoch++
+	if s.excelScan != nil && s.excelResult == nil && s.excelApplyResult == nil && !s.excelWorkflowBusy() {
+		s.excelAccountRefreshNotice = true
+	}
+	s.excelCatalogEpoch = s.catalogEpoch
+}
+
+func (s *State) syncExcelBusy() {
+	s.excelBusy = s.excelWorkflowBusy()
+}
+
+func (s *State) excelWorkflowBusy() bool {
+	return s.excelOpening || s.excelScanning || s.excelAnalyzing || s.excelRetrying || s.excelSaving
+}
+
+func (s *State) syncAccountsBusy() {
+	s.accountsBusy = s.accountWorkflowBusy()
+}
+
+func (s *State) accountWorkflowBusy() bool {
+	return s.accountTestingID != "" || s.accountSaving || s.accountDeletingBusy ||
+		s.accountEnablePendingID != "" || s.accountReorderBusy
 }
 
 func (s *State) update(fn func()) {
@@ -346,6 +933,8 @@ func (s *State) update(fn func()) {
 		s.win.Update(fn)
 		return
 	}
+	s.headlessMu.Lock()
+	defer s.headlessMu.Unlock()
 	fn()
 }
 
@@ -406,9 +995,88 @@ func (s *State) systemDark() bool {
 
 func (s *State) persistSettings() {
 	if err := saveSettings(desktop.DataRoot(s.app), s.settings); err != nil {
-		s.settingsErr = err.Error()
+		s.settingsErr = formatBackendError(s.settings.Locale, err)
 	} else {
 		s.settingsErr = ""
+	}
+}
+
+func (s *State) isSettingsDirty() bool {
+	return computeSettingsDirty(s.settings, settingsDraft{
+		maxJobsText:        s.settingsMaxJobsText,
+		concurrency:        s.settingsConcurrency,
+		useLocalMapping:    s.settingsUseLocalMapping,
+		mappingPath:        s.settingsMappingPath,
+		simulateStoreCount: s.settingsSimulateStoreCount,
+		rankingLimit:       s.settingsRankingLimit,
+		rankingLimitText:   s.settingsRankingLimitText,
+		mcpAddr:            s.settingsMCPAddr,
+		mcpPublicURL:       s.settingsMCPPublicURL,
+		mcpToken:           s.settingsMCPToken,
+	})
+}
+
+func (s *State) syncSettingsDraftFromSaved() {
+	s.settingsMaxJobsText = fmt.Sprint(normalizeMaxJobs(s.settings.MaxJobs))
+	s.settingsConcurrency = normalizeConcurrency(s.settings.Concurrency)
+	s.settingsSimulateStoreCount = normalizeSimulateStoreCount(s.settings.SimulateStoreCount)
+	s.settingsRankingLimit = normalizeRankingLimit(s.settings.RankingLimit)
+	s.settingsRankingLimitText = fmt.Sprint(normalizeRankingLimit(s.settings.RankingLimit))
+	s.settingsUseLocalMapping = s.settings.UseLocalMapping
+	s.settingsMappingPath = s.settings.MappingPath
+	s.settingsMappingErr = ""
+	s.settingsMCPAddr = s.settings.MCPHTTPAddr
+	s.settingsMCPPublicURL = s.settings.MCPPublicURL
+	tok := strings.TrimSpace(s.settings.MCPBearerToken)
+	if tok == "" {
+		tok = strings.TrimSpace(os.Getenv("RTA_MCP_TOKEN"))
+	}
+	s.settingsMCPToken = tok
+	s.settingsMCPURLErr = ""
+}
+
+func (s *State) rememberArticleNames(items []analysiscore.SalesAnalysisItem) {
+	if len(items) == 0 {
+		return
+	}
+	if s.latestArticleNames == nil {
+		s.latestArticleNames = make(map[string]string, len(items))
+	}
+	for _, it := range items {
+		code := strings.TrimSpace(it.ArticleCode)
+		name := strings.TrimSpace(it.ArticleName)
+		if code != "" && name != "" {
+			s.latestArticleNames[code] = name
+		}
+	}
+}
+
+func (s *State) rememberArticleNamesFromResult(res *desktop.SalesAnalysisResult) {
+	if res == nil {
+		return
+	}
+	s.rememberArticleNames(res.Items)
+	for _, p := range res.Periods {
+		s.rememberArticleNames(p.Items)
+	}
+}
+
+func (s *State) refreshArticleNamesFromState() {
+	s.rememberArticleNamesFromResult(s.analysisResult)
+	for _, items := range s.analysisPeriodItems {
+		s.rememberArticleNames(items)
+	}
+}
+
+func (s *State) openExternalURL(url string) {
+	if s.openURLFn != nil {
+		_ = s.openURLFn(url)
+		return
+	}
+	if s.win != nil {
+		s.runAsync(func() {
+			_ = mygo.Shell.OpenExternal(url)
+		})
 	}
 }
 
@@ -435,13 +1103,16 @@ func (s *State) StartMCPHTTP(addr string) {
 		return
 	}
 	if pubErr != nil {
-		s.mcpErr = pubErr.Error()
+		s.mcpErr = formatBackendError(s.settings.Locale, pubErr)
 		s.mcpMu.Unlock()
 		s.update(func() {})
 		return
 	}
 	mux := http.NewServeMux()
 	token := strings.TrimSpace(s.settingsMCPToken)
+	if token == "" {
+		token = strings.TrimSpace(s.settings.MCPBearerToken)
+	}
 	if token == "" {
 		token = os.Getenv("RTA_MCP_TOKEN")
 	}
@@ -468,7 +1139,7 @@ func (s *State) StartMCPHTTP(addr string) {
 		s.mcpRunning = false
 		s.mcpHTTP = nil
 		if err != nil && err != http.ErrServerClosed {
-			s.mcpErr = err.Error()
+			s.mcpErr = formatBackendError(s.settings.Locale, err)
 		}
 		s.mcpMu.Unlock()
 		s.update(func() {})
@@ -493,20 +1164,27 @@ func (s *State) StopMCPHTTP() {
 
 // Close cleans up optional background resources such as HTTP MCP and Relay servers.
 func (s *State) Close() {
+	s.stopUpdatePolling()
+	if s.themeOff != nil {
+		s.themeOff()
+		s.themeOff = nil
+	}
 	s.StopMCPRelay()
 	s.StopMCPHTTP()
 	s.StopRelay()
 }
 
 func (s *State) refreshProfiles() {
+	s.profilesLoading = true
 	s.runAsync(func() {
 		profiles, err := s.app.ListProfiles()
 		s.update(func() {
+			s.profilesLoading = false
 			if err != nil {
-				s.profilesErr = err.Error()
+				s.profilesErr = formatBackendError(s.settings.Locale, err)
 				return
 			}
-			s.profiles = profiles
+			s.profiles = sortProfilesByPriority(profiles)
 			s.profilesErr = ""
 		})
 	})

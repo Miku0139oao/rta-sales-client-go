@@ -5,12 +5,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -741,6 +743,520 @@ func TestConnectorReportsDisconnectAndRetries(t *testing.T) {
 	case <-disconnected:
 	case <-time.After(10 * time.Second):
 		t.Fatal("connector did not observe relay shutdown")
+	}
+}
+
+func dialTunnelWithHeaders(t *testing.T, base, id, secret, connectKey string, extra map[string]string) (*websocket.Conn, *http.Response, error) {
+	t.Helper()
+	header := http.Header{}
+	if secret != "" {
+		header.Set("Authorization", "Bearer "+secret)
+	}
+	if connectKey != "" {
+		header.Set("X-Relay-Key", connectKey)
+	}
+	for key, value := range extra {
+		header.Set(key, value)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	ws, resp, err := websocket.Dial(ctx, wsURLFor(base, "/api/tunnels/"+url.PathEscape(id)+"/connect"), &websocket.DialOptions{HTTPHeader: header})
+	if ws != nil {
+		t.Cleanup(func() { _ = ws.CloseNow() })
+		ws.SetReadLimit(MaxMessageBytes)
+	}
+	return ws, resp, err
+}
+
+func TestSharedRelayConnectRequiresSessionCode(t *testing.T) {
+	_, ts := newTestRelay(t, RelayConfig{PublicHost: "mcp.test", PublicScheme: "https"})
+
+	if _, resp, err := dialTunnel(t, ts.URL, "abc", testSecret, "", nil); err == nil || resp == nil || resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("dial without session code: err=%v resp=%v, want 400", err, resp)
+	}
+	if _, resp, err := dialTunnelWithHeaders(t, ts.URL, "abc", testSecret, "", map[string]string{"X-Session-Code": "nope"}); err == nil || resp == nil || resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("dial with invalid session code: err=%v resp=%v, want 400", err, resp)
+	}
+	ws, _, err := dialTunnelWithHeaders(t, ts.URL, "abc", testSecret, "", map[string]string{
+		"X-Session-Code": SessionCodeFor("abc", testSecret),
+		"X-Session-Name": "Test Laptop",
+	})
+	if err != nil {
+		t.Fatalf("dial with valid session code: %v", err)
+	}
+	ready := readFrame(t, ws)
+	if ready.Type != frameReady || ready.PublicURL != "https://mcp.test" {
+		t.Fatalf("ready frame = %+v, want public base https://mcp.test", ready)
+	}
+}
+
+func TestSharedRelayOAuthFlow(t *testing.T) {
+	_, ts := newTestRelay(t, RelayConfig{PublicHost: "mcp.test", PublicScheme: "https"})
+
+	type upstreamSeen struct {
+		path, host, proto, prefix, auth, sessionHeader, body string
+	}
+	seen := make(chan upstreamSeen, 8)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		seen <- upstreamSeen{
+			path:          r.URL.Path,
+			host:          r.Host,
+			proto:         r.Header.Get("X-Forwarded-Proto"),
+			prefix:        r.Header.Get("X-Forwarded-Prefix"),
+			auth:          r.Header.Get("Authorization"),
+			sessionHeader: r.Header.Get("X-Rta-Relay-Session"),
+			body:          string(body),
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"ok":true}`)
+	}))
+	defer upstream.Close()
+
+	const localToken = "local-mcp-token-0123456789"
+	ready := startConnector(t, ClientConfig{
+		RelayURL:      ts.URL,
+		TunnelID:      "abc",
+		Secret:        testSecret,
+		SessionName:   "Test Laptop",
+		Upstream:      upstream.URL,
+		UpstreamToken: localToken,
+	})
+	if origin := waitReady(t, ready); origin != "https://mcp.test" {
+		t.Fatalf("public base = %q, want https://mcp.test", origin)
+	}
+
+	client := testClient()
+	// 1. Unauthenticated shared /mcp advertises the relay's metadata.
+	resp, body := doPublic(t, client, ts.URL, "mcp.test", http.MethodPost, "/mcp", []byte(`{"jsonrpc":"2.0"}`), map[string]string{"Content-Type": "application/json"})
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated /mcp status=%d body=%s", resp.StatusCode, body)
+	}
+	if got := resp.Header.Get("WWW-Authenticate"); !strings.Contains(got, `resource_metadata="https://mcp.test/.well-known/oauth-protected-resource/mcp"`) {
+		t.Fatalf("WWW-Authenticate = %q", got)
+	}
+
+	// 2. Discovery metadata for the shared endpoint.
+	resp, body = doPublic(t, client, ts.URL, "mcp.test", http.MethodGet, "/.well-known/oauth-protected-resource/mcp", nil, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("protected resource metadata status=%d body=%s", resp.StatusCode, body)
+	}
+	var prm map[string]any
+	if err := json.Unmarshal(body, &prm); err != nil {
+		t.Fatalf("decode protected resource metadata: %v", err)
+	}
+	if prm["resource"] != "https://mcp.test/mcp" {
+		t.Errorf("resource = %v, want https://mcp.test/mcp", prm["resource"])
+	}
+	if servers, _ := prm["authorization_servers"].([]any); len(servers) != 1 || servers[0] != "https://mcp.test" {
+		t.Errorf("authorization_servers = %v", prm["authorization_servers"])
+	}
+	resp, body = doPublic(t, client, ts.URL, "mcp.test", http.MethodGet, "/.well-known/oauth-authorization-server", nil, nil)
+	var asm map[string]any
+	if err := json.Unmarshal(body, &asm); err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("auth server metadata status=%d body=%s", resp.StatusCode, body)
+	}
+	if asm["issuer"] != "https://mcp.test" || asm["authorization_endpoint"] != "https://mcp.test/authorize" || asm["token_endpoint"] != "https://mcp.test/token" || asm["registration_endpoint"] != "https://mcp.test/register" {
+		t.Errorf("auth server metadata = %v", asm)
+	}
+
+	// 3. Dynamic client registration.
+	redirectURI := "http://127.0.0.1:8765/callback"
+	registerBody := `{"client_name":"flow-test","redirect_uris":["` + redirectURI + `"],"token_endpoint_auth_method":"none","grant_types":["authorization_code","refresh_token"],"response_types":["code"]}`
+	resp, body = doPublic(t, client, ts.URL, "mcp.test", http.MethodPost, "/register", []byte(registerBody), map[string]string{"Content-Type": "application/json"})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("register status=%d body=%s", resp.StatusCode, body)
+	}
+	var registered struct {
+		ClientID string `json:"client_id"`
+	}
+	if err := json.Unmarshal(body, &registered); err != nil || registered.ClientID == "" {
+		t.Fatalf("register response %q: %v", body, err)
+	}
+
+	// 4. Login page lists connected sessions and asks for the pairing code.
+	verifier := "shared-flow-verifier-0123456789abcdefghijklmnopqrstuvwxyz"
+	authorizeQuery := url.Values{
+		"response_type":         {"code"},
+		"client_id":             {registered.ClientID},
+		"redirect_uri":          {redirectURI},
+		"code_challenge":        {relayPKCEChallenge(verifier)},
+		"code_challenge_method": {"S256"},
+		"state":                 {"shared-state"},
+		"resource":              {"https://mcp.test/mcp"},
+	}
+	resp, body = doPublic(t, client, ts.URL, "mcp.test", http.MethodGet, "/authorize?"+authorizeQuery.Encode(), nil, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("authorize page status=%d body=%s", resp.StatusCode, body)
+	}
+	page := string(body)
+	for _, want := range []string{`action="/authorize"`, `value="abc"`, "Test Laptop", `name="access_code"`} {
+		if !strings.Contains(page, want) {
+			t.Errorf("authorize page missing %q", want)
+		}
+	}
+	match := regexp.MustCompile(`name="request_id" value="([^"]+)"`).FindStringSubmatch(page)
+	if match == nil {
+		t.Fatalf("authorize page missing request_id: %s", page)
+	}
+	requestID := match[1]
+	approve := func(sessionID, accessCode string) (*http.Response, string) {
+		form := url.Values{"request_id": {requestID}, "decision": {"approve"}, "session_id": {sessionID}, "access_code": {accessCode}}
+		resp, body := doPublic(t, client, ts.URL, "mcp.test", http.MethodPost, "/authorize", []byte(form.Encode()), map[string]string{"Content-Type": "application/x-www-form-urlencoded"})
+		return resp, string(body)
+	}
+
+	// Unknown/offline session and wrong code are rejected; the consent stays usable.
+	if resp, page := approve("missing", SessionCodeFor("missing", testSecret)); resp.StatusCode != http.StatusBadRequest || !strings.Contains(page, "Session not found or offline") {
+		t.Fatalf("unknown session: status=%d page has error=%v", resp.StatusCode, strings.Contains(page, "Session not found or offline"))
+	}
+	if resp, page := approve("abc", "AAAA-AAAA"); resp.StatusCode != http.StatusBadRequest || !strings.Contains(page, "Incorrect session pairing code") {
+		t.Fatalf("wrong code: status=%d", resp.StatusCode)
+	}
+
+	// 5. Correct pairing code issues an authorization code bound to session abc.
+	resp, approvePage := approve("abc", strings.ToLower(strings.ReplaceAll(SessionCodeFor("abc", testSecret), "-", " ")))
+	if resp.StatusCode != http.StatusFound {
+		t.Fatalf("approve status=%d body=%s", resp.StatusCode, approvePage)
+	}
+	location, err := url.Parse(resp.Header.Get("Location"))
+	if err != nil {
+		t.Fatalf("authorize redirect: %v", err)
+	}
+	if location.Query().Get("state") != "shared-state" || location.Query().Get("code") == "" {
+		t.Fatalf("authorize redirect = %s", location)
+	}
+	authCode := location.Query().Get("code")
+
+	// 6. Token exchange.
+	tokenForm := url.Values{
+		"grant_type":    {"authorization_code"},
+		"code":          {authCode},
+		"redirect_uri":  {redirectURI},
+		"client_id":     {registered.ClientID},
+		"code_verifier": {verifier},
+		"resource":      {"https://mcp.test/mcp"},
+	}
+	resp, body = doPublic(t, client, ts.URL, "mcp.test", http.MethodPost, "/token", []byte(tokenForm.Encode()), map[string]string{"Content-Type": "application/x-www-form-urlencoded"})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("token status=%d body=%s", resp.StatusCode, body)
+	}
+	var tokens struct {
+		AccessToken  string `json:"access_token"`
+		RefreshToken string `json:"refresh_token"`
+		TokenType    string `json:"token_type"`
+	}
+	if err := json.Unmarshal(body, &tokens); err != nil || tokens.AccessToken == "" || tokens.RefreshToken == "" || tokens.TokenType != "Bearer" {
+		t.Fatalf("token response %q: %v", body, err)
+	}
+
+	// 7. The bearer token routes /mcp to session abc; the connector swaps the
+	// relay token for the local MCP token and never leaks the internal marker.
+	mcpBody := `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`
+	resp, body = doPublic(t, client, ts.URL, "mcp.test", http.MethodPost, "/mcp", []byte(mcpBody), map[string]string{
+		"Authorization": "Bearer " + tokens.AccessToken,
+		"Content-Type":  "application/json",
+	})
+	if resp.StatusCode != http.StatusOK || string(body) != `{"ok":true}` {
+		t.Fatalf("authenticated /mcp status=%d body=%q", resp.StatusCode, body)
+	}
+	got := <-seen
+	if got.path != "/mcp" || got.host != "mcp.test" || got.proto != "https" || got.prefix != "" || got.auth != "Bearer "+localToken || got.sessionHeader != "" || got.body != mcpBody {
+		t.Errorf("upstream saw %+v", got)
+	}
+
+	// 8. Invalid tokens are rejected with the metadata hint.
+	resp, _ = doPublic(t, client, ts.URL, "mcp.test", http.MethodPost, "/mcp", []byte(mcpBody), map[string]string{"Authorization": "Bearer not-a-token"})
+	if resp.StatusCode != http.StatusUnauthorized || !strings.Contains(resp.Header.Get("WWW-Authenticate"), `error="invalid_token"`) {
+		t.Fatalf("invalid token: status=%d auth=%q", resp.StatusCode, resp.Header.Get("WWW-Authenticate"))
+	}
+
+	// 9. Refresh rotates the refresh token and the new access token works.
+	refreshForm := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {tokens.RefreshToken}, "client_id": {registered.ClientID}}
+	resp, body = doPublic(t, client, ts.URL, "mcp.test", http.MethodPost, "/token", []byte(refreshForm.Encode()), map[string]string{"Content-Type": "application/x-www-form-urlencoded"})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("refresh status=%d body=%s", resp.StatusCode, body)
+	}
+	var refreshed struct {
+		AccessToken  string `json:"access_token"`
+		RefreshToken string `json:"refresh_token"`
+	}
+	if err := json.Unmarshal(body, &refreshed); err != nil || refreshed.AccessToken == "" || refreshed.AccessToken == tokens.AccessToken || refreshed.RefreshToken == tokens.RefreshToken {
+		t.Fatalf("refresh response %q: %v", body, err)
+	}
+	resp, body = doPublic(t, client, ts.URL, "mcp.test", http.MethodPost, "/token", []byte(refreshForm.Encode()), map[string]string{"Content-Type": "application/x-www-form-urlencoded"})
+	if resp.StatusCode != http.StatusBadRequest || !strings.Contains(string(body), "invalid_grant") {
+		t.Fatalf("reused refresh token: status=%d body=%s", resp.StatusCode, body)
+	}
+	resp, _ = doPublic(t, client, ts.URL, "mcp.test", http.MethodPost, "/mcp", []byte(mcpBody), map[string]string{
+		"Authorization": "Bearer " + refreshed.AccessToken,
+		"Content-Type":  "application/json",
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("refreshed access token status=%d", resp.StatusCode)
+	}
+	<-seen
+}
+
+// fakeLocalMCP mimics the local rta-mcp OAuth server and protected /mcp
+// endpoint: it requires a local bearer token that the connector must obtain on
+// its own via dynamic registration + authorization + token exchange. Like the
+// real rta-mcp server, issued tokens are bound to the OAuth resource derived
+// from each request's Host and X-Forwarded-Proto, so a token obtained for the
+// loopback address is rejected when the relayed request arrives with the
+// public Host.
+type fakeLocalMCP struct {
+	mu              sync.Mutex
+	clients         map[string]bool
+	codes           map[string]fakeLocalCode
+	access          map[string]string
+	refresh         map[string]string
+	grants          int
+	tokenSeq        int
+	pendingRedirect string
+	pendingState    string
+	pendingResource string
+}
+
+type fakeLocalCode struct {
+	redirect string
+	resource string
+}
+
+func fakeLocalResourceFor(r *http.Request) string {
+	scheme := "http"
+	if proto := strings.ToLower(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto"))); proto == "https" || proto == "http" {
+		scheme = proto
+	}
+	return scheme + "://" + r.Host + "/mcp"
+}
+
+func newFakeLocalMCP(t *testing.T) (*httptest.Server, *fakeLocalMCP) {
+	t.Helper()
+	f := &fakeLocalMCP{
+		clients: make(map[string]bool),
+		codes:   make(map[string]fakeLocalCode),
+		access:  make(map[string]string),
+		refresh: make(map[string]string),
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/register", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			RedirectURIs []string `json:"redirect_uris"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || len(body.RedirectURIs) == 0 {
+			http.Error(w, "bad registration", http.StatusBadRequest)
+			return
+		}
+		f.mu.Lock()
+		f.grants++
+		id := fmt.Sprintf("local-client-%d", f.grants)
+		f.clients[id] = true
+		f.mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(map[string]any{"client_id": id, "redirect_uris": body.RedirectURIs})
+	})
+	mux.HandleFunc("/authorize", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			resource := strings.TrimSpace(r.URL.Query().Get("resource"))
+			if resource != "" && strings.TrimRight(resource, "/") != fakeLocalResourceFor(r) {
+				target, _ := url.Parse(r.URL.Query().Get("redirect_uri"))
+				query := target.Query()
+				query.Set("error", "invalid_target")
+				query.Set("state", r.URL.Query().Get("state"))
+				target.RawQuery = query.Encode()
+				http.Redirect(w, r, target.String(), http.StatusFound)
+				return
+			}
+			f.mu.Lock()
+			f.pendingRedirect = r.URL.Query().Get("redirect_uri")
+			f.pendingState = r.URL.Query().Get("state")
+			f.pendingResource = resource
+			f.mu.Unlock()
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = io.WriteString(w, `<form method="post" action="/authorize"><input type="hidden" name="request_id" value="local-req-1"></form>`)
+			return
+		}
+		_ = r.ParseForm()
+		if r.PostForm.Get("request_id") != "local-req-1" || r.PostForm.Get("decision") != "approve" {
+			http.Error(w, "bad consent", http.StatusBadRequest)
+			return
+		}
+		f.mu.Lock()
+		code := fmt.Sprintf("local-code-%d", len(f.codes)+1)
+		f.codes[code] = fakeLocalCode{redirect: f.pendingRedirect, resource: f.pendingResource}
+		target, _ := url.Parse(f.pendingRedirect)
+		query := target.Query()
+		query.Set("code", code)
+		query.Set("state", f.pendingState)
+		target.RawQuery = query.Encode()
+		f.mu.Unlock()
+		w.Header().Set("Cache-Control", "no-store")
+		http.Redirect(w, r, target.String(), http.StatusFound)
+	})
+	issue := func(w http.ResponseWriter, resource string) {
+		f.mu.Lock()
+		f.tokenSeq++
+		access := fmt.Sprintf("local-access-%d", f.tokenSeq)
+		refresh := fmt.Sprintf("local-refresh-%d", f.tokenSeq)
+		f.access[access] = resource
+		f.refresh[refresh] = resource
+		f.mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"access_token":  access,
+			"token_type":    "Bearer",
+			"expires_in":    3600,
+			"refresh_token": refresh,
+		})
+	}
+	mux.HandleFunc("/token", func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		requestResource := strings.TrimSpace(r.PostForm.Get("resource"))
+		localResource := fakeLocalResourceFor(r)
+		switch r.PostForm.Get("grant_type") {
+		case "authorization_code":
+			f.mu.Lock()
+			entry, ok := f.codes[r.PostForm.Get("code")]
+			if ok {
+				delete(f.codes, r.PostForm.Get("code"))
+			}
+			f.mu.Unlock()
+			if !ok || entry.redirect != r.PostForm.Get("redirect_uri") || r.PostForm.Get("code_verifier") == "" {
+				http.Error(w, `{"error":"invalid_grant"}`, http.StatusBadRequest)
+				return
+			}
+			if requestResource != "" && requestResource != entry.resource && requestResource != localResource {
+				http.Error(w, `{"error":"invalid_target"}`, http.StatusBadRequest)
+				return
+			}
+			bound := entry.resource
+			if bound == "" {
+				bound = localResource
+			}
+			issue(w, bound)
+		case "refresh_token":
+			f.mu.Lock()
+			bound, ok := f.refresh[r.PostForm.Get("refresh_token")]
+			if ok {
+				delete(f.refresh, r.PostForm.Get("refresh_token"))
+			}
+			f.mu.Unlock()
+			if !ok {
+				http.Error(w, `{"error":"invalid_grant"}`, http.StatusBadRequest)
+				return
+			}
+			if requestResource != "" && bound != "" && requestResource != bound {
+				http.Error(w, `{"error":"invalid_target"}`, http.StatusBadRequest)
+				return
+			}
+			issue(w, bound)
+		default:
+			http.Error(w, `{"error":"unsupported_grant_type"}`, http.StatusBadRequest)
+		}
+	})
+	mux.HandleFunc("/mcp", func(w http.ResponseWriter, r *http.Request) {
+		token := bearerToken(r.Header.Get("Authorization"))
+		f.mu.Lock()
+		bound, ok := f.access[token]
+		f.mu.Unlock()
+		if !ok || bound != fakeLocalResourceFor(r) {
+			w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="http://127.0.0.1/.well-known/oauth-protected-resource/mcp"`)
+			http.Error(w, "invalid or expired token", http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"local":true}`)
+	})
+	ts := httptest.NewServer(mux)
+	t.Cleanup(ts.Close)
+	return ts, f
+}
+
+func (f *fakeLocalMCP) localGrants() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.grants
+}
+
+func TestSharedRelayAutoLocalOAuth(t *testing.T) {
+	_, ts := newTestRelay(t, RelayConfig{PublicHost: "mcp.test", PublicScheme: "https"})
+	local, fake := newFakeLocalMCP(t)
+
+	ready := startConnector(t, ClientConfig{
+		RelayURL: ts.URL,
+		TunnelID: "abc",
+		Secret:   testSecret,
+		Upstream: local.URL,
+	})
+	waitReady(t, ready)
+
+	// Complete the relay's OAuth flow to obtain a relay access token.
+	client := testClient()
+	redirectURI := "http://127.0.0.1:8765/callback"
+	registerBody := `{"client_name":"auto-local","redirect_uris":["` + redirectURI + `"],"token_endpoint_auth_method":"none"}`
+	resp, body := doPublic(t, client, ts.URL, "mcp.test", http.MethodPost, "/register", []byte(registerBody), map[string]string{"Content-Type": "application/json"})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("register status=%d body=%s", resp.StatusCode, body)
+	}
+	var registered struct {
+		ClientID string `json:"client_id"`
+	}
+	_ = json.Unmarshal(body, &registered)
+	verifier := "auto-local-verifier-0123456789abcdefghijklmnopqrstuvwxyz"
+	authorizeQuery := url.Values{
+		"response_type":         {"code"},
+		"client_id":             {registered.ClientID},
+		"redirect_uri":          {redirectURI},
+		"code_challenge":        {relayPKCEChallenge(verifier)},
+		"code_challenge_method": {"S256"},
+		"state":                 {"auto-state"},
+	}
+	resp, body = doPublic(t, client, ts.URL, "mcp.test", http.MethodGet, "/authorize?"+authorizeQuery.Encode(), nil, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("authorize status=%d body=%s", resp.StatusCode, body)
+	}
+	requestID := regexp.MustCompile(`name="request_id" value="([^"]+)"`).FindStringSubmatch(string(body))[1]
+	form := url.Values{"request_id": {requestID}, "decision": {"approve"}, "session_id": {"abc"}, "access_code": {SessionCodeFor("abc", testSecret)}}
+	resp, body = doPublic(t, client, ts.URL, "mcp.test", http.MethodPost, "/authorize", []byte(form.Encode()), map[string]string{"Content-Type": "application/x-www-form-urlencoded"})
+	if resp.StatusCode != http.StatusFound {
+		t.Fatalf("approve status=%d body=%s", resp.StatusCode, body)
+	}
+	location, _ := url.Parse(resp.Header.Get("Location"))
+	tokenForm := url.Values{
+		"grant_type":    {"authorization_code"},
+		"code":          {location.Query().Get("code")},
+		"redirect_uri":  {redirectURI},
+		"client_id":     {registered.ClientID},
+		"code_verifier": {verifier},
+	}
+	resp, body = doPublic(t, client, ts.URL, "mcp.test", http.MethodPost, "/token", []byte(tokenForm.Encode()), map[string]string{"Content-Type": "application/x-www-form-urlencoded"})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("token status=%d body=%s", resp.StatusCode, body)
+	}
+	var tokens struct {
+		AccessToken string `json:"access_token"`
+	}
+	_ = json.Unmarshal(body, &tokens)
+
+	// First relayed request gets a local 401, the connector authorizes itself
+	// against the local MCP server and retries.
+	headers := map[string]string{"Authorization": "Bearer " + tokens.AccessToken, "Content-Type": "application/json"}
+	resp, body = doPublic(t, client, ts.URL, "mcp.test", http.MethodPost, "/mcp", []byte(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`), headers)
+	if resp.StatusCode != http.StatusOK || string(body) != `{"local":true}` {
+		t.Fatalf("first relayed request: status=%d body=%q", resp.StatusCode, body)
+	}
+	if fake.localGrants() != 1 {
+		t.Fatalf("local client registrations = %d, want 1", fake.localGrants())
+	}
+	// Second request reuses the cached local token.
+	resp, body = doPublic(t, client, ts.URL, "mcp.test", http.MethodPost, "/mcp", []byte(`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`), headers)
+	if resp.StatusCode != http.StatusOK || string(body) != `{"local":true}` {
+		t.Fatalf("second relayed request: status=%d body=%q", resp.StatusCode, body)
+	}
+	if fake.localGrants() != 1 {
+		t.Fatalf("local client registrations after second request = %d, want 1", fake.localGrants())
 	}
 }
 

@@ -12,14 +12,18 @@ type tone struct {
 	background, ink, dot ui.Color
 }
 
-// palette holds every semantic color token for the native desktop UI.
-// Light and dark palettes are tuned independently per role rather than inverted.
+// palette holds every semantic color token for the native desktop UI,
+// faithfully mirroring the original Wails Material 3 teal light-first palette
+// and its matching dark theme.
 type palette struct {
 	dark                                                bool
 	railTop, railBottom, pageTop, pageBottom, bar, card ui.Color
-	line, grid, axis, field, fieldLine, head, codeBg    ui.Color
+	line, subtleLine, activeLine, grid, axis            ui.Color
+	field, fieldLine, head, codeBg, primaryWash         ui.Color
+	cardInner, panelInset                               ui.Color
 	ink, body, muted                                    ui.Color
 	accent, accentFill, accentHover, accentInk          ui.Color
+	brandStart, brandEnd                                ui.Color
 	onAccent, navActive, hover, pressed                 ui.Color
 	avatar, toggle, knob                                ui.Color
 	shadow, tipShadow                                   ui.Color
@@ -28,104 +32,123 @@ type palette struct {
 	slices                                              [5]ui.Color
 }
 
+// lightPalette mirrors desktop/frontend/src/app.css :root tokens.
 var lightPalette = palette{
 	dark:        false,
-	railTop:     ui.Hex("#FBFBFE"),
-	railBottom:  ui.Hex("#F7F9FE"),
-	pageTop:     ui.Hex("#F6F7FC"),
-	pageBottom:  ui.Hex("#EEF1F8"),
-	bar:         ui.Hex("#F7F8FD"),
-	card:        ui.Hex("#FEFEFF"),
-	line:        ui.Hex("#E6E9F0"),
-	grid:        ui.Hex("#E7E9F0"),
-	axis:        ui.Hex("#BCC5D5"),
-	field:       ui.Hex("#F4F5FA"),
-	fieldLine:   ui.Hex("#DCE1EB"),
-	head:        ui.Hex("#F2F4FA"),
-	codeBg:      ui.Hex("#F1F3F9"),
-	ink:         ui.Hex("#0B1220"),
-	body:        ui.Hex("#434A62"),
-	muted:       ui.Hex("#545B75"),
-	accent:      ui.Hex("#0A5FFE"),
-	accentFill:  ui.Hex("#0A5FFE"),
-	accentHover: ui.Hex("#0952DF"),
-	accentInk:   ui.Hex("#0A52EE"),
+	railTop:     ui.Hex("#F5F7F9"),
+	railBottom:  ui.Hex("#F1F4F7"),
+	pageTop:     ui.Hex("#F8FAFB"),
+	pageBottom:  ui.Hex("#F2F5F8"),
+	bar:         ui.Hex("#FFFFFF"),
+	card:        ui.Hex("#FFFFFF"),
+	line:        ui.Hex("#D2D9E2"),
+	subtleLine:  ui.Hex("#E3E8EE"),
+	activeLine:  ui.Hex("#67C2B6"),
+	grid:        ui.Hex("#E0E5EB"),
+	axis:        ui.Hex("#B8C2CE"),
+	field:       ui.Hex("#F2F4F7"),
+	fieldLine:   ui.Hex("#C7D0DA"),
+	head:        ui.Hex("#F1F4F7"),
+	codeBg:      ui.Hex("#ECF0F4"),
+	primaryWash: ui.Hex("#E5F4F1"),
+	cardInner:   ui.Hex("#F7F9FB"),
+	panelInset:  ui.Hex("#EEF2F5"),
+	ink:         ui.Hex("#151E28"),
+	body:        ui.Hex("#394452"),
+	muted:       ui.Hex("#556374"),
+	accent:      ui.Hex("#0F766E"),
+	accentFill:  ui.Hex("#0F766E"),
+	accentHover: ui.Hex("#0B5E58"),
+	accentInk:   ui.Hex("#0A4C47"),
+	brandStart:  ui.Hex("#159589"),
+	brandEnd:    ui.Hex("#0F6B64"),
 	onAccent:    ui.Hex("#FFFFFF"),
-	navActive:   ui.Hex("#E3EBFC"),
-	hover:       ui.Hex("#EEF1F9"),
-	pressed:     ui.Hex("#E1E6F3"),
-	avatar:      ui.Hex("#DAE6FE"),
-	toggle:      ui.Hex("#DAE2F5"),
+	navActive:   ui.Hex("#E0F1EE"),
+	hover:       ui.Hex("#ECEFF3"),
+	pressed:     ui.Hex("#E0E5EC"),
+	avatar:      ui.Hex("#D6F2ED"),
+	toggle:      ui.Hex("#DCE2E8"),
 	knob:        ui.Hex("#FFFFFF"),
-	shadow:      ui.RGBA(15, 23, 42, 0.05),
-	tipShadow:   ui.RGBA(15, 23, 42, 0.18),
-	areaStrong:  ui.Hex("#0A5FFE").Alpha(0.20),
-	areaFaint:   ui.Hex("#0A5FFE").Alpha(0.03),
-	good:        tone{ui.Hex("#D9F5DB"), ui.Hex("#146C1E"), ui.Hex("#0E7A12")},
-	info:        tone{ui.Hex("#DBEAFE"), ui.Hex("#12308F"), ui.Hex("#0A5FFE")},
-	warn:        tone{ui.Hex("#FEF3C7"), ui.Hex("#8A4B08"), ui.Hex("#D97706")},
-	bad:         tone{ui.Hex("#FEE5E5"), ui.Hex("#A31818"), ui.Hex("#E5191D")},
+	shadow:      ui.RGBA(15, 23, 42, 0.055),
+	tipShadow:   ui.RGBA(15, 23, 42, 0.16),
+	areaStrong:  ui.Hex("#0F766E").Alpha(0.18),
+	areaFaint:   ui.Hex("#0F766E").Alpha(0.02),
+	good:        tone{ui.Hex("#DCFCE7"), ui.Hex("#126B42"), ui.Hex("#16794A")},
+	info:        tone{ui.Hex("#E6F0FB"), ui.Hex("#244E78"), ui.Hex("#3B6EA8")},
+	warn:        tone{ui.Hex("#FFF4CC"), ui.Hex("#7A5200"), ui.Hex("#B47B00")},
+	bad:         tone{ui.Hex("#FFDAD6"), ui.Hex("#93000A"), ui.Hex("#BA1A1A")},
 	slices: [5]ui.Color{
-		ui.Hex("#0A5FFE"),
-		ui.Hex("#4B8BFE"),
-		ui.Hex("#7FAEFE"),
-		ui.Hex("#B8D3FE"),
-		ui.Hex("#DFE4EE"),
+		ui.Hex("#0F766E"),
+		ui.Hex("#1D9A8E"),
+		ui.Hex("#5AB8AE"),
+		ui.Hex("#97D3CC"),
+		ui.Hex("#CBD5E1"),
 	},
 }
 
+// darkPalette mirrors desktop/frontend/src/app.css :root[data-theme="dark"] tokens.
 var darkPalette = palette{
 	dark:        true,
-	railTop:     ui.Hex("#0F1524"),
-	railBottom:  ui.Hex("#0F1524"),
-	pageTop:     ui.Hex("#0B0F1A"),
-	pageBottom:  ui.Hex("#0B0F1A"),
-	bar:         ui.Hex("#0F1524"),
-	card:        ui.Hex("#141B2C"),
-	line:        ui.Hex("#232C40"),
-	grid:        ui.Hex("#232C40"),
-	axis:        ui.Hex("#3B465E"),
-	field:       ui.Hex("#182034"),
-	fieldLine:   ui.Hex("#2A3450"),
-	head:        ui.Hex("#1A2236"),
-	codeBg:      ui.Hex("#101726"),
-	ink:         ui.Hex("#F3F6FC"),
-	body:        ui.Hex("#C4CCDD"),
-	muted:       ui.Hex("#8E98AE"),
-	accent:      ui.Hex("#3D7BFF"),
-	accentFill:  ui.Hex("#2F6BF2"), // >= 4.66:1 contrast under white text
-	accentHover: ui.Hex("#3B76F6"),
-	accentInk:   ui.Hex("#7CAEFF"),
+	railTop:     ui.Hex("#0B0E12"),
+	railBottom:  ui.Hex("#0A0D11"),
+	pageTop:     ui.Hex("#10141A"),
+	pageBottom:  ui.Hex("#0C0F14"),
+	bar:         ui.Hex("#12161C"),
+	card:        ui.Hex("#161B22"),
+	line:        ui.Hex("#2C3542"),
+	subtleLine:  ui.Hex("#212832"),
+	activeLine:  ui.Hex("#2E9086"),
+	grid:        ui.Hex("#232B36"),
+	axis:        ui.Hex("#495668"),
+	field:       ui.Hex("#11151B"),
+	fieldLine:   ui.Hex("#384352"),
+	head:        ui.Hex("#1E242E"),
+	codeBg:      ui.Hex("#10141A"),
+	primaryWash: ui.Hex("#133332"),
+	cardInner:   ui.Hex("#1C222B"),
+	panelInset:  ui.Hex("#10141A"),
+	ink:         ui.Hex("#F5F7FA"),
+	body:        ui.Hex("#CDD6E1"),
+	muted:       ui.Hex("#9AA6B5"),
+	accent:      ui.Hex("#66DAC9"),
+	accentFill:  ui.Hex("#0F766E"), // >= 5.4:1 contrast under white text
+	accentHover: ui.Hex("#148E84"),
+	accentInk:   ui.Hex("#78E0D1"),
+	brandStart:  ui.Hex("#1AAA9B"),
+	brandEnd:    ui.Hex("#0F766E"),
 	onAccent:    ui.Hex("#FFFFFF"),
-	navActive:   ui.Hex("#1B2B4D"),
-	hover:       ui.Hex("#18213A"),
-	pressed:     ui.Hex("#1F2B48"),
-	avatar:      ui.Hex("#1F3566"),
-	toggle:      ui.Hex("#232D45"),
-	knob:        ui.Hex("#394968"),
-	shadow:      ui.RGBA(0, 0, 0, 0.25),
-	tipShadow:   ui.RGBA(0, 0, 0, 0.42),
-	areaStrong:  ui.Hex("#3D7BFF").Alpha(0.28),
-	areaFaint:   ui.Hex("#3D7BFF").Alpha(0.03),
-	good:        tone{ui.Hex("#12331F"), ui.Hex("#7CE2A0"), ui.Hex("#45C46B")},
-	info:        tone{ui.Hex("#15294F"), ui.Hex("#9CC2FF"), ui.Hex("#3D7BFF")},
-	warn:        tone{ui.Hex("#3A280E"), ui.Hex("#FCD34D"), ui.Hex("#F59E0B")},
-	bad:         tone{ui.Hex("#3A1618"), ui.Hex("#F7A9A9"), ui.Hex("#F0545A")},
+	navActive:   ui.Hex("#143533"),
+	hover:       ui.Hex("#212833"),
+	pressed:     ui.Hex("#293240"),
+	avatar:      ui.Hex("#124844"),
+	toggle:      ui.Hex("#242D39"),
+	knob:        ui.Hex("#5B6B7F"),
+	shadow:      ui.RGBA(0, 0, 0, 0.34),
+	tipShadow:   ui.RGBA(0, 0, 0, 0.50),
+	areaStrong:  ui.Hex("#66DAC9").Alpha(0.24),
+	areaFaint:   ui.Hex("#66DAC9").Alpha(0.03),
+	good:        tone{ui.Hex("#123526"), ui.Hex("#88EEB4"), ui.Hex("#3FCF82")},
+	info:        tone{ui.Hex("#162E48"), ui.Hex("#B8D9FA"), ui.Hex("#5C9CE0")},
+	warn:        tone{ui.Hex("#3B2E0E"), ui.Hex("#FFDF91"), ui.Hex("#E7B444")},
+	bad:         tone{ui.Hex("#3E191C"), ui.Hex("#FFB3AA"), ui.Hex("#F26F66")},
 	slices: [5]ui.Color{
-		ui.Hex("#3D7BFF"),
-		ui.Hex("#6BA5FA"),
-		ui.Hex("#355C9C"),
-		ui.Hex("#2A426E"),
-		ui.Hex("#3A4254"),
+		ui.Hex("#66DAC9"),
+		ui.Hex("#38A598"),
+		ui.Hex("#277871"),
+		ui.Hex("#3B6EA8"),
+		ui.Hex("#4B596B"),
 	},
 }
 
 func (p *palette) channels() []*ui.Color {
 	return []*ui.Color{
 		&p.railTop, &p.railBottom, &p.pageTop, &p.pageBottom, &p.bar, &p.card,
-		&p.line, &p.grid, &p.axis, &p.field, &p.fieldLine, &p.head, &p.codeBg,
+		&p.line, &p.subtleLine, &p.activeLine, &p.grid, &p.axis,
+		&p.field, &p.fieldLine, &p.head, &p.codeBg, &p.primaryWash,
+		&p.cardInner, &p.panelInset,
 		&p.ink, &p.body, &p.muted,
 		&p.accent, &p.accentFill, &p.accentHover, &p.accentInk,
+		&p.brandStart, &p.brandEnd,
 		&p.onAccent, &p.navActive, &p.hover, &p.pressed,
 		&p.avatar, &p.toggle, &p.knob,
 		&p.shadow, &p.tipShadow,
@@ -160,7 +183,7 @@ func (p *palette) theme(dark bool) *ui.Theme {
 		t = *ui.DarkTheme()
 	}
 	t.Dark = dark
-	t.Background = p.pageTop
+	t.Background = p.pageBottom
 	t.Surface = p.card
 	t.SurfaceHover = p.hover
 	t.SurfacePressed = p.pressed
@@ -175,20 +198,20 @@ func (p *palette) theme(dark bool) *ui.Theme {
 	t.Success = p.good.dot
 	t.Warning = p.warn.dot
 	t.Danger = p.bad.dot
-	t.Selection = p.accent.Alpha(0.22)
+	t.Selection = p.accent.Alpha(0.18)
 	t.Focus = p.accent
 	t.FocusRingWidth = 2
 	t.FocusRingOffset = 1
 	t.Inverse = p.ink
 	t.InverseText = p.pageTop
-	t.Radius = 8
+	t.Radius = 10
 	t.Spacing = 4
-	t.FontSize = 14
+	t.FontSize = 13.5
 	if dark {
-		t.Scrollbar = ui.RGBA(255, 255, 255, 0.24)
-		t.Selection = p.accent.Alpha(0.35)
+		t.Scrollbar = ui.RGBA(255, 255, 255, 0.22)
+		t.Selection = p.accent.Alpha(0.28)
 	} else {
-		t.Scrollbar = ui.RGBA(15, 23, 42, 0.22)
+		t.Scrollbar = ui.RGBA(15, 23, 42, 0.20)
 	}
 	return &t
 }

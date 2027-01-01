@@ -25,11 +25,12 @@ const MaximumRelayRequestBytes = 8 << 20
 type relayEndpoint struct{ method, address, fields string }
 
 var relayEndpoints = map[string]relayEndpoint{
-	"captcha": {http.MethodGet, "https://mansso.rta-os.com/getVerifyCodeImg", "verifyCodeFlag"},
-	"login":   {http.MethodGet, "https://mansso.rta-os.com/doLogin", "redirectURL account password verifyCode verifyCodeFlag"},
-	"stores":  {http.MethodGet, "https://manrdprequisition-partner.rta-os.com/appQuery/listStore", ""},
-	"article": {http.MethodPost, "https://dsa-api-partner.rta-os.com/open/data/query", "showColumns filterParam orderByColumns viewCode pageSize columnSeq pageNum queryParam"},
-	"trend":   {http.MethodPost, "https://cockpit-report-gateway.rta-os.com/data/pc/v1/query", "pageCode moduleCode tabCode serviceCode dataCode queryParam filterParam showColumns pageNum pageSize"},
+	"captcha":       {http.MethodGet, "https://mansso.rta-os.com/getVerifyCodeImg", "verifyCodeFlag"},
+	"login":         {http.MethodGet, "https://mansso.rta-os.com/doLogin", "redirectURL account password verifyCode verifyCodeFlag"},
+	"stores":        {http.MethodGet, "https://manrdprequisition-partner.rta-os.com/appQuery/listStore", ""},
+	"productDetail": {http.MethodPost, "https://manrdprequisition-partner.rta-os.com/appQuery/detail", "shopId rfId"},
+	"article":       {http.MethodPost, "https://dsa-api-partner.rta-os.com/open/data/query", "showColumns filterParam orderByColumns viewCode pageSize columnSeq pageNum queryParam"},
+	"trend":         {http.MethodPost, "https://cockpit-report-gateway.rta-os.com/data/pc/v1/query", "pageCode moduleCode tabCode serviceCode dataCode queryParam filterParam showColumns pageNum pageSize"},
 }
 
 // BuildRelayUpstream reconstructs an allowlisted request. Errors deliberately

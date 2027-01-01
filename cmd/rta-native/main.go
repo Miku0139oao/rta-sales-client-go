@@ -156,7 +156,7 @@ func main() {
 			MinWidth:        1024,
 			MinHeight:       680,
 			StateKey:        "main",
-			BackgroundColor: "light-dark(#F6F7FC, #0B0F1A)",
+			BackgroundColor: "light-dark(#F4F6F8, #0F1217)",
 			Content:         ui.View(uiState.View),
 		})
 		uiState.SetWindow(mainWin)

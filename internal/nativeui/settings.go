@@ -16,35 +16,76 @@ import (
 
 const settingsFileName = "native-ui-settings.json"
 
+// TableSortPref stores persisted sort column and direction for an analysis table.
+type TableSortPref struct {
+	Column     string `json:"column"`
+	Descending bool   `json:"descending,omitempty"`
+}
+
+// MCPTunnelSession stores one relay tunnel session bound to this desktop
+// client. Each session connects to the relay as its own tunnel and has its own
+// pairing code.
+type MCPTunnelSession struct {
+	ID     string `json:"id"`
+	Secret string `json:"secret"`
+	Name   string `json:"name,omitempty"`
+}
+
 // Settings holds persisted preferences for the MyGo native UI.
 type Settings struct {
-	Theme              string `json:"theme"`  // "system", "light", "dark"
-	Locale             string `json:"locale"` // "zh-TW", "en"
-	MaxJobs            int    `json:"maxJobs"`
-	Concurrency        int    `json:"concurrency"`
-	MappingPath        string `json:"mappingPath,omitempty"`
-	MCPHTTPAddr        string `json:"mcpHttpAddr,omitempty"`
-	MCPPublicURL       string `json:"mcpPublicUrl,omitempty"`
-	MCPAutoStart       bool   `json:"mcpAutoStart,omitempty"`
-	MCPRelayURL        string `json:"mcpRelayUrl,omitempty"`
-	MCPRelayConnectKey string `json:"mcpRelayConnectKey,omitempty"`
-	MCPTunnelID        string `json:"mcpTunnelId,omitempty"`
-	MCPTunnelSecret    string `json:"mcpTunnelSecret,omitempty"`
-	RelayListenAddr    string `json:"relayListenAddr,omitempty"`
-	RelayStaticDir     string `json:"relayStaticDir,omitempty"`
-	RelayRemoteURL     string `json:"relayRemoteUrl,omitempty"`
-	RelayClientEnabled bool   `json:"relayClientEnabled,omitempty"`
+	Theme              string                   `json:"theme"`  // "system", "light", "dark"
+	Locale             string                   `json:"locale"` // "zh-TW", "en"
+	AutoCheckUpdates   *bool                    `json:"autoCheckUpdates,omitempty"`
+	MaxJobs            int                      `json:"maxJobs"`
+	Concurrency        int                      `json:"concurrency"`
+	SimulateStoreCount int                      `json:"simulateStoreCount,omitempty"`
+	RankingLimit       int                      `json:"rankingLimit,omitempty"`
+	AnalysisProfileID  string                   `json:"analysisProfileId,omitempty"`
+	AnalysisMode       int                      `json:"analysisMode,omitempty"`
+	AnalysisMonth      string                   `json:"analysisMonth,omitempty"`
+	AnalysisFrom       string                   `json:"analysisFrom,omitempty"`
+	AnalysisTo         string                   `json:"analysisTo,omitempty"`
+	AnalysisCatLevel   int                      `json:"analysisCatLevel,omitempty"`
+	AnalysisStoreIDs   []string                 `json:"analysisStoreIds,omitempty"`
+	AnalysisExclGifts  bool                     `json:"analysisExclGifts,omitempty"`
+	AnalysisExclStamps bool                     `json:"analysisExclStamps,omitempty"`
+	TableSorts         map[string]TableSortPref `json:"tableSorts,omitempty"`
+	TableColumns       map[string][]string      `json:"tableColumns,omitempty"`
+	MappingPath        string                   `json:"mappingPath,omitempty"`
+	UseLocalMapping    bool                     `json:"useLocalMapping,omitempty"`
+	MCPHTTPAddr        string                   `json:"mcpHttpAddr,omitempty"`
+	MCPPublicURL       string                   `json:"mcpPublicUrl,omitempty"`
+	MCPBearerToken     string                   `json:"mcpBearerToken,omitempty"`
+	MCPAutoStart       bool                     `json:"mcpAutoStart,omitempty"`
+	MCPRelayURL        string                   `json:"mcpRelayUrl,omitempty"`
+	MCPRelayConnectKey string                   `json:"mcpRelayConnectKey,omitempty"`
+	// MCPTunnelID/MCPTunnelSecret mirror the first session for older builds;
+	// MCPTunnelSessions is the authoritative list.
+	MCPTunnelID        string             `json:"mcpTunnelId,omitempty"`
+	MCPTunnelSecret    string             `json:"mcpTunnelSecret,omitempty"`
+	MCPTunnelSessions  []MCPTunnelSession `json:"mcpTunnelSessions,omitempty"`
+	RelayListenAddr    string             `json:"relayListenAddr,omitempty"`
+	RelayStaticDir     string             `json:"relayStaticDir,omitempty"`
+	RelayRemoteURL     string             `json:"relayRemoteUrl,omitempty"`
+	RelayClientEnabled bool               `json:"relayClientEnabled,omitempty"`
+}
+
+func (s Settings) autoCheckUpdatesEnabled() bool {
+	return s.AutoCheckUpdates == nil || *s.AutoCheckUpdates
 }
 
 func defaultSettings() Settings {
 	return Settings{
-		Theme:           "system",
-		Locale:          "zh-TW",
-		MaxJobs:         2000,
-		Concurrency:     160,
-		MCPHTTPAddr:     "127.0.0.1:8788",
-		RelayListenAddr: "127.0.0.1:8787",
-		RelayRemoteURL:  "https://rtasales.com",
+		Theme:              "system",
+		Locale:             "zh-TW",
+		AutoCheckUpdates:   boolPtr(true),
+		MaxJobs:            defaultMaxJobs,
+		Concurrency:        defaultConcurrency,
+		SimulateStoreCount: defaultSimulateStoreCount,
+		RankingLimit:       defaultRankingLimit,
+		MCPHTTPAddr:        "127.0.0.1:8788",
+		RelayListenAddr:    "127.0.0.1:8787",
+		RelayRemoteURL:     "https://rtasales.com",
 	}
 }
 
@@ -67,17 +108,49 @@ func loadSettings(dataRoot string) Settings {
 	if parsed.Locale == "en" || parsed.Locale == "zh-TW" {
 		s.Locale = parsed.Locale
 	}
+	if parsed.AutoCheckUpdates != nil {
+		s.AutoCheckUpdates = boolPtr(*parsed.AutoCheckUpdates)
+	}
 	if parsed.MaxJobs > 0 {
-		s.MaxJobs = parsed.MaxJobs
+		s.MaxJobs = normalizeMaxJobs(parsed.MaxJobs)
 	}
 	if parsed.Concurrency > 0 {
-		s.Concurrency = parsed.Concurrency
+		s.Concurrency = normalizeConcurrency(parsed.Concurrency)
+	}
+	s.SimulateStoreCount = normalizeSimulateStoreCount(parsed.SimulateStoreCount)
+	s.RankingLimit = normalizeRankingLimit(parsed.RankingLimit)
+	s.AnalysisProfileID = strings.TrimSpace(parsed.AnalysisProfileID)
+	if parsed.AnalysisMode >= analysisModeMonth && parsed.AnalysisMode <= analysisModeWeek {
+		s.AnalysisMode = parsed.AnalysisMode
+	}
+	if validateMonth(parsed.AnalysisMonth) {
+		s.AnalysisMonth = strings.TrimSpace(parsed.AnalysisMonth)
+	}
+	if ok, _ := validateDateRange(parsed.AnalysisFrom, parsed.AnalysisTo); ok {
+		s.AnalysisFrom = strings.TrimSpace(parsed.AnalysisFrom)
+		s.AnalysisTo = strings.TrimSpace(parsed.AnalysisTo)
+	}
+	if parsed.AnalysisCatLevel >= 0 && parsed.AnalysisCatLevel <= 4 {
+		s.AnalysisCatLevel = parsed.AnalysisCatLevel
+	}
+	if len(parsed.AnalysisStoreIDs) > 0 {
+		s.AnalysisStoreIDs = parsed.AnalysisStoreIDs
+	}
+	s.AnalysisExclGifts = parsed.AnalysisExclGifts
+	s.AnalysisExclStamps = parsed.AnalysisExclStamps
+	if len(parsed.TableSorts) > 0 {
+		s.TableSorts = parsed.TableSorts
+	}
+	if len(parsed.TableColumns) > 0 {
+		s.TableColumns = parsed.TableColumns
 	}
 	s.MappingPath = strings.TrimSpace(parsed.MappingPath)
+	s.UseLocalMapping = parsed.UseLocalMapping
 	if addr := strings.TrimSpace(parsed.MCPHTTPAddr); addr != "" {
 		s.MCPHTTPAddr = addr
 	}
 	s.MCPPublicURL = strings.TrimSpace(parsed.MCPPublicURL)
+	s.MCPBearerToken = strings.TrimSpace(parsed.MCPBearerToken)
 	if addr := strings.TrimSpace(parsed.RelayListenAddr); addr != "" {
 		s.RelayListenAddr = addr
 	}
@@ -90,6 +163,11 @@ func loadSettings(dataRoot string) Settings {
 	s.MCPRelayConnectKey = strings.TrimSpace(parsed.MCPRelayConnectKey)
 	s.MCPTunnelID = strings.TrimSpace(parsed.MCPTunnelID)
 	s.MCPTunnelSecret = strings.TrimSpace(parsed.MCPTunnelSecret)
+	s.MCPTunnelSessions = normalizeMCPTunnelSessions(parsed.MCPTunnelSessions, s.MCPTunnelID, s.MCPTunnelSecret)
+	if len(s.MCPTunnelSessions) > 0 {
+		s.MCPTunnelID = s.MCPTunnelSessions[0].ID
+		s.MCPTunnelSecret = s.MCPTunnelSessions[0].Secret
+	}
 	s.RelayClientEnabled = parsed.RelayClientEnabled
 	return s
 }
