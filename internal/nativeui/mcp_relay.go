@@ -332,7 +332,7 @@ func (s *State) startRelaySessionLocked(sess *mcpRelaySession, parent context.Co
 	id, secret, name := sess.ID, sess.Secret, strings.TrimSpace(sess.Name)
 	disconnectedMsg := s.tr("連線中斷，正在重試…", "Disconnected, retrying…")
 	disconnectPrefix := s.tr("連線中斷，正在重試：", "Disconnected, retrying: ")
-	rejectedMsg := s.tr("Relay 拒絕連線（403 Forbidden）：公開 Relay（mcp.rtasales.com）不需要 Connect Key；若是自架 Relay，請確認 --connect-key 與 Connect Key 欄位相符（或資料夾中的 mcp-relay-connect-key 檔案），也可按該 Session 的「重新產生」後再試。", "Relay rejected the connection (403 Forbidden): the public relay (mcp.rtasales.com) needs no Connect Key; for a self-hosted relay check that the Connect Key matches its --connect-key (or the mcp-relay-connect-key file in the app data folder), or use Regenerate for this session and try again.")
+	rejectedMsg := s.tr("Relay 拒絕連線（403 Forbidden）：公開 Relay（mcp.rtasales.com）不需要 Connect Key；若是自架 Relay，請確認 --connect-key 與 Connect Key 欄位相符（或資料夾中的 mcp-relay-connect-key 檔案），也可換一組新的配對碼再試。", "Relay rejected the connection (403 Forbidden): the public relay (mcp.rtasales.com) needs no Connect Key; for a self-hosted relay check that the Connect Key matches its --connect-key (or the mcp-relay-connect-key file in the app data folder), or get a new pairing code and try again.")
 	go func() {
 		runErr := mcptunnel.Run(ctx, mcptunnel.ClientConfig{
 			RelayURL:    relayURL,
@@ -512,7 +512,7 @@ func (s *State) AddMCPTunnelSession() {
 	s.mcpRelayMu.Lock()
 	if len(s.mcpRelaySessions) >= maxMCPTunnelSessions {
 		s.mcpRelayMu.Unlock()
-		s.toast(fmt.Sprintf(s.tr("最多只能綁定 %d 個 Session", "At most %d sessions can be bound"), maxMCPTunnelSessions))
+		s.toast(fmt.Sprintf(s.tr("最多只能有 %d 組配對碼", "At most %d pairing codes"), maxMCPTunnelSessions))
 		s.update(func() {})
 		return
 	}
@@ -534,7 +534,7 @@ func (s *State) AddMCPTunnelSession() {
 			s.mcpRelayMu.Unlock()
 		}
 	}
-	s.toast(s.tr("已新增 Session", "Session added"))
+	s.toast(s.tr("已新增配對碼", "Pairing code added"))
 	s.update(func() {})
 }
 
@@ -573,7 +573,7 @@ func (s *State) RemoveMCPTunnelSession(id string) {
 		cancel()
 	}
 	s.persistSettings()
-	s.toast(s.tr("已移除 Session", "Session removed"))
+	s.toast(s.tr("已移除配對碼", "Pairing code removed"))
 	s.update(func() {})
 }
 
@@ -623,7 +623,7 @@ func (s *State) ResetMCPTunnelSession(id string) {
 			s.mcpRelayMu.Unlock()
 		}
 	}
-	s.toast(s.tr("已重新產生 Session 配對碼", "Session pairing code regenerated"))
+	s.toast(s.tr("已換成新的配對碼", "New pairing code ready"))
 	s.update(func() {})
 }
 

@@ -18,7 +18,6 @@ type navItemDef struct {
 	icon  *ui.SVG
 	label string
 	badge string
-	live  bool
 }
 
 // View renders the complete MyGo native desktop UI.
@@ -53,7 +52,7 @@ func (s *State) View(c *ui.Context) {
 			FillHeight().
 			Background(p.pageBottom).
 			Children(func() {
-				s.renderHeader(c, p, dark)
+				s.renderHeader(c, p)
 				s.renderActivityNotice(c, p)
 				if s.activePage != pageSettings && s.activePage != pageRelay {
 					s.renderUpdateNotice(c, p, false)
@@ -122,30 +121,13 @@ func (s *State) pageTitle() string {
 	}
 }
 
-func (s *State) pageSubtitle() string {
-	switch s.activePage {
-	case pageExcel:
-		return s.tr("掃描活頁簿、比對 RTA 銷售並安全另存", "Scan workbooks, compare RTA sales, and save a copy")
-	case pageAccounts:
-		return s.tr("憑證加密保存，清單順序決定優先權", "Credentials stored securely; list order sets priority")
-	case pageItemCodes:
-		return s.tr("管理銷售分析追蹤用的商品貨號群組", "Manage item-code groups for focused analysis")
-	case pageRelay, pageSettings:
-		return s.tr("外觀、查詢偏好、MCP 與 Relay 連線", "Appearance, preferences, MCP, and Relay")
-	default:
-		return s.tr("多門店銷售比較、類別佔比與商品洞察", "Multi-store comparison, category share, and product insights")
-	}
-}
-
-func (s *State) renderHeader(c *ui.Context, p *palette, dark bool) {
-	mcpRunning, mcpListen, _ := s.mcpHTTPStatus()
-	winW, _ := c.Size()
-	compact := winW < 1180
-
+// renderHeader names the page and shows whether AI assistants can reach this
+// computer. Language, theme and server controls live in Settings.
+func (s *State) renderHeader(c *ui.Context, p *palette) {
 	ui.Row(c).
 		FillWidth().
 		Height(topBarHeight).
-		Padding(0, 20, 0, 24).
+		Padding(0, 16, 0, 24).
 		Gap(10).
 		AlignItems(ui.Center).
 		Background(p.bar).
@@ -153,101 +135,52 @@ func (s *State) renderHeader(c *ui.Context, p *palette, dark bool) {
 		BorderColor(p.subtleLine).
 		Shrink(0).
 		Children(func() {
-			ui.Column(c).MinWidth(0).Grow(1).Shrink(1).Gap(1).Children(func() {
-				ui.Text(c, s.pageTitle()).FontSize(17.5).Bold().TextColor(p.ink).SingleLine().Role(ui.RoleHeading)
-				if !compact {
-					ui.Text(c, s.pageSubtitle()).FontSize(11.5).TextColor(p.muted).SingleLine()
-				}
-			})
-
-			// Compact right-side utility group (never clips at 1024px–1400px)
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
-				if !compact && s.relayClientApplied != "" {
-					inlineStatusDot(c, p.info.dot, p.info.ink, s.tr("Relay 路由", "Via Relay"))
-				}
-				if relayRunning, _, _, _ := s.relayStatus(); relayRunning && !compact {
-					inlineStatusDot(c, p.good.dot, p.good.ink, s.tr("RTA Relay", "RTA Relay"))
-				}
-				if mcpRelay := s.mcpRelayStatus(); mcpRelay.Connected && !compact {
-					inlineStatusDot(c, p.good.dot, p.good.ink, s.tr("通道已連線", "Tunnel live"))
-				}
-
-				if s.mcpSrv != nil {
-					mcpOn := mcpRunning
-					label := "MCP"
-					if mcpRunning && !compact {
-						label = fmt.Sprintf("MCP %s", mcpListen)
-					} else if mcpRunning {
-						label = "MCP ON"
-					}
-					ui.Row(c).
-						Height(30).
-						Padding(0, 6, 0, 10).
-						Gap(7).
-						Radius(15).
-						AlignItems(ui.Center).
-						Background(p.panelInset).
-						Border(1, p.line.Alpha(0.75)).
-						Shrink(0).
-						Children(func() {
-							dotColor := p.muted.Alpha(0.55)
-							if mcpRunning {
-								dotColor = p.good.dot
-							}
-							ui.Box(c).Size(6.5, 6.5).Radius(3.25).Background(dotColor).Shrink(0)
-							ui.Text(c, label).FontSize(11.5).FontWeight(500).TextColor(p.body).NoWrap()
-							if ui.Switch(c.Key("header-mcp-switch"), &mcpOn).Label("MCP Server").Changed() {
-								if mcpOn {
-									s.StartMCPHTTP(s.settings.MCPHTTPAddr)
-								} else {
-									s.StopMCPRelay()
-									s.StopMCPHTTP()
-								}
-							}
-						})
-				}
-
-				langLabel := "EN"
-				if s.settings.Locale == "en" {
-					langLabel = "繁中"
-				}
-				if ghostButton(c, p, langLabel, nil, false).Height(30).PaddingX(9).Clicked() {
-					if s.settings.Locale == "en" {
-						s.settings.Locale = "zh-TW"
-					} else {
-						s.settings.Locale = "en"
-					}
-					s.persistSettings()
-					s.syncWindowTitle()
-				}
-
-				themeOn := dark
-				themeLabel := s.tr("深色", "Dark")
-				if dark {
-					themeLabel = s.tr("淺色", "Light")
-				}
-				themeSwitch(c, p, &themeOn, themeLabel, func() {
-					if themeOn {
-						s.settings.Theme = "dark"
-					} else {
-						s.settings.Theme = "light"
-					}
-					s.persistSettings()
-				})
-			})
+			ui.Text(c, s.pageTitle()).FontSize(17.5).Bold().TextColor(p.ink).SingleLine().Role(ui.RoleHeading).Grow(1).MinWidth(0)
+			if s.mcpSrv != nil {
+				s.renderAIStatusButton(c, p)
+			}
 		})
 }
 
+func (s *State) renderAIStatusButton(c *ui.Context, p *palette) {
+	relay := s.mcpRelayStatus()
+	local, _, _ := s.mcpHTTPStatus()
+	label, dot := s.tr("AI 助理未連線", "AI assistant off"), p.muted.Alpha(0.55)
+	switch {
+	case relay.Connected:
+		label, dot = s.tr("AI 助理已連線", "AI assistant connected"), p.good.dot
+	case relay.Running:
+		label, dot = s.tr("AI 助理連線中…", "AI assistant connecting…"), p.info.dot
+	case local:
+		label, dot = s.tr("AI 助理僅限本機", "AI assistant on this computer"), p.good.dot
+	}
+	btn := ui.ButtonBase(c.Key("header-ai")).Label(label).Tooltip(s.tr("設定 AI 助理連線", "Set up the AI assistant connection")).
+		Height(34).PaddingX(12).Gap(8).Radius(10).Center().Shrink(0)
+	hover := progress(btn, "hover", btn.Hovered(), fadeMotion)
+	btn.Background(p.hover.Alpha(hover)).Children(func() {
+		ui.Box(c).Size(7, 7).Radius(3.5).Background(dot).Shrink(0)
+		ui.Text(c, label).FontSize(13).FontWeight(500).TextColor(p.body).NoWrap()
+	})
+	if btn.Clicked() {
+		open := func() {
+			s.navigateTo(pageSettings)
+			s.settingsTab = settingsTabMCP
+		}
+		if s.activePage == pageItemCodes && s.isManEditorDirty() {
+			s.requestManAction(open)
+		} else {
+			open()
+		}
+	}
+}
+
 func (s *State) renderSidebar(c *ui.Context, p *palette) {
-	relayRunning, _, _, _ := s.relayStatus()
-	mcpRelayOn := s.mcpRelayStatus().Connected
-	relayLive := relayRunning || mcpRelayOn
 	items := []navItemDef{
 		{id: pageAnalysis, icon: iconAnalysis, label: s.tr("銷售分析", "Sales Analysis")},
 		{id: pageExcel, icon: iconExcel, label: s.tr("Excel 填表", "Excel Fill")},
 		{id: pageAccounts, icon: iconAccounts, label: s.tr("帳號管理", "Accounts")},
 		{id: pageItemCodes, icon: iconItemCode, label: s.tr("貨號群組", "Item Codes")},
-		{id: pageSettings, icon: iconSettings, label: s.tr("設定", "Settings"), live: relayLive},
+		{id: pageSettings, icon: iconSettings, label: s.tr("設定", "Settings")},
 	}
 	if len(s.profiles) > 0 {
 		items[2].badge = fmt.Sprint(len(s.profiles))
@@ -294,7 +227,7 @@ func (s *State) renderSidebar(c *ui.Context, p *palette) {
 						SingleLine()
 				})
 
-			// Sliding-pill navigation rail with Wails left teal indicator bar.
+			// Navigation with a pill that slides to the active page.
 			settingsDirty := s.isSettingsDirty()
 			navLocked := s.updateBusy
 			nav := ui.Column(c).FillWidth().Padding(14, 10, 0, 10).Gap(navItemGap)
@@ -302,8 +235,6 @@ func (s *State) renderSidebar(c *ui.Context, p *palette) {
 			nav.Draw(func(pt *ui.Painter, r ui.Rect) {
 				pill := ui.Rect{X: r.X + 10, Y: r.Y + 14 + pillY, W: r.W - 20, H: navItemHeight}
 				pt.Fill(pill, p.navActive, 10)
-				// Signature Wails 3px teal accent bar on the active item
-				pt.Fill(ui.Rect{X: pill.X, Y: pill.Y + 8, W: 3, H: pill.H - 16}, p.accent, 1.5)
 			}).Children(func() {
 				for i, it := range items {
 					selected := i == activeIdx
@@ -331,7 +262,7 @@ func (s *State) renderSidebar(c *ui.Context, p *palette) {
 					btn.Children(func() {
 						ui.Icon(c, it.icon).Size(18, 18).TextColor(ink).Shrink(0)
 						ui.Text(c, it.label).
-							FontSize(13.5).
+							FontSize(14).
 							FontWeight(labelWeight(selected)).
 							TextColor(ink).
 							Grow(1).
@@ -339,8 +270,6 @@ func (s *State) renderSidebar(c *ui.Context, p *palette) {
 							SingleLine()
 						if it.id == pageSettings && settingsDirty {
 							ui.Box(c).Size(7, 7).Radius(3.5).Background(p.accent).Shrink(0)
-						} else if it.id == pageSettings && it.live {
-							ui.Box(c).Size(7, 7).Radius(3.5).Background(p.good.dot).Shrink(0)
 						} else if it.badge != "" {
 							countPill(c, p, it.badge, selected)
 						}

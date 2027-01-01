@@ -262,7 +262,7 @@ func (s *State) renderManGroupAccordionItem(c *ui.Context, p *palette, grp deskt
 								Children(func() {
 									ui.Text(c, itemCode).FontSize(12.5).FontWeight(600).TextColor(p.ink).NoWrap().Shrink(0).FontFeatures("tnum")
 									if artName != "" {
-										ui.Text(c, artName).FontSize(11.5).TextColor(p.muted).SingleLine().Shrink(1).MinWidth(0)
+										ui.Text(c, artName).FontSize(12.5).TextColor(p.muted).SingleLine().Shrink(1).MinWidth(0)
 									}
 									rmBtn := pressable(ui.ButtonBase(c.Key("rmcode-"+grp.ID+"-"+itemCode)), 0.88).
 										Label(fmt.Sprintf(s.tr("刪除 %s", "Delete %s"), itemCode)).
@@ -322,7 +322,7 @@ func (s *State) renderManGroupAccordionItem(c *ui.Context, p *palette, grp deskt
 					}
 				})
 				if dupMsg := s.manGroupDuplicate[grp.ID]; dupMsg != "" {
-					ui.Text(c, dupMsg).FontSize(12).TextColor(p.warn.ink)
+					ui.Text(c, dupMsg).FontSize(12.5).TextColor(p.warn.ink)
 				}
 			})
 		})
@@ -395,7 +395,7 @@ func (s *State) renderManNameDialog(c *ui.Context, p *palette) {
 					s.saveManGroupNameDialog()
 				}
 				if s.manNameErr != "" {
-					ui.Text(c, s.manNameErr).FontSize(12).TextColor(p.bad.ink)
+					ui.Text(c, s.manNameErr).FontSize(12.5).TextColor(p.bad.ink)
 				}
 			})
 			ui.Row(c).FillWidth().Justify(ui.End).Gap(8).Children(func() {
@@ -496,9 +496,9 @@ func (s *State) renderManBulkDialog(c *ui.Context, p *palette) {
 				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 					ui.Text(c, fmt.Sprintf("%s — %s", s.tr("批次編輯代碼", "Bulk edit codes"), groupName)).FontSize(16.5).Bold().TextColor(p.ink).SingleLine()
 					ui.Text(c, s.tr("每行一筆，也支援空白、逗號或全形逗號分隔；重複代碼會自動略過。", "One per line, or separated by spaces/commas. Duplicates are removed automatically.")).
-						FontSize(12).TextColor(p.muted)
+						FontSize(12.5).TextColor(p.muted)
 				})
-				ui.Text(c, fmt.Sprintf("%d %s", uniqueCount, s.tr("筆不重複", "unique"))).FontSize(12).FontWeight(600).TextColor(p.muted).NoWrap().FontFeatures("tnum")
+				ui.Text(c, fmt.Sprintf("%d %s", uniqueCount, s.tr("筆不重複", "unique"))).FontSize(12.5).FontWeight(600).TextColor(p.muted).NoWrap().FontFeatures("tnum")
 			})
 			if s.manDialogErr != "" {
 				noticeBannerTone(c, p, p.bad, iconAlert, s.manDialogErr)

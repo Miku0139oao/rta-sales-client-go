@@ -195,7 +195,7 @@ func TestTargetsMeetMinimumHitSizeAndThemeSettles(t *testing.T) {
 	// and that Relay is no longer a top-level sidebar item.
 	if small := smallTargets(tt, 28,
 		"銷售分析", "Excel 填表", "帳號管理", "貨號群組", "設定",
-		"EN", "深色", "執行分析", "選擇門店",
+		"更改查詢", "匯出", "更多", "篩選",
 	); len(small) > 0 {
 		t.Fatalf("targets smaller than 28x28: %v", small)
 	}
@@ -275,6 +275,36 @@ func TestTargetsMeetMinimumHitSizeAndThemeSettles(t *testing.T) {
 	}
 
 	saveSnap("01_analysis_overview_light")
+	if snapDir != "" {
+		saved := st.analysisResult
+		st.analysisResult = nil
+		tt.Frame()
+		tt.Advance(time.Second)
+		saveSnap("00_setup_light")
+		st.monthPickerOpen, st.monthPickerYear = true, 2026
+		st.analysisMode = analysisModeMonth
+		tt.Frame()
+		tt.Advance(time.Second)
+		saveSnap("00b_setup_month_light")
+		st.monthPickerOpen = false
+		st.analysisResult = saved
+		st.analysisQueryOpen = true
+		tt.Frame()
+		tt.Advance(time.Second)
+		saveSnap("01d_query_panel_light")
+		st.analysisQueryOpen = false
+		tt.Frame()
+		_ = tt.Click("篩選")
+		tt.Advance(time.Second)
+		saveSnap("01e_filter_light")
+		st.analysisOpenFacet = 0
+		tt.Frame()
+		_ = tt.Click("匯出")
+		tt.Advance(time.Second)
+		saveSnap("01f_export_menu_light")
+		tt.Key(0, ui.KeyEscape)
+		tt.Advance(time.Second)
+	}
 	st.analysisTab = 1
 	tt.Frame()
 	tt.Advance(time.Second)
@@ -417,6 +447,12 @@ func TestTargetsMeetMinimumHitSizeAndThemeSettles(t *testing.T) {
 		t.Fatalf("expected FramePending=false on Analysis page at min size")
 	}
 	saveMinSnap("12_analysis_min_dark")
+	st.analysisQueryOpen = true
+	st.analysisMode = analysisModeRange
+	ttMin.Frame()
+	ttMin.Advance(time.Second)
+	saveMinSnap("12b_query_min_dark")
+	st.analysisQueryOpen = false
 	st.activePage = pageSettings
 	st.settingsTab = settingsTabMCP
 	ttMin.Frame()
@@ -507,7 +543,7 @@ func TestAllNativePagesRenderAndNavigate(t *testing.T) {
 	}
 
 	// Verify Settings sub-tabs contain MCP & Relay and Advanced Relay controls.
-	if err := tt.Click("MCP 與 Relay"); err != nil {
+	if err := tt.Click("AI 助理"); err != nil {
 		t.Fatalf("click MCP & Relay tab: %v", err)
 	}
 	if st.settingsTab != settingsTabMCP {
@@ -516,7 +552,7 @@ func TestAllNativePagesRenderAndNavigate(t *testing.T) {
 	if _, found := tt.Find("啟動連線"); !found {
 		t.Fatalf("expected Start button for MCP Relay in Settings > MCP & Relay")
 	}
-	if err := tt.Click("進階與開發者"); err != nil {
+	if err := tt.Click("進階"); err != nil {
 		t.Fatalf("click Advanced tab: %v", err)
 	}
 	if st.settingsTab != settingsTabAdvanced {
@@ -526,8 +562,11 @@ func TestAllNativePagesRenderAndNavigate(t *testing.T) {
 		t.Fatalf("expected Start Relay button in Settings > Advanced")
 	}
 
-	// Toggle locale zh-TW -> en -> zh-TW.
-	if err := tt.Click("EN"); err != nil {
+	// Language and theme live in Settings > General.
+	if err := tt.Click("一般"); err != nil {
+		t.Fatalf("click General tab: %v", err)
+	}
+	if err := tt.Click("English"); err != nil {
 		t.Fatalf("click EN toggle: %v", err)
 	}
 	if st.settings.Locale != "en" {

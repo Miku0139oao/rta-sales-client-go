@@ -185,7 +185,7 @@ func (s *State) renderProductDetailsModal(c *ui.Context, p *palette) {
 				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 					ui.Text(c, title).FontSize(15).Bold().TextColor(p.ink).SingleLine().Role(ui.RoleHeading)
 					if sub != "" {
-						ui.Text(c, sub).FontSize(12).TextColor(p.muted).SingleLine()
+						ui.Text(c, sub).FontSize(12.5).TextColor(p.muted).SingleLine()
 					}
 				})
 				if data.Loading {
@@ -246,16 +246,16 @@ func (s *State) renderProductDetailsModal(c *ui.Context, p *palette) {
 						ui.Box(c).Width(1).Background(p.subtleLine).Margin(4, 0, 4, 0).Shrink(0)
 					}
 					ui.Column(c).Grow(1).Basis(0).MinWidth(0).Padding(0, 14, 0, 14).Gap(2).Children(func() {
-						ui.Text(c, mi.label).FontSize(11.5).FontWeight(500).TextColor(p.muted).SingleLine()
+						ui.Text(c, mi.label).FontSize(12.5).FontWeight(500).TextColor(p.muted).SingleLine()
 						ui.Text(c, mi.value).FontSize(18.5).Bold().TextColor(mi.valColor).SingleLine().FontFeatures("tnum")
-						ui.Text(c, mi.sub).FontSize(11).TextColor(p.muted).SingleLine().FontFeatures("tnum")
+						ui.Text(c, mi.sub).FontSize(12.5).TextColor(p.muted).SingleLine().FontFeatures("tnum")
 					})
 				}
 			})
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 				ui.Text(c, s.tr("詳情顯示該商品編碼於分析範圍內的完整期間與門店資料（不套用分類篩選）。",
 					"Shows full period and store figures for this SKU within the report (category filters excluded).")).
-					FontSize(12).TextColor(p.muted).Grow(1).MinWidth(0)
+					FontSize(12.5).TextColor(p.muted).Grow(1).MinWidth(0)
 				if softButton(c.Key("pd-copy-tsv"), p, s.tr("複製期間摘要", "Copy periods"), iconFileText, len(data.PeriodRows) == 0 || data.Loading).Height(28).PaddingX(9).Clicked() {
 					s.copyTableTSV(buildProductDetailPeriodTable(data, s.settings.Locale))
 				}
@@ -335,7 +335,7 @@ func (s *State) renderProductDetailsModal(c *ui.Context, p *palette) {
 						ui.Text(c, "-").TextColor(p.muted)
 					}
 				case 6:
-					ui.Text(c, r.Status).FontSize(12).TextColor(p.muted).SingleLine()
+					ui.Text(c, r.Status).FontSize(12.5).TextColor(p.muted).SingleLine()
 				}
 			}).Height(168).FillWidth()
 
@@ -415,7 +415,7 @@ func (s *State) renderProductDetailsModal(c *ui.Context, p *palette) {
 						ui.Text(c, "-").TextColor(p.muted)
 					}
 				case 6:
-					ui.Text(c, r.Status).FontSize(12).TextColor(p.muted).SingleLine()
+					ui.Text(c, r.Status).FontSize(12.5).TextColor(p.muted).SingleLine()
 				}
 			}).Height(200).FillWidth()
 		})
@@ -439,7 +439,7 @@ func (s *State) presetFilterLabels(pr AnalysisPreset) []string {
 	}
 	for lvl := range 5 {
 		for _, v := range pr.Facets[lvl] {
-			labels = append(labels, fmt.Sprintf("L%d: %s", lvl+1, v))
+			labels = append(labels, fmt.Sprintf("%s: %s", categoryLevelName(s.settings.Locale, lvl), v))
 		}
 	}
 	return labels
@@ -535,14 +535,14 @@ func (s *State) renderPresetsModal(c *ui.Context, p *palette) {
 							}
 						})
 						ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Wrap().Children(func() {
-							ui.Text(c, s.tr("一鍵流程輸出（ZIP）：", "Workflow outputs (ZIP):")).FontSize(12).FontWeight(600).TextColor(p.body)
+							ui.Text(c, s.tr("一鍵流程輸出（ZIP）：", "Workflow outputs (ZIP):")).FontSize(12.5).FontWeight(600).TextColor(p.body)
 							ui.Checkbox(c.Key("pr-wf-pdf"), &s.presetRecipePDF, "PDF").Disabled(s.presetBusy)
 							ui.Checkbox(c.Key("pr-wf-xlsx"), &s.presetRecipeExcel, "Excel").Disabled(s.presetBusy)
 							ui.Checkbox(c.Key("pr-wf-ai"), &s.presetRecipeAI, s.tr("AI 簡報 (.md)", "AI briefing (.md)")).Disabled(s.presetBusy)
 							ui.Checkbox(c.Key("pr-wf-perstore"), &s.presetRecipePerStore, s.tr("含各門店檔案", "Per-store files")).Disabled(s.presetBusy)
 						})
 						if !s.presetRecipePDF && !s.presetRecipeExcel && !s.presetRecipeAI {
-							ui.Text(c, s.tr("請至少勾選一種輸出格式（PDF / Excel / AI）。", "Select at least one output format (PDF / Excel / AI).")).FontSize(12).TextColor(p.bad.ink)
+							ui.Text(c, s.tr("請至少勾選一種輸出格式（PDF / Excel / AI）。", "Select at least one output format (PDF / Excel / AI).")).FontSize(12.5).TextColor(p.bad.ink)
 						}
 					})
 
@@ -572,18 +572,18 @@ func (s *State) renderPresetsModal(c *ui.Context, p *palette) {
 								countPill(c, p, pr.effectiveWorkflow().summaryLabel(s.settings.Locale), true)
 							})
 							ui.Text(c, fmt.Sprintf("%s · %s", profLabel, perLbl)).FontSize(12.5).TextColor(p.body)
-							ui.Text(c, fmt.Sprintf("%s: %d (%s)", s.tr("門店", "Stores"), len(pr.StoreIDs), strings.Join(pr.StoreIDs, ", "))).FontSize(12).TextColor(p.muted)
+							ui.Text(c, fmt.Sprintf("%s: %d (%s)", s.tr("門店", "Stores"), len(pr.StoreIDs), strings.Join(pr.StoreIDs, ", "))).FontSize(12.5).TextColor(p.muted)
 							if pr.LastUsedAt > 0 {
 								tStr := time.UnixMilli(pr.LastUsedAt).Local().Format("2006/01/02 15:04")
 								if s.settings.Locale == "en" {
 									tStr = time.UnixMilli(pr.LastUsedAt).Local().Format("2006-01-02 15:04")
 								}
-								ui.Text(c, fmt.Sprintf("%s: %s", s.tr("上次使用", "Last used"), tStr)).FontSize(12).TextColor(p.muted)
+								ui.Text(c, fmt.Sprintf("%s: %s", s.tr("上次使用", "Last used"), tStr)).FontSize(12.5).TextColor(p.muted)
 							}
 							if fLabels := s.presetFilterLabels(pr); len(fLabels) > 0 {
-								ui.Text(c, fmt.Sprintf("%s (%d): %s", s.tr("篩選條件", "Filters"), len(fLabels), strings.Join(fLabels, " · "))).FontSize(12).TextColor(p.muted)
+								ui.Text(c, fmt.Sprintf("%s (%d): %s", s.tr("篩選條件", "Filters"), len(fLabels), strings.Join(fLabels, " · "))).FontSize(12.5).TextColor(p.muted)
 							} else {
-								ui.Text(c, s.tr("無額外篩選條件", "No additional filters")).FontSize(12).TextColor(p.muted)
+								ui.Text(c, s.tr("無額外篩選條件", "No additional filters")).FontSize(12.5).TextColor(p.muted)
 							}
 							ui.Row(c).FillWidth().Gap(6).Wrap().Children(func() {
 								if primaryButton(c.Key("pr-sel-wf"), p, s.tr("執行流程 ZIP", "Run ZIP"), iconDownload, s.presetBusy || s.analysisBusy || s.workflowRunning).Height(28).PaddingX(9).Clicked() {
@@ -722,7 +722,7 @@ func (s *State) renderPresetsModal(c *ui.Context, p *palette) {
 											if pr.PeriodMode != analysisModeMonth {
 												meta = fmt.Sprintf("%s~%s · %d %s · %s", pr.From, pr.To, len(pr.StoreIDs), s.tr("店", "stores"), pr.effectiveWorkflow().summaryLabel(s.settings.Locale))
 											}
-											ui.Text(c, meta).FontSize(12).TextColor(p.muted).SingleLine()
+											ui.Text(c, meta).FontSize(12.5).TextColor(p.muted).SingleLine()
 										})
 									})
 									if softButton(c.Key("pr-apply-"+pr.ID), p, s.tr("套用", "Apply"), nil, s.presetBusy || s.presetLoadFailed).Height(28).PaddingX(9).Clicked() {

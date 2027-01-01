@@ -53,7 +53,7 @@ func (s *State) renderExcelPage(c *ui.Context, p *palette) {
 					ui.Icon(c, iconFileText).Size(20, 20).TextColor(p.muted).Shrink(0)
 					ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 						ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, s.tr("來源檔案", "Source file")).FontSize(12).FontWeight(600).TextColor(p.muted).NoWrap()
+							ui.Text(c, s.tr("來源檔案", "Source file")).FontSize(12.5).FontWeight(600).TextColor(p.muted).NoWrap()
 							if s.excelRestored && s.excelScan != nil && step == 1 {
 								statusPill(c, p.info, s.tr("已自動重新開啟上次活頁簿", "Reopened last workbook"))
 							}
@@ -139,7 +139,7 @@ func renderExcelWorkflowSteps(c *ui.Context, p *palette, locale string, activeSt
 					if complete {
 						ui.Icon(c, iconCheck).Size(12, 12).TextColor(badgeFg)
 					} else {
-						ui.Text(c, fmt.Sprint(stepNum)).FontSize(11).Bold().TextColor(badgeFg)
+						ui.Text(c, fmt.Sprint(stepNum)).FontSize(12.5).Bold().TextColor(badgeFg)
 					}
 				})
 				ui.Text(c, lbl).FontSize(13).FontWeight(labelWeight(active || complete)).TextColor(fg).NoWrap()
@@ -338,7 +338,7 @@ func (s *State) renderExcelProgress(c *ui.Context, p *palette) {
 				{s.tr("總計", "Total"), total},
 			} {
 				ui.Column(c).Grow(1).Basis(0).MinWidth(110).Padding(10, 14, 10, 14).Radius(10).Background(p.field).Border(1, p.line).Gap(2).Children(func() {
-					ui.Text(c, stat.label).FontSize(12).TextColor(p.muted)
+					ui.Text(c, stat.label).FontSize(12.5).TextColor(p.muted)
 					ui.Text(c, fmt.Sprint(stat.val)).FontSize(18).Bold().TextColor(p.ink)
 				})
 			}
@@ -359,17 +359,17 @@ func (s *State) renderExcelProgress(c *ui.Context, p *palette) {
 					Background(cardTone.background).Border(1, cardTone.dot.Alpha(0.26)).Children(func() {
 					ui.Icon(c, cardIcon).Size(17, 17).TextColor(cardTone.ink).Shrink(0)
 					ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-						ui.Text(c, s.tr("最新完成", "Latest completed")).FontSize(12).TextColor(cardTone.ink)
+						ui.Text(c, s.tr("最新完成", "Latest completed")).FontSize(12.5).TextColor(cardTone.ink)
 						ui.Text(c, fmt.Sprintf("%s %s · %s", s.tr("門店", "Store"), emptyDash(ev.StoreID), emptyDash(ev.Date))).FontSize(13.5).FontWeight(600).TextColor(cardTone.ink).SingleLine()
 					})
 					ui.Column(c).AlignItems(ui.End).Gap(2).Children(func() {
 						if ev.Profile != "" {
-							ui.Text(c, fmt.Sprintf("%s %s", s.tr("帳號", "Account"), ev.Profile)).FontSize(12).TextColor(cardTone.ink).NoWrap()
+							ui.Text(c, fmt.Sprintf("%s %s", s.tr("帳號", "Account"), ev.Profile)).FontSize(12.5).TextColor(cardTone.ink).NoWrap()
 						}
 						ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 							ui.Text(c, statusLabel).FontSize(12.5).Bold().TextColor(cardTone.ink).NoWrap()
 							if ev.Attempt > 1 {
-								ui.Text(c, fmt.Sprintf("(%s %d)", s.tr("嘗試", "attempt"), ev.Attempt)).FontSize(12).TextColor(cardTone.ink).NoWrap()
+								ui.Text(c, fmt.Sprintf("(%s %d)", s.tr("嘗試", "attempt"), ev.Attempt)).FontSize(12.5).TextColor(cardTone.ink).NoWrap()
 							}
 						})
 					})
@@ -1239,9 +1239,9 @@ func excelSummaryCard(c *ui.Context, p *palette, icon *ui.SVG, label, value, sub
 			})
 			ui.Text(c, value).FontSize(24).Bold().TextColor(p.ink).NoWrap()
 			if sub != "" {
-				ui.Text(c, sub).FontSize(11.5).TextColor(p.muted).SingleLine()
+				ui.Text(c, sub).FontSize(12.5).TextColor(p.muted).SingleLine()
 			} else {
-				ui.Text(c, " ").FontSize(11.5)
+				ui.Text(c, " ").FontSize(12.5)
 			}
 		})
 }

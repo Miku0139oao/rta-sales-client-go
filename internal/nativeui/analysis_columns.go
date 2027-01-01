@@ -373,7 +373,7 @@ func (s *State) renderColumnPickerModal(c *ui.Context, p *palette) {
 				}
 			})
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-				ui.Text(c, s.tr("至少保留一欄；偏好會自動儲存。", "Keep at least one column; saved automatically.")).FontSize(12).TextColor(p.muted)
+				ui.Text(c, s.tr("至少保留一欄；偏好會自動儲存。", "Keep at least one column; saved automatically.")).FontSize(12.5).TextColor(p.muted)
 				ui.Spacer(c)
 				if primaryButton(c, p, s.tr("完成", "Done"), iconCheck, false).Height(30).Clicked() {
 					open = false

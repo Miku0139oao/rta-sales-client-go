@@ -640,7 +640,7 @@ func (s *State) renderHistoryBody(c *ui.Context, p *palette, inModal bool) {
 					ui.Text(c, fmt.Sprintf("%s — %s  /  %s — %s", repA.From, repA.To, repB.From, repB.To)).
 						FontSize(12.5).TextColor(p.muted)
 					if repA.ScopeLabel != "" {
-						ui.Text(c, repA.ScopeLabel).FontSize(12).TextColor(p.muted)
+						ui.Text(c, repA.ScopeLabel).FontSize(12.5).TextColor(p.muted)
 					}
 					cmp := compareHistoryReports(*repA, *repB)
 					if !cmp.Comparable {
@@ -666,7 +666,7 @@ func (s *State) renderHistoryBody(c *ui.Context, p *palette, inModal bool) {
 						})
 						ui.Text(c, s.tr("A 減 B；百分比以 B 絕對值計算，基準為零不顯示百分比。",
 							"A minus B; percentage uses absolute B. A zero baseline has no percentage.")).
-							FontSize(12).TextColor(p.muted)
+							FontSize(12.5).TextColor(p.muted)
 
 						rows := buildHistoryStoreCompRows(*repA, *repB, s.historyCompSort)
 						if q := normalizeSearchText(s.tableSearchQuery("hist-cmp")); q != "" {
@@ -756,7 +756,7 @@ func (s *State) renderHistoryBody(c *ui.Context, p *palette, inModal bool) {
 						if h.ScopeLabel != "" {
 							meta = h.ScopeLabel + " · " + meta
 						}
-						ui.Text(c, meta).FontSize(12).TextColor(p.muted).SingleLine()
+						ui.Text(c, meta).FontSize(12.5).TextColor(p.muted).SingleLine()
 					})
 					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 						if softButton(c.Key("hopen-"+h.ID), p, s.tr("載入", "Open"), nil, s.analysisHistoryBusy).Height(28).PaddingX(9).Clicked() {
@@ -769,7 +769,7 @@ func (s *State) renderHistoryBody(c *ui.Context, p *palette, inModal bool) {
 							s.exportHistoryJSONBackup(h)
 						}
 						if s.analysisHistoryDelID == h.ID {
-							ui.Text(c, s.tr("確定刪除？", "Delete this saved report?")).FontSize(12).TextColor(p.bad.ink)
+							ui.Text(c, s.tr("確定刪除？", "Delete this saved report?")).FontSize(12.5).TextColor(p.bad.ink)
 							if dangerButton(c.Key("hcdel-"+h.ID), p, s.tr("確認刪除", "Confirm deletion"), nil, s.analysisHistoryBusy).Height(28).PaddingX(8).Clicked() {
 								s.deleteHistory(h.ID)
 							}

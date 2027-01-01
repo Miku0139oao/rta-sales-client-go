@@ -250,8 +250,8 @@ func (s *State) renderExportOptionsModal(c *ui.Context, p *palette) {
 	guardedModal(c, &s.exportModalOpen, s.exportBusy, func() {
 		ui.Column(c).Width(760).MaxHeight(680).Gap(12).Padding(6).Children(func() {
 			cardHeader(c, p,
-				s.tr("匯出篩選與格式", "Export filters & formats"),
-				s.tr("PDF / Markdown / JSON / Excel 套用相同篩選條件", "PDF, Markdown, JSON, and Excel share the same filters"),
+				s.tr("分店、分組匯出", "Export by store or group"),
+				s.tr("可以一次產生好幾份檔案", "Create several files at once"),
 				func() {
 					countPill(c, p, fmt.Sprintf("%d %s", fileCount, s.tr("個檔案", "files")), fileCount > 0)
 					if softButton(c, p, s.tr("關閉", "Close"), nil, s.exportBusy).Height(28).Clicked() {
@@ -276,7 +276,7 @@ func (s *State) renderExportOptionsModal(c *ui.Context, p *palette) {
 							}
 							if s.exportUseFilters {
 								ui.Text(c, s.tr("目前篩選：", "Active filters: ")+s.exportScopeLabel(true)).
-									FontSize(12).TextColor(p.muted)
+									FontSize(12.5).TextColor(p.muted)
 							}
 						} else {
 							ui.Text(c, s.tr("此次匯出包含分析內全部商品。", "This export includes every product in the analysis.")).
@@ -324,10 +324,10 @@ func (s *State) renderExportOptionsModal(c *ui.Context, p *palette) {
 								}
 							})
 							if len(catOpts) == 0 {
-								ui.Text(c, s.tr("尚無可選分類。", "No categories available.")).FontSize(12).TextColor(p.muted)
+								ui.Text(c, s.tr("尚無可選分類。", "No categories available.")).FontSize(12.5).TextColor(p.muted)
 							} else {
 								ui.Scroll(c.Key("exp-cat-scroll")).MaxHeight(120).FillWidth().Background(p.card).Border(1, p.subtleLine).Radius(8).Padding(8).Children(func() {
-									ui.Row(c).FillWidth().Gap(6).Wrap().Children(func() {
+									ui.Row(c).FillWidth().Gap(14).Wrap().Children(func() {
 										for _, opt := range catOpts {
 											checked := s.exportCategories[opt.ID]
 											lbl := opt.Name
@@ -354,13 +354,9 @@ func (s *State) renderExportOptionsModal(c *ui.Context, p *palette) {
 						ui.Row(c).FillWidth().Gap(14).AlignItems(ui.Center).Wrap().Children(func() {
 							ui.Checkbox(c.Key("exp-pdf"), &s.exportPDFEnabled, s.tr("PDF 報表 (.pdf)", "PDF report (.pdf)")).Disabled(s.exportBusy)
 							ui.Checkbox(c.Key("exp-ai"), &s.exportAIEnabled, s.tr("AI 分析簡報 (.md)", "AI briefing (.md)")).Disabled(s.exportBusy)
-							ui.Checkbox(c.Key("exp-json"), &s.exportJSONEnabled, s.tr("結構化資料 (.json)", "Structured JSON (.json)")).Disabled(s.exportBusy)
+							ui.Checkbox(c.Key("exp-json"), &s.exportJSONEnabled, s.tr("原始資料 (.json)", "Raw data (.json)")).Disabled(s.exportBusy)
 							ui.Checkbox(c.Key("exp-xlsx"), &s.exportExcelEnabled, s.tr("Excel 活頁簿 (.xlsx)", "Excel workbook (.xlsx)")).Disabled(s.exportBusy)
 						})
-						ui.Text(c, s.tr("純 Go 內建 Noto Sans TC 字型，可輸出完整繁中／英文 A4 橫向 PDF 報表（支援文字選取與複製）。",
-							"Pure-Go embedded Noto Sans TC font generates full zh-TW/en landscape A4 PDFs with selectable text.")).
-							FontSize(12).TextColor(p.muted)
-
 						ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 							ui.Text(c, s.tr("排行上限", "Ranking limit")).FontSize(12.5).TextColor(p.body)
 							for _, choice := range rankingLimitChoices {
@@ -394,7 +390,7 @@ func (s *State) renderExportOptionsModal(c *ui.Context, p *palette) {
 									s.runMultiFileExport()
 								}
 							}
-							ui.Text(c, "(5–100)").FontSize(12).TextColor(p.muted)
+							ui.Text(c, "(5–100)").FontSize(12.5).TextColor(p.muted)
 						})
 					})
 
@@ -402,9 +398,9 @@ func (s *State) renderExportOptionsModal(c *ui.Context, p *palette) {
 					if len(availStores) > 1 {
 						ui.Column(c).FillWidth().Padding(12, 14, 12, 14).Gap(8).Radius(10).Background(p.cardInner).Children(func() {
 							ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-								ui.Text(c, s.tr("輸出目標門店", "Report files")).FontSize(13.5).Bold().TextColor(p.ink)
+								ui.Text(c, s.tr("要哪些門店的報表", "Which stores")).FontSize(13.5).Bold().TextColor(p.ink)
 								ui.Spacer(c)
-								countPill(c, p, fmt.Sprintf("%d %s", targetTotal, s.tr("組目標", "targets")), targetTotal > 0)
+								countPill(c, p, fmt.Sprintf("%d %s", targetTotal, s.tr("份", "reports")), targetTotal > 0)
 							})
 							ui.Checkbox(c.Key("exp-combined"), &s.exportIncludeCombined, s.tr("全部門店合併報表", "Combined report (all stores)")).Disabled(s.exportBusy)
 							ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
@@ -420,7 +416,7 @@ func (s *State) renderExportOptionsModal(c *ui.Context, p *palette) {
 								}
 							})
 							ui.Scroll(c.Key("exp-store-scroll")).MaxHeight(110).FillWidth().Background(p.card).Border(1, p.subtleLine).Radius(8).Padding(8).Children(func() {
-								ui.Row(c).FillWidth().Gap(6).Wrap().Children(func() {
+								ui.Row(c).FillWidth().Gap(14).Wrap().Children(func() {
 									for _, st := range availStores {
 										checked := s.exportStoreIDs[st.BusinessID]
 										lbl := fmt.Sprintf("%s %s", st.BusinessID, st.Label)
@@ -462,7 +458,7 @@ func (s *State) renderExportOptionsModal(c *ui.Context, p *palette) {
 								}
 							})
 							ui.Scroll(c.Key("exp-grp-scroll")).MaxHeight(100).FillWidth().Background(p.card).Border(1, p.subtleLine).Radius(8).Padding(8).Children(func() {
-								ui.Row(c).FillWidth().Gap(6).Wrap().Children(func() {
+								ui.Row(c).FillWidth().Gap(14).Wrap().Children(func() {
 									for _, g := range s.manGroups {
 										checked := s.exportGroupIDs[g.ID]
 										lbl := fmt.Sprintf("%s (%d)", g.Name, len(g.Codes))

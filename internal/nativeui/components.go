@@ -19,7 +19,7 @@ func cardHeader(c *ui.Context, p *palette, title, subtitle string, right func())
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 			ui.Text(c, title).FontSize(15).Bold().TextColor(p.ink).SingleLine().Role(ui.RoleHeading)
 			if subtitle != "" {
-				ui.Text(c, subtitle).FontSize(12).TextColor(p.muted).SingleLine()
+				ui.Text(c, subtitle).FontSize(12.5).TextColor(p.muted).SingleLine()
 			}
 		})
 		if right != nil {
@@ -34,7 +34,7 @@ func sectionHeader(c *ui.Context, p *palette, title, subtitle string, right func
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 			ui.Text(c, title).FontSize(15).Bold().TextColor(p.ink).Role(ui.RoleHeading)
 			if subtitle != "" {
-				ui.Text(c, subtitle).FontSize(12).TextColor(p.muted)
+				ui.Text(c, subtitle).FontSize(12.5).TextColor(p.muted)
 			}
 		})
 		if right != nil {
@@ -69,14 +69,14 @@ func statusPill(c *ui.Context, colors tone, label string) ui.Element {
 		Background(colors.background).
 		Children(func() {
 			ui.Box(c).Size(6, 6).Radius(3).Background(colors.dot).Shrink(0)
-			ui.Text(c, label).FontSize(11.5).FontWeight(600).TextColor(colors.ink).NoWrap()
+			ui.Text(c, label).FontSize(12.5).FontWeight(600).TextColor(colors.ink).NoWrap()
 		})
 }
 
 func inlineStatusDot(c *ui.Context, dotColor, inkColor ui.Color, label string) {
 	ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
 		ui.Box(c).Size(6.5, 6.5).Radius(3.25).Background(dotColor).Shrink(0)
-		ui.Text(c, label).FontSize(12).FontWeight(500).TextColor(inkColor).NoWrap()
+		ui.Text(c, label).FontSize(12.5).FontWeight(500).TextColor(inkColor).NoWrap()
 	})
 }
 
@@ -96,7 +96,7 @@ func countPill(c *ui.Context, p *palette, text string, active bool) {
 		Shrink(0).
 		Background(bg).
 		Children(func() {
-			ui.Text(c, text).FontSize(11.5).FontWeight(600).TextColor(ink).NoWrap().FontFeatures("tnum")
+			ui.Text(c, text).FontSize(12.5).FontWeight(600).TextColor(ink).NoWrap().FontFeatures("tnum")
 		})
 }
 
@@ -114,7 +114,7 @@ func deltaPill(c *ui.Context, p *palette, text string, colors tone, icon *ui.SVG
 		if icon != nil {
 			ui.Icon(c, icon).Size(12, 12).TextColor(colors.ink)
 		}
-		ui.Text(c, text).FontSize(11.5).FontWeight(600).TextColor(colors.ink).NoWrap().FontFeatures("tnum").ContentTransition(tipDigits)
+		ui.Text(c, text).FontSize(12.5).FontWeight(600).TextColor(colors.ink).NoWrap().FontFeatures("tnum").ContentTransition(tipDigits)
 	})
 }
 
@@ -160,7 +160,7 @@ func kpiCard(c *ui.Context, p *palette, primary bool, icon *ui.SVG, label, value
 			if primary {
 				lblColor = p.accentInk.Mix(p.body, 0.25)
 			}
-			ui.Text(c, label).FontSize(12).FontWeight(500).TextColor(lblColor).SingleLine().Grow(1).MinWidth(0)
+			ui.Text(c, label).FontSize(12.5).FontWeight(500).TextColor(lblColor).SingleLine().Grow(1).MinWidth(0)
 		})
 		ui.Box(c).ClipY().Children(func() {
 			valSize := float32(23)
@@ -179,11 +179,11 @@ func kpiCard(c *ui.Context, p *palette, primary bool, icon *ui.SVG, label, value
 						if badgeIcon != nil {
 							ui.Icon(c, badgeIcon).Size(12, 12).TextColor(badgeTone.ink).Shrink(0)
 						}
-						ui.Text(c, badgeText).FontSize(11.5).FontWeight(600).TextColor(badgeTone.ink).NoWrap().FontFeatures("tnum")
+						ui.Text(c, badgeText).FontSize(12.5).FontWeight(600).TextColor(badgeTone.ink).NoWrap().FontFeatures("tnum")
 					})
 			}
 			if sub != "" {
-				ui.Text(c, sub).FontSize(11.5).TextColor(p.muted).SingleLine().Grow(1).MinWidth(0).FontFeatures("tnum")
+				ui.Text(c, sub).FontSize(12.5).TextColor(p.muted).SingleLine().Grow(1).MinWidth(0).FontFeatures("tnum")
 			}
 		})
 	})
@@ -257,7 +257,7 @@ func (s *State) errorNoticeWithDetails(c *ui.Context, p *palette, key, message s
 			})
 			if details != "" && s.errDetailExpanded[key] {
 				ui.Box(c).FillWidth().Padding(8, 10, 8, 10).Radius(8).Background(p.card.Alpha(0.75)).Border(1, p.subtleLine).Children(func() {
-					ui.Text(c, redactSensitiveDetails(details)).FontSize(12).TextColor(p.body)
+					ui.Text(c, redactSensitiveDetails(details)).FontSize(12.5).TextColor(p.body)
 				})
 			}
 		})
@@ -304,7 +304,7 @@ func primaryButton(c *ui.Context, p *palette, label string, icon *ui.SVG, disabl
 		if icon != nil {
 			ui.Icon(c, icon).Size(15, 15).TextColor(fg)
 		}
-		ui.Text(c, label).FontSize(13).FontWeight(600).TextColor(fg).NoWrap()
+		ui.Text(c, label).FontSize(14).FontWeight(600).TextColor(fg).NoWrap()
 	})
 	return btn
 }
@@ -337,7 +337,7 @@ func softButton(c *ui.Context, p *palette, label string, icon *ui.SVG, disabled 
 		if icon != nil {
 			ui.Icon(c, icon).Size(14, 14).TextColor(fg)
 		}
-		ui.Text(c, label).FontSize(12.5).FontWeight(500).TextColor(fg).NoWrap()
+		ui.Text(c, label).FontSize(13).FontWeight(500).TextColor(fg).NoWrap()
 	})
 	return btn
 }
@@ -362,7 +362,7 @@ func ghostButton(c *ui.Context, p *palette, label string, icon *ui.SVG, disabled
 		if icon != nil {
 			ui.Icon(c, icon).Size(14, 14).TextColor(fg)
 		}
-		ui.Text(c, label).FontSize(12.5).FontWeight(500).TextColor(fg).NoWrap()
+		ui.Text(c, label).FontSize(13).FontWeight(500).TextColor(fg).NoWrap()
 	})
 	return btn
 }
@@ -394,7 +394,7 @@ func dangerButton(c *ui.Context, p *palette, label string, icon *ui.SVG, disable
 		if icon != nil {
 			ui.Icon(c, icon).Size(14, 14).TextColor(fg)
 		}
-		ui.Text(c, label).FontSize(12.5).FontWeight(500).TextColor(fg).NoWrap()
+		ui.Text(c, label).FontSize(13).FontWeight(500).TextColor(fg).NoWrap()
 	})
 	return btn
 }
@@ -427,7 +427,7 @@ func choiceChip(c *ui.Context, p *palette, label string, active, disabled bool) 
 		fg = p.muted.Alpha(0.82)
 	}
 	btn.Background(bg).Border(1, line).Children(func() {
-		ui.Text(c, label).FontSize(12).FontWeight(fw).TextColor(fg).NoWrap().FontFeatures("tnum")
+		ui.Text(c, label).FontSize(12.5).FontWeight(fw).TextColor(fg).NoWrap().FontFeatures("tnum")
 	})
 	return btn
 }
@@ -448,7 +448,7 @@ func removableChip(c *ui.Context, p *palette, label string, disabled bool) ui.El
 	line := p.activeLine.Alpha(0.55).Mix(p.activeLine, hover*0.4)
 	fg := p.accentInk
 	btn.Background(bg).Border(1, line).Children(func() {
-		ui.Text(c, label).FontSize(12).FontWeight(500).TextColor(fg).NoWrap()
+		ui.Text(c, label).FontSize(12.5).FontWeight(500).TextColor(fg).NoWrap()
 		ui.Icon(c, iconX).Size(12, 12).TextColor(fg.Alpha(0.8)).Shrink(0)
 	})
 	return btn
@@ -486,6 +486,7 @@ func segmentedControl(c *ui.Context, p *palette, key, label string, selected *in
 	pillLine := p.line.Alpha(0.85)
 	picker.Track.
 		Label(label).
+		Width(float32(len(names))*segWidth).
 		Height(36).
 		Radius(10).
 		Background(p.panelInset).
@@ -566,7 +567,7 @@ func underlineTabsWidth(c *ui.Context, p *palette, key, label string, selected *
 				})
 				tab.Background(p.hover.Alpha(hover * 0.55)).Children(func() {
 					ui.Text(c, name).
-						FontSize(13).
+						FontSize(14).
 						FontWeight(labelWeight(chosen)).
 						TextColor(p.muted.Mix(p.accentInk, lit)).
 						NoWrap()
@@ -574,32 +575,6 @@ func underlineTabsWidth(c *ui.Context, p *palette, key, label string, selected *
 			}
 		})
 	return *selected != before
-}
-
-// themeSwitch renders a compact 50x28 pill switch with animated sliding knob and sun/moon icon.
-func themeSwitch(c *ui.Context, p *palette, on *bool, label string, changed func()) ui.Element {
-	toggle := ui.SwitchBase(c, on).Label(label).Tooltip(label).Size(50, 28).Radius(14).OnChange(changed).Shrink(0)
-	icon := iconSun
-	if *on {
-		icon = iconMoon
-	}
-	side := progress(toggle, "knob", *on, pillMotion)
-	width := 22 + 3*progress(toggle, "hold", toggle.Pressed(), pressMotion)
-	track := p.toggle.Mix(p.accent, 0.14*progress(toggle, "hover", toggle.Hovered(), fadeMotion))
-	return toggle.Background(track).Border(1, p.line.Alpha(0.65)).Children(func() {
-		ui.Box(c).
-			Absolute().
-			Top(2).
-			Left(2+side*(44-width)).
-			Size(width, 22).
-			Radius(11).
-			Background(p.knob).
-			Shadow(0, 1, 2, 0, p.shadow).
-			Center().
-			Children(func() {
-				ui.Icon(c, icon).Size(13, 13).TextColor(p.ink).ContentTransition(ui.ContentTransition{})
-			})
-	})
 }
 
 // searchBox renders a crisp Wails-style search input on the card surface with teal focus ring.
@@ -669,12 +644,12 @@ func searchBox(c *ui.Context, p *palette, key string, query *string, placeholder
 func stepLabel(c *ui.Context, p *palette, step int, title, subtitle string) {
 	ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
 		ui.Box(c).Size(24, 24).Radius(12).Background(p.avatar).Center().Shrink(0).Children(func() {
-			ui.Text(c, fmt.Sprint(step)).FontSize(12).Bold().TextColor(p.accentInk)
+			ui.Text(c, fmt.Sprint(step)).FontSize(12.5).Bold().TextColor(p.accentInk)
 		})
 		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
 			ui.Text(c, title).FontSize(14.5).Bold().TextColor(p.ink).SingleLine()
 			if subtitle != "" {
-				ui.Text(c, subtitle).FontSize(12).TextColor(p.muted).SingleLine()
+				ui.Text(c, subtitle).FontSize(12.5).TextColor(p.muted).SingleLine()
 			}
 		})
 	})
@@ -689,7 +664,7 @@ func methodBadge(c *ui.Context, p *palette, method string) {
 		colors = p.bad
 	}
 	ui.Row(c).Width(58).Height(22).Radius(6).Center().Shrink(0).Background(colors.background).Children(func() {
-		ui.Text(c, method).FontSize(11.5).FontWeight(600).TextColor(colors.ink).NoWrap()
+		ui.Text(c, method).FontSize(12.5).FontWeight(600).TextColor(colors.ink).NoWrap()
 	})
 }
 
@@ -701,7 +676,7 @@ func codeStrip(c *ui.Context, p *palette, text string) {
 		Background(p.codeBg).
 		Border(1, p.subtleLine).
 		Children(func() {
-			ui.Text(c, text).FontSize(12).FontWeight(500).TextColor(p.ink.Mix(p.body, 0.35)).LineHeight(1.35).SingleLine()
+			ui.Text(c, text).FontSize(12.5).FontWeight(500).TextColor(p.ink.Mix(p.body, 0.35)).LineHeight(1.35).SingleLine()
 		})
 }
 
@@ -723,7 +698,7 @@ func inlineShareBar(c *ui.Context, p *palette, ratio float64, label string) {
 				pt.Fill(ui.Rect{X: r.X, Y: r.Y, W: w, H: r.H}, p.accent, 3)
 			}
 		})
-		ui.Text(c, label).FontSize(12).FontWeight(500).TextColor(p.body).Width(44).TextAlign(ui.End).NoWrap().FontFeatures("tnum")
+		ui.Text(c, label).FontSize(12.5).FontWeight(500).TextColor(p.body).Width(44).TextAlign(ui.End).NoWrap().FontFeatures("tnum")
 	})
 }
 
@@ -751,6 +726,39 @@ func groupListItem(c *ui.Context, p *palette, key, name string, count int, selec
 	btn.Background(bg).Children(func() {
 		ui.Text(c, name).FontSize(13).FontWeight(labelWeight(selected)).TextColor(ink).SingleLine().Grow(1).MinWidth(0)
 		countPill(c, p, fmt.Sprint(count), selected)
+	})
+	return btn
+}
+
+// fieldButton looks like an input field and opens a picker.
+func fieldButton(c *ui.Context, p *palette, label string, icon, trailing *ui.SVG, disabled bool) ui.Element {
+	btn := ui.ButtonBase(c).
+		Label(label).
+		Disabled(disabled).
+		Height(40).
+		Padding(0, 12, 0, 12).
+		Gap(8).
+		Radius(10).
+		Justify(ui.Start).
+		AlignItems(ui.Center).
+		Shrink(0)
+	hover := progress(btn, "hover", btn.Hovered() && !disabled, fadeMotion)
+	bg := p.card
+	if p.dark {
+		bg = p.panelInset
+	}
+	ink := p.ink
+	if disabled {
+		ink = p.muted
+	}
+	btn.Background(bg).Border(1, p.fieldLine.Mix(p.axis, hover)).Children(func() {
+		if icon != nil {
+			ui.Icon(c, icon).Size(16, 16).TextColor(p.muted).Shrink(0)
+		}
+		ui.Text(c, label).FontSize(14).TextColor(ink).Grow(1).MinWidth(0).SingleLine().TextAlign(ui.Start)
+		if trailing != nil {
+			ui.Icon(c, trailing).Size(15, 15).TextColor(p.muted).Shrink(0)
+		}
 	})
 	return btn
 }

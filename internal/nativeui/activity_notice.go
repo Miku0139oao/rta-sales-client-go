@@ -215,9 +215,9 @@ func (s *State) renderActivityNotice(c *ui.Context, p *palette) {
 				ui.Text(c, activityPhaseLabel(s.settings.Locale, act.Phase)).
 					FontSize(13).Bold().TextColor(ink).SingleLine()
 				if act.Error != "" {
-					ui.Text(c, act.Error).FontSize(12).TextColor(ink).SingleLine()
+					ui.Text(c, act.Error).FontSize(12.5).TextColor(ink).SingleLine()
 				} else if act.Scope != "" {
-					ui.Text(c, act.Scope).FontSize(12).TextColor(p.body).SingleLine()
+					ui.Text(c, act.Scope).FontSize(12.5).TextColor(p.body).SingleLine()
 				}
 			})
 

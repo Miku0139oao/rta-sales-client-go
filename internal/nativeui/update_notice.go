@@ -315,9 +315,9 @@ func (s *State) renderUpdateNotice(c *ui.Context, p *palette, details bool) {
 					ui.Text(c, title).FontSize(13).Bold().TextColor(barTone.ink).SingleLine()
 					if hasAvailable && st != nil && !st.InstallSupported && !exclusive {
 						ui.Text(c, s.tr("請關閉程式後，從 Releases 手動更新。", "Close the app and update manually from Releases.")).
-							FontSize(12).TextColor(p.body).SingleLine()
+							FontSize(12.5).TextColor(p.body).SingleLine()
 					} else if exclusive && failureText != "" {
-						ui.Text(c, failureText).FontSize(12).TextColor(p.bad.ink).SingleLine()
+						ui.Text(c, failureText).FontSize(12.5).TextColor(p.bad.ink).SingleLine()
 					}
 				})
 				if hasAvailable && st != nil && !st.InstallSupported {
@@ -346,7 +346,7 @@ func (s *State) renderUpdateNotice(c *ui.Context, p *palette, details bool) {
 			s.tr("只檢查版本資訊，下載前一律先詢問您。", "Only checks release info; downloads always ask first."),
 			func() {
 				ui.Row(c).Gap(10).AlignItems(ui.Center).Shrink(0).Children(func() {
-					ui.Text(c, fmt.Sprintf("%s %s", s.tr("目前版本", "Version"), currentVersion)).FontSize(12).TextColor(p.muted).NoWrap().FontFeatures("tnum")
+					ui.Text(c, fmt.Sprintf("%s %s", s.tr("目前版本", "Version"), currentVersion)).FontSize(12.5).TextColor(p.muted).NoWrap().FontFeatures("tnum")
 					checkLabel := s.tr("檢查更新", "Check for updates")
 					if s.updateChecking {
 						checkLabel = s.tr("檢查中…", "Checking…")
@@ -366,7 +366,7 @@ func (s *State) renderUpdateNotice(c *ui.Context, p *palette, details bool) {
 				ui.Text(c, s.tr("啟動時自動檢查更新（不會自動下載）", "Check for updates at startup (no automatic download)")).
 					FontSize(13.5).FontWeight(500).TextColor(p.ink)
 				ui.Text(c, s.tr("只檢查版本資訊；下載前一律先取得您的確認。", "Only release metadata is checked. Downloads always require your confirmation.")).
-					FontSize(12).TextColor(p.muted)
+					FontSize(12.5).TextColor(p.muted)
 			})
 			if ui.Switch(c.Key("upd-auto-check"), &autoCheck).Label(s.tr("啟動時檢查更新", "Check for updates at startup")).Changed() {
 				s.settings.AutoCheckUpdates = boolPtr(autoCheck)

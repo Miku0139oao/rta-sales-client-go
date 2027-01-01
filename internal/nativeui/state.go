@@ -105,7 +105,10 @@ type State struct {
 	analysisSearchGen           int
 	analysisGroupID             string
 	analysisFacets              [5]map[string]bool
-	analysisOpenFacet           int // 0 = closed, 1..5 = L1..L5 popover open
+	analysisOpenFacet           int  // 0 = closed, 1..5 = filter panel open on that category level
+	analysisQueryOpen           bool // query form expanded above an existing report
+	monthPickerOpen             bool
+	monthPickerYear             int
 	analysisFacetSearch         string
 	analysisExclGifts           bool
 	analysisExclStamps          bool
@@ -171,7 +174,6 @@ type State struct {
 
 	// Table actions (TSV copy & Excel export) state
 	tableActionView   string
-	tableActionPickID string
 	tableActionBusy   bool
 	tableActionNotice string
 	tableActionErr    string
