@@ -54,6 +54,7 @@
     ],
     logout: ["M15 4h3a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-3", "M10 8l-4 4 4 4", "M6 12h10"],
     search: ["M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14z", "M20 20l-3.6-3.6"],
+    chevron: ["M6 9l6 6 6-6"],
     more: ["M5 12h.01", "M12 12h.01", "M19 12h.01"],
     trash: [
       "M4 7h16",
@@ -111,6 +112,24 @@
     admin_revoke: "warn",
     admin_revoke_client: "warn",
     admin_delete_client: "danger",
+  };
+
+  const EVENT_ICONS = {
+    tunnel_connected: "power",
+    tunnel_disconnected: "logout",
+    client_registered: "clients",
+    pairing_approved: "check",
+    pairing_denied: "x",
+    pairing_code_rejected: "alert",
+    token_issued: "grants",
+    token_refreshed: "refresh",
+    admin_disconnect_tunnel: "power",
+    admin_delete_tunnel: "trash",
+    admin_ban: "bans",
+    admin_unban: "check",
+    admin_revoke: "grants",
+    admin_revoke_client: "grants",
+    admin_delete_client: "trash",
   };
 
   const COUNTER_LABELS = [
@@ -241,6 +260,15 @@
     const date = new Date(iso);
     if (isNaN(date.getTime())) return String(iso);
     const diff = (Date.now() - date.getTime()) / 1000;
+    if (diff < 0) {
+      const ahead = -diff;
+      if (ahead < 60) return "不到 1 分鐘後";
+      if (ahead < 3600) return Math.round(ahead / 60) + " 分鐘後";
+      if (ahead < 7200) return "1 小時後";
+      if (ahead < 86400) return Math.round(ahead / 3600) + " 小時後";
+      if (ahead < 86400 * 30) return Math.round(ahead / 86400) + " 天後";
+      return fmtShort(iso);
+    }
     if (diff < 45) return "剛剛";
     if (diff < 90) return "1 分鐘前";
     if (diff < 3600) return Math.round(diff / 60) + " 分鐘前";
@@ -267,11 +295,19 @@
     return EVENT_LABELS[type] || type;
   }
 
-  function timeCell(iso) {
-    return el("td", { class: "cell-time" }, [
-      el("div", { text: relTime(iso), title: fmtAbsolute(iso) }),
-      el("div", { class: "cell-sub num", text: fmtShort(iso) }),
+  function timeCell(iso, label) {
+    return el("td", { class: "cell-time", "data-label": label || null }, [
+      el("div", { class: "cell-val" }, [
+        el("div", { text: relTime(iso), title: fmtAbsolute(iso) }),
+        el("div", { class: "cell-sub num", text: fmtShort(iso) }),
+      ]),
     ]);
+  }
+
+  // A labelled cell whose value is wrapped so the table can become a stack of
+  // key/value rows on narrow screens (the label is shown through ::before).
+  function labeledTd(label, children, attrs) {
+    return el("td", Object.assign({ "data-label": label }, attrs || {}), [el("div", { class: "cell-val" }, children)]);
   }
 
   function emptyRow(colspan, iconName, title, hint) {
@@ -284,6 +320,15 @@
         ]),
       ]),
     ]);
+  }
+
+  function setStat(id, main, total) {
+    const node = $(id);
+    if (total === undefined) {
+      node.textContent = String(main);
+      return;
+    }
+    node.replaceChildren(document.createTextNode(String(main) + " "), el("small", { text: "/ " + total }));
   }
 
   // ---- API --------------------------------------------------------------------
@@ -333,6 +378,7 @@
       else link.removeAttribute("aria-current");
     });
     document.title = VIEW_TITLES[view] + " · RTA Relay 管理後台";
+    closeMenu();
   }
 
   function showLogin(message) {
@@ -408,10 +454,15 @@
     }
   }
 
+  function refreshButtons() {
+    return document.querySelectorAll("#refresh-btn, [data-refresh]");
+  }
+
   function setRefreshing(busy) {
-    const btn = $("refresh-btn");
-    btn.disabled = busy;
-    btn.classList.toggle("busy", busy);
+    refreshButtons().forEach((btn) => {
+      btn.disabled = busy;
+      btn.classList.toggle("busy", busy);
+    });
   }
 
   async function refresh() {
@@ -447,6 +498,7 @@
       }
       showBanner("更新失敗：" + err.message);
       updateLive("error");
+      if (!state.data) renderLoadError();
       return "error";
     } finally {
       state.loading = false;
@@ -456,15 +508,14 @@
 
   // ---- render: overview -------------------------------------------------------
 
-  function emptyLine(text) {
-    return el("li", { class: "empty-line", text });
-  }
-
   function renderSkeletons() {
-    for (const [id, cols] of Object.entries(TABLE_COLS)) {
+    const colsMap = Object.assign({ "overview-sessions": 6 }, TABLE_COLS);
+    for (const [id, cols] of Object.entries(colsMap)) {
       const body = $(id);
+      if (!body) continue;
       body.replaceChildren();
-      for (let r = 0; r < 4; r++) {
+      const rowCount = id === "overview-sessions" ? 3 : 4;
+      for (let r = 0; r < rowCount; r++) {
         const cells = [];
         for (let c = 0; c < cols; c++) {
           const width = c === cols - 1 ? "w1" : SKELETON_WIDTHS[(r + c) % SKELETON_WIDTHS.length];
@@ -473,55 +524,94 @@
         body.append(el("tr", { class: "skel-row" }, cells));
       }
     }
-    $("overview-sessions").replaceChildren(emptyLine("載入中…"));
-    $("overview-events").replaceChildren(emptyLine("載入中…"));
+    $("overview-events").replaceChildren(el("li", { class: "empty-line", text: "載入中…" }));
+    $("overview-counters").replaceChildren();
+  }
+
+  function renderLoadError() {
+    const colsMap = Object.assign({ "overview-sessions": 6 }, TABLE_COLS);
+    for (const [id, cols] of Object.entries(colsMap)) {
+      const body = $(id);
+      if (!body) continue;
+      body.replaceChildren(emptyRow(cols, "alert", "無法載入資料", "請確認與 relay 的連線，然後按「重新整理」再試一次。"));
+    }
+    $("overview-events").replaceChildren(el("li", { class: "empty-line", text: "無法載入事件紀錄。" }));
+    $("overview-counters").replaceChildren();
+  }
+
+  function tunnelActions(t) {
+    return el("div", { class: "row-actions" }, [
+      t.connected
+        ? el("button", { type: "button", class: "btn ghost small", dataset: { action: "tunnel-disconnect", id: t.id } }, [icon("power", 14), "中斷"])
+        : null,
+      el(
+        "button",
+        {
+          type: "button",
+          class: "btn ghost small icon-only",
+          "aria-label": "「" + (t.name || t.id) + "」的更多操作",
+          "aria-haspopup": "menu",
+          "aria-expanded": "false",
+          dataset: { menu: "tunnel", id: t.id },
+        },
+        [icon("more", 16)]
+      ),
+    ]);
+  }
+
+  function tunnelRow(t) {
+    return el("tr", { class: "row" }, [
+      el("td", { class: "row-title" }, [
+        el("div", { class: "cell-title", text: t.name || "未命名 session" }),
+        el("div", { class: "cell-sub mono", text: t.id }),
+      ]),
+      labeledTd("狀態", [
+        el("span", { class: "pill " + (t.connected ? "ok" : "off") }, [
+          el("span", { class: "dot", "aria-hidden": "true" }),
+          t.connected ? "上線" : "離線",
+        ]),
+      ]),
+      labeledTd("來源 IP", [el("span", { class: "mono", text: t.ownerIp || "—" })]),
+      labeledTd("授權", (t.accessGrants || 0) + " / " + (t.refreshGrants || 0), { class: "num" }),
+      timeCell(t.lastSeen, "最後活動"),
+      el("td", { class: "col-actions" }, [tunnelActions(t)]),
+    ]);
   }
 
   function renderOverview(d) {
     const o = d.overview;
-    $("stat-sessions").textContent = o.tunnels.connected + " / " + o.tunnels.total;
-    $("stat-grants").textContent = o.oauth.accessGrants + " / " + o.oauth.refreshGrants;
-    $("stat-clients").textContent = String(o.oauth.clients);
+    setStat("stat-sessions", o.tunnels.connected, o.tunnels.total);
+    setStat("stat-grants", o.oauth.accessGrants, o.oauth.refreshGrants);
+    setStat("stat-clients", o.oauth.clients);
     $("stat-clients-hint").textContent = "等待授權 " + o.oauth.consents + " · 授權碼 " + o.oauth.codes;
-    $("stat-bans").textContent = String(o.bans);
+    setStat("stat-bans", o.bans);
     $("overview-uptime").textContent = "已運行 " + fmtDuration(o.uptimeSeconds) + " · 自 " + fmtAbsolute(o.startedAt);
 
-    const sessionsList = $("overview-sessions");
-    sessionsList.replaceChildren();
+    const sessionsBody = $("overview-sessions");
+    sessionsBody.replaceChildren();
     const online = d.tunnels.filter((t) => t.connected);
     if (!online.length) {
-      sessionsList.append(emptyLine("目前沒有上線的 session。啟動桌面 App 的 MCP Relay 或執行 rta-tunnel 後會出現在這裡。"));
+      sessionsBody.append(
+        emptyRow(6, "sessions", "目前沒有上線的 session", "啟動桌面 App 的 MCP Relay 頁，或執行 rta-tunnel 後，session 會自動出現在這裡。")
+      );
     } else {
-      for (const t of online) {
-        sessionsList.append(
-          el("li", null, [
-            el("span", { class: "session-dot", "aria-hidden": "true" }),
-            el("div", { class: "session-main" }, [
-              el("span", { class: "session-name", text: t.name || "未命名 session" }),
-              el("span", { class: "session-id mono", text: t.id }),
-            ]),
-            el("div", { class: "session-meta" }, [
-              el("span", { class: "mono", text: t.ownerIp || "—" }),
-              el("span", { text: relTime(t.lastSeen), title: fmtAbsolute(t.lastSeen) }),
-            ]),
-          ])
-        );
-      }
+      for (const t of online.slice(0, 6)) sessionsBody.append(tunnelRow(t));
     }
 
     const eventsList = $("overview-events");
     eventsList.replaceChildren();
     if (!d.events.length) {
-      eventsList.append(emptyLine("尚無事件紀錄。"));
+      eventsList.append(el("li", { class: "empty-line", text: "尚無事件紀錄。" }));
     } else {
       for (const e of d.events.slice(0, 6)) {
         const metaParts = [];
         if (e.clientName || e.clientId) metaParts.push(e.clientName || e.clientId);
         if (e.tunnelId) metaParts.push(e.tunnelId);
         if (e.ip) metaParts.push(e.ip);
+        const tone = EVENT_TONES[e.type] || "neutral";
         eventsList.append(
           el("li", null, [
-            el("span", { class: "dot " + (EVENT_TONES[e.type] || "neutral"), "aria-hidden": "true" }),
+            el("span", { class: "activity-icon " + tone, "aria-hidden": "true" }, [icon(EVENT_ICONS[e.type] || "events", 15)]),
             el("div", { class: "activity-main" }, [
               el("span", { class: "activity-title", text: eventLabel(e.type) }),
               metaParts.length ? el("span", { class: "activity-meta", text: metaParts.join(" · ") }) : null,
@@ -569,43 +659,7 @@
       body.append(emptyRow(6, "search", "沒有符合篩選條件的 session", "試著清除搜尋字串或切換狀態篩選。"));
       return;
     }
-    for (const t of rows) {
-      const actions = el("div", { class: "row-actions" }, [
-        t.connected
-          ? el("button", { type: "button", class: "btn ghost small", dataset: { action: "tunnel-disconnect", id: t.id } }, [icon("power", 14), "中斷"])
-          : null,
-        el(
-          "button",
-          {
-            type: "button",
-            class: "btn ghost small icon-only",
-            "aria-label": "「" + (t.name || t.id) + "」的更多操作",
-            "aria-haspopup": "menu",
-            "aria-expanded": "false",
-            dataset: { menu: "tunnel", id: t.id },
-          },
-          [icon("more", 16)]
-        ),
-      ]);
-      body.append(
-        el("tr", { class: "row" }, [
-          el("td", null, [
-            el("div", { class: "cell-title", text: t.name || "未命名 session" }),
-            el("div", { class: "cell-sub mono", text: t.id }),
-          ]),
-          el("td", null, [
-            el("span", { class: "pill " + (t.connected ? "ok" : "off") }, [
-              el("span", { class: "dot", "aria-hidden": "true" }),
-              t.connected ? "上線" : "離線",
-            ]),
-          ]),
-          el("td", null, [el("span", { class: "mono", text: t.ownerIp || "—" })]),
-          el("td", { class: "num", text: (t.accessGrants || 0) + " / " + (t.refreshGrants || 0) }),
-          timeCell(t.lastSeen),
-          el("td", { class: "col-actions" }, [actions]),
-        ])
-      );
-    }
+    for (const t of rows) body.append(tunnelRow(t));
   }
 
   // ---- render: clients --------------------------------------------------------
@@ -634,15 +688,16 @@
       const uris = c.redirectUris || [];
       const uriNodes = uris.slice(0, 2).map((uri) => el("div", { class: "mono cell-sub", text: uri, title: uri }));
       if (uris.length > 2) uriNodes.push(el("div", { class: "cell-sub", text: "+" + (uris.length - 2) + " 個回呼 URI" }));
+      if (!uriNodes.length) uriNodes.push(el("div", { class: "cell-sub", text: "—" }));
       body.append(
         el("tr", { class: "row" }, [
-          el("td", null, [
+          el("td", { class: "row-title" }, [
             el("div", { class: "cell-title", text: c.name || "未命名用戶端" }),
             el("div", { class: "cell-sub mono", text: c.id }),
           ]),
-          el("td", null, [el("div", { class: "uri-list" }, uriNodes)]),
-          el("td", { class: "num", text: (c.accessGrants || 0) + " / " + (c.refreshGrants || 0) }),
-          timeCell(c.created),
+          labeledTd("回呼 URI", [el("div", { class: "uri-list" }, uriNodes)]),
+          labeledTd("授權", (c.accessGrants || 0) + " / " + (c.refreshGrants || 0), { class: "num" }),
+          timeCell(c.created, "註冊時間"),
           el("td", { class: "col-actions" }, [
             el(
               "button",
@@ -689,14 +744,14 @@
     for (const g of rows) {
       body.append(
         el("tr", { class: "row" }, [
-          el("td", null, [el("span", { class: "pill " + (g.kind === "access" ? "accent" : "info"), text: g.kind })]),
-          el("td", null, [
+          el("td", { class: "row-title" }, [el("span", { class: "pill " + (g.kind === "access" ? "accent" : "info"), text: g.kind })]),
+          labeledTd("用戶端", [
             el("div", { class: "cell-title", text: g.clientName || "未命名用戶端" }),
             el("div", { class: "cell-sub mono", text: g.clientId }),
           ]),
-          el("td", null, [el("span", { class: "mono", text: g.tunnelId || "—" })]),
-          el("td", { text: g.scope || "—" }),
-          timeCell(g.expires),
+          labeledTd("Session", [el("span", { class: "mono", text: g.tunnelId || "—" })]),
+          labeledTd("Scope", g.scope || "—"),
+          timeCell(g.expires, "到期"),
         ])
       );
     }
@@ -716,9 +771,9 @@
     for (const b of all) {
       body.append(
         el("tr", { class: "row" }, [
-          el("td", null, [el("span", { class: "mono", text: b.target })]),
-          el("td", { text: b.reason || "—" }),
-          timeCell(b.created),
+          el("td", { class: "row-title" }, [el("span", { class: "mono", text: b.target })]),
+          labeledTd("原因", b.reason || "—"),
+          timeCell(b.created, "封鎖時間"),
           el("td", { class: "col-actions" }, [
             el("button", { type: "button", class: "btn ghost small", dataset: { action: "unban", target: b.target } }, [icon("check", 14), "解除封鎖"]),
           ]),
@@ -758,20 +813,20 @@
       body.append(
         el("tr", { class: "row" }, [
           timeCell(e.time),
-          el("td", { class: "nowrap" }, [
+          labeledTd("事件", [
             el("span", { class: "activity-title" }, [
               el("span", { class: "dot " + (EVENT_TONES[e.type] || "neutral"), "aria-hidden": "true", title: e.type }),
               " ",
               eventLabel(e.type),
             ]),
-          ]),
-          el("td", { class: "nowrap" }, [el("span", { class: "mono", text: e.ip || "—" })]),
-          el("td", { class: "nowrap" }, [el("span", { class: "mono", text: e.tunnelId || "—" })]),
-          el("td", null, [
+          ], { class: "nowrap" }),
+          labeledTd("IP", [el("span", { class: "mono", text: e.ip || "—" })], { class: "nowrap" }),
+          labeledTd("Session", [el("span", { class: "mono", text: e.tunnelId || "—" })], { class: "nowrap" }),
+          labeledTd("用戶端", [
             el("div", { text: e.clientName || client || "—" }),
             e.clientName && e.clientId ? el("div", { class: "cell-sub mono", text: e.clientId }) : null,
           ]),
-          el("td", { text: e.message || "—" }),
+          labeledTd("訊息", e.message || "—"),
         ])
       );
     }
@@ -787,8 +842,11 @@
 
   function renderAll() {
     if (!state.data) return;
-    closeMenu();
     const d = state.data;
+    // Background refreshes rebuild the tables; keep the keyboard focus and any
+    // open row menu attached to the equivalent fresh node instead of dropping them.
+    const activeKey = focusKey(document.activeElement);
+    const menuKey = menuEl ? focusKey(menuEl._anchor) : null;
     setBadge("badge-sessions", d.overview.tunnels.connected);
     setBadge("badge-clients", d.clients.length);
     setBadge("badge-bans", d.bans.length);
@@ -798,6 +856,65 @@
     renderGrants();
     renderBans();
     renderEvents();
+    if (menuKey && menuEl) {
+      const anchor = anchorFor(menuKey);
+      if (anchor) {
+        if (menuEl._anchor !== anchor) {
+          if (menuEl._anchor) menuEl._anchor.setAttribute("aria-expanded", "false");
+          menuEl._anchor = anchor;
+          anchor.setAttribute("aria-expanded", "true");
+        }
+        positionMenu(menuEl, anchor);
+      } else {
+        closeMenu();
+      }
+    }
+    if (!menuEl && activeKey) {
+      const target = anchorFor(activeKey);
+      if (target && target !== document.activeElement && typeof target.focus === "function") {
+        target.focus({ preventScroll: true });
+      }
+    }
+  }
+
+  function cssEscape(value) {
+    const text = String(value == null ? "" : value);
+    if (window.CSS && typeof window.CSS.escape === "function") return window.CSS.escape(text);
+    return text.replace(/["\\]/g, "\\$&");
+  }
+
+  function anchorSelector(key) {
+    if (key.menu) return { sel: '[data-menu="' + cssEscape(key.menu) + '"][data-id="' + cssEscape(key.id || "") + '"]' };
+    if (key.action) {
+      if (key.target !== undefined) return { sel: '[data-action="' + cssEscape(key.action) + '"][data-target="' + cssEscape(key.target || "") + '"]' };
+      return { sel: '[data-action="' + cssEscape(key.action) + '"][data-id="' + cssEscape(key.id || "") + '"]' };
+    }
+    if (key.id) return { sel: "#" + cssEscape(key.id) };
+    return null;
+  }
+
+  function focusKey(node) {
+    if (!node || node === document.body || !(node instanceof Element)) return null;
+    if (node.id) return { id: node.id };
+    const d = node.dataset || {};
+    if (d.menu) return { menu: d.menu, id: d.id || "" };
+    if (d.action) return { action: d.action, id: d.id || "", target: d.target };
+    return null;
+  }
+
+  function anchorFor(key) {
+    if (!key) return null;
+    if (key.id && !key.menu && !key.action) return document.getElementById(key.id);
+    const desc = anchorSelector(key);
+    if (!desc) return null;
+    try {
+      // Rows exist in both the overview and the dedicated view; only the visible
+      // view holds the live control the operator is focused on.
+      const view = document.querySelector(".view:not([hidden])");
+      return (view || document).querySelector(desc.sel);
+    } catch (_) {
+      return null;
+    }
   }
 
   // ---- row action menu --------------------------------------------------------
@@ -839,6 +956,17 @@
     );
     menu.style.visibility = "hidden";
     document.body.append(menu);
+    positionMenu(menu, anchor);
+    menu.style.visibility = "";
+    menu._anchor = anchor;
+    menuEl = menu;
+    anchor.setAttribute("aria-expanded", "true");
+    const first = menu.querySelector("button");
+    if (first) first.focus();
+  }
+
+  function positionMenu(menu, anchor) {
+    if (!anchor || !document.contains(anchor)) return;
     const rect = anchor.getBoundingClientRect();
     const menuWidth = menu.offsetWidth;
     const menuHeight = menu.offsetHeight;
@@ -848,12 +976,6 @@
     if (top + menuHeight > window.innerHeight - 8) top = Math.max(8, rect.top - menuHeight - 6);
     menu.style.left = left + "px";
     menu.style.top = top + "px";
-    menu.style.visibility = "";
-    menu._anchor = anchor;
-    menuEl = menu;
-    anchor.setAttribute("aria-expanded", "true");
-    const first = menu.querySelector("button");
-    if (first) first.focus();
   }
 
   function findTunnel(id) {
@@ -870,7 +992,7 @@
       items.push({ label: "撤銷授權", icon: "grants", run: () => revokeTunnel(t) });
     }
     if (t.ownerIp && t.ownerIp !== "unknown") {
-      items.push({ label: "封鎖 IP " + t.ownerIp, icon: "bans", danger: true, run: () => banIp(t.ownerIp, "封鎖自 session 列表") });
+      items.push({ label: "封鎖 IP " + t.ownerIp, icon: "bans", danger: true, run: () => banIp(t.ownerIp, "從 session 列表封鎖") });
     }
     items.push({ label: "刪除 Session", icon: "trash", danger: true, run: () => deleteTunnel(t) });
     return items;
@@ -1080,8 +1202,12 @@
       }
     });
 
-    $("logout-btn").addEventListener("click", () => logout(""));
-    $("refresh-btn").addEventListener("click", () => refresh());
+    document.querySelectorAll("#logout-btn, [data-logout]").forEach((btn) => {
+      btn.addEventListener("click", () => logout(""));
+    });
+    refreshButtons().forEach((btn) => {
+      btn.addEventListener("click", () => refresh());
+    });
     $("error-dismiss").addEventListener("click", hideBanner);
     $("auto-refresh").addEventListener("change", () => {
       updateLive("ok");

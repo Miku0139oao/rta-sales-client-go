@@ -1,0 +1,960 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2027-01-01T21:33:11+08:00",
+  "title": "Design System: RTA Relay Admin Console",
+  "extensions": {
+    "colorMeta": {
+      "canvas": {
+        "role": "background",
+        "displayName": "Cool Canvas",
+        "canonical": "#f6f7f9",
+        "light": "#f6f7f9",
+        "dark": "#0e1116",
+        "usage": "Page ground (--bg); the only large tinted area.",
+        "tonalRamp": [
+          "#0b0b0c",
+          "#242425",
+          "#3f4041",
+          "#5d5e5f",
+          "#7f8082",
+          "#a4a4a6",
+          "#cacacc",
+          "#eeeeef"
+        ]
+      },
+      "surface": {
+        "role": "neutral",
+        "displayName": "Paper Surface",
+        "canonical": "#ffffff",
+        "light": "#ffffff",
+        "dark": "#151a21",
+        "usage": "Cards, panels, tables, sidebar, login card, inputs, menus, dialog, toasts (--surface).",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#242424",
+          "#404040",
+          "#5d5d5d",
+          "#808080",
+          "#a4a4a4",
+          "#cacaca",
+          "#eeeeee"
+        ]
+      },
+      "surface-alt": {
+        "role": "neutral",
+        "displayName": "Table Wash",
+        "canonical": "#f9fafb",
+        "light": "#f9fafb",
+        "dark": "#1a2029",
+        "usage": "Table header row, row hover, skeleton highlight, control hover (--surface-2).",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#242424",
+          "#3f4040",
+          "#5d5e5e",
+          "#7f8081",
+          "#a4a5a5",
+          "#cacacb",
+          "#eeeeef"
+        ]
+      },
+      "surface-sunken": {
+        "role": "neutral",
+        "displayName": "Sunken Slate",
+        "canonical": "#f3f4f6",
+        "light": "#f3f4f6",
+        "dark": "#1f2630",
+        "usage": "Segmented track, hover/active fills, code background, empty icon tile, unchecked switch track (--surface-3).",
+        "tonalRamp": [
+          "#0b0b0c",
+          "#242425",
+          "#3f4041",
+          "#5d5e5f",
+          "#7f8082",
+          "#a4a4a6",
+          "#cacacc",
+          "#eeeeef"
+        ]
+      },
+      "hairline": {
+        "role": "neutral",
+        "displayName": "Hairline",
+        "canonical": "#e5e7eb",
+        "light": "#e5e7eb",
+        "dark": "#262d38",
+        "usage": "1px resting borders and table dividers (--border).",
+        "tonalRamp": [
+          "#0b0b0c",
+          "#232426",
+          "#3e4042",
+          "#5c5e61",
+          "#7e8084",
+          "#a3a4a8",
+          "#c9cacd",
+          "#eeeef0"
+        ]
+      },
+      "hairline-strong": {
+        "role": "neutral",
+        "displayName": "Hairline Strong",
+        "canonical": "#d1d5db",
+        "light": "#d1d5db",
+        "dark": "#333c49",
+        "usage": "1px hover border for inputs, selects and secondary buttons (--border-strong).",
+        "tonalRamp": [
+          "#0a0b0d",
+          "#222427",
+          "#3d4044",
+          "#5b5e63",
+          "#7d8086",
+          "#a2a5a9",
+          "#c8cbce",
+          "#edeef1"
+        ]
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Ink",
+        "canonical": "#111827",
+        "light": "#111827",
+        "dark": "#e6eaf0",
+        "usage": "Headings, stat values, table titles, primary text (--ink).",
+        "tonalRamp": [
+          "#090b10",
+          "#1f242e",
+          "#39404e",
+          "#555e6f",
+          "#778093",
+          "#9da5b5",
+          "#c4cbd8",
+          "#eaeff7"
+        ]
+      },
+      "ink-muted": {
+        "role": "neutral",
+        "displayName": "Ink Muted",
+        "canonical": "#4b5563",
+        "light": "#4b5563",
+        "dark": "#b3bcc9",
+        "usage": "Secondary text, field labels, ghost buttons, login lede, dialog body (--ink-2).",
+        "tonalRamp": [
+          "#090b0f",
+          "#1f242c",
+          "#39404b",
+          "#555e6c",
+          "#778190",
+          "#9ca5b2",
+          "#c4cbd5",
+          "#eaeff5"
+        ]
+      },
+      "ink-subtle": {
+        "role": "neutral",
+        "displayName": "Ink Subtle",
+        "canonical": "#6b7280",
+        "light": "#6b7280",
+        "dark": "#8a94a3",
+        "usage": "Captions, hints, table headers, placeholders, timestamps (--ink-3).",
+        "tonalRamp": [
+          "#090b0f",
+          "#21242b",
+          "#3b404a",
+          "#575e6b",
+          "#79808e",
+          "#9fa5b1",
+          "#c6cbd4",
+          "#ebeef5"
+        ]
+      },
+      "ink-faint": {
+        "role": "neutral",
+        "displayName": "Ink Faint",
+        "canonical": "#9ca3af",
+        "light": "#9ca3af",
+        "dark": "#667080",
+        "usage": "Non-text only: default 8px dots and the paused live dot (--ink-4).",
+        "tonalRamp": [
+          "#090b0e",
+          "#21242a",
+          "#3b4048",
+          "#585e68",
+          "#7a818c",
+          "#9fa5af",
+          "#c6cbd2",
+          "#eceff3"
+        ]
+      },
+      "neutral-wash": {
+        "role": "neutral",
+        "displayName": "Offline Wash",
+        "canonical": "#f3f4f6",
+        "light": "#f3f4f6",
+        "dark": "rgba(148, 163, 184, .12)",
+        "usage": "Offline pill background and neutral activity tiles (--neutral-soft).",
+        "tonalRamp": [
+          "#0b0b0c",
+          "#242425",
+          "#3f4041",
+          "#5d5e5f",
+          "#7f8082",
+          "#a4a4a6",
+          "#cacacc",
+          "#eeeeef"
+        ]
+      },
+      "neutral-ink": {
+        "role": "neutral",
+        "displayName": "Offline Ink",
+        "canonical": "#4b5563",
+        "light": "#4b5563",
+        "dark": "#cbd5e1",
+        "usage": "Offline pill text and neutral activity icons (--neutral-ink).",
+        "tonalRamp": [
+          "#090b0f",
+          "#1f242c",
+          "#39404b",
+          "#555e6c",
+          "#778190",
+          "#9ca5b2",
+          "#c4cbd5",
+          "#eaeff5"
+        ]
+      },
+      "accent": {
+        "role": "primary",
+        "displayName": "Signal Blue",
+        "canonical": "#2563eb",
+        "light": "#2563eb",
+        "dark": "#4c8dff",
+        "usage": "Focus outline/ring, checked switch, focused field border, active nav icon, caret, selection (--accent).",
+        "tonalRamp": [
+          "#00062a",
+          "#001a61",
+          "#04329a",
+          "#154fcf",
+          "#3976f9",
+          "#73a2ff",
+          "#afcbff",
+          "#e6efff"
+        ]
+      },
+      "accent-ink": {
+        "role": "primary",
+        "displayName": "Signal Blue Ink",
+        "canonical": "#1d4ed8",
+        "light": "#1d4ed8",
+        "dark": "#8ab4ff",
+        "usage": "Accent text on white and on the wash: links, active nav label, access pill, default activity icon (--accent-ink).",
+        "tonalRamp": [
+          "#00052d",
+          "#031863",
+          "#0d309a",
+          "#1e4dd0",
+          "#3e74fa",
+          "#76a1ff",
+          "#b1cbff",
+          "#e7efff"
+        ]
+      },
+      "accent-wash": {
+        "role": "primary",
+        "displayName": "Signal Blue Wash",
+        "canonical": "#eff6ff",
+        "light": "#eff6ff",
+        "dark": "rgba(76, 141, 255, .14)",
+        "usage": "Active nav background, default activity-icon tile, login radial glow (--accent-soft).",
+        "tonalRamp": [
+          "#0a0b0d",
+          "#212428",
+          "#3c4046",
+          "#595e65",
+          "#7b8188",
+          "#a0a5ac",
+          "#c7cbd0",
+          "#eceff2"
+        ]
+      },
+      "accent-line": {
+        "role": "primary",
+        "displayName": "Signal Blue Line",
+        "canonical": "#bfdbfe",
+        "light": "#bfdbfe",
+        "dark": "rgba(76, 141, 255, .38)",
+        "usage": "Inset hairline of the accent pill (--accent-border).",
+        "tonalRamp": [
+          "#050c14",
+          "#182535",
+          "#2f4158",
+          "#485f7c",
+          "#6a82a1",
+          "#91a7c2",
+          "#bbcce2",
+          "#e5f0fd"
+        ]
+      },
+      "accent-fill": {
+        "role": "primary",
+        "displayName": "Signal Blue Fill",
+        "canonical": "#2563eb",
+        "light": "#2563eb",
+        "dark": "#2563eb",
+        "usage": "Solid primary button fill, identical in both themes for AA white text (--accent-fill).",
+        "tonalRamp": [
+          "#00062a",
+          "#001a61",
+          "#04329a",
+          "#154fcf",
+          "#3976f9",
+          "#73a2ff",
+          "#afcbff",
+          "#e6efff"
+        ]
+      },
+      "accent-fill-hover": {
+        "role": "primary",
+        "displayName": "Signal Blue Fill Hover",
+        "canonical": "#1d4ed8",
+        "light": "#1d4ed8",
+        "dark": "#1d4ed8",
+        "usage": "Primary button hover/active fill (--accent-fill-hover).",
+        "tonalRamp": [
+          "#00052d",
+          "#031863",
+          "#0d309a",
+          "#1e4dd0",
+          "#3e74fa",
+          "#76a1ff",
+          "#b1cbff",
+          "#e7efff"
+        ]
+      },
+      "ok": {
+        "role": "success",
+        "displayName": "Online Green",
+        "canonical": "#059669",
+        "light": "#059669",
+        "dark": "#34d399",
+        "usage": "Live dot, success toast icon, ok dot, online pill dot (--ok).",
+        "tonalRamp": [
+          "#000f07",
+          "#002c1c",
+          "#004c33",
+          "#006f4d",
+          "#1b966b",
+          "#61b992",
+          "#9bdbbc",
+          "#d2f9e5"
+        ]
+      },
+      "ok-ink": {
+        "role": "success",
+        "displayName": "Online Green Ink",
+        "canonical": "#047857",
+        "light": "#047857",
+        "dark": "#6ee7b7",
+        "usage": "Online pill text, ok activity icons (--ok-ink).",
+        "tonalRamp": [
+          "#000f08",
+          "#002c1e",
+          "#004c36",
+          "#006f50",
+          "#399372",
+          "#6eb698",
+          "#a3d8c1",
+          "#d7f8e8"
+        ]
+      },
+      "ok-wash": {
+        "role": "success",
+        "displayName": "Online Green Wash",
+        "canonical": "#ecfdf5",
+        "light": "#ecfdf5",
+        "dark": "rgba(52, 211, 153, .12)",
+        "usage": "Online pill background, ok activity tile (--ok-soft).",
+        "tonalRamp": [
+          "#080c0a",
+          "#1e2623",
+          "#38433e",
+          "#53615b",
+          "#76847d",
+          "#9ba8a2",
+          "#c3cdc9",
+          "#eaf0ed"
+        ]
+      },
+      "ok-line": {
+        "role": "success",
+        "displayName": "Online Green Line",
+        "canonical": "#a7f3d0",
+        "light": "#a7f3d0",
+        "dark": "rgba(52, 211, 153, .32)",
+        "usage": "Inset hairline of the online pill (--ok-border).",
+        "tonalRamp": [
+          "#000f08",
+          "#002c1d",
+          "#0c4b35",
+          "#236d51",
+          "#4a9073",
+          "#79b399",
+          "#aad6c1",
+          "#dbf6e8"
+        ]
+      },
+      "warn-ink": {
+        "role": "warning",
+        "displayName": "Warning Amber Ink",
+        "canonical": "#b45309",
+        "light": "#b45309",
+        "dark": "#fcd34d",
+        "usage": "Info (refresh) pill text, warn activity icons, warn dots (--warn-ink).",
+        "tonalRamp": [
+          "#180500",
+          "#3e1700",
+          "#682c00",
+          "#954200",
+          "#c16227",
+          "#e08d60",
+          "#fbba97",
+          "#ffeadf"
+        ]
+      },
+      "warn-wash": {
+        "role": "warning",
+        "displayName": "Warning Amber Wash",
+        "canonical": "#fffbeb",
+        "light": "#fffbeb",
+        "dark": "rgba(251, 191, 36, .12)",
+        "usage": "Info pill background, warn activity tile (--warn-soft).",
+        "tonalRamp": [
+          "#0c0b08",
+          "#26241d",
+          "#424036",
+          "#615e51",
+          "#848073",
+          "#a8a599",
+          "#cdcbc1",
+          "#f0eee8"
+        ]
+      },
+      "warn-line": {
+        "role": "warning",
+        "displayName": "Warning Amber Line",
+        "canonical": "#fde68a",
+        "light": "#fde68a",
+        "dark": "rgba(251, 191, 36, .32)",
+        "usage": "Inset hairline of the info pill (--warn-border).",
+        "tonalRamp": [
+          "#0f0b00",
+          "#2c2300",
+          "#4c3f00",
+          "#6f5c00",
+          "#947f23",
+          "#b6a45e",
+          "#d8cb96",
+          "#f7efce"
+        ]
+      },
+      "danger": {
+        "role": "danger",
+        "displayName": "Danger Red",
+        "canonical": "#dc2626",
+        "light": "#dc2626",
+        "dark": "#f87171",
+        "usage": "Danger dots, live-status error dot, outline danger button hover border (--danger).",
+        "tonalRamp": [
+          "#1f0000",
+          "#4b0002",
+          "#7d0007",
+          "#b2000f",
+          "#e13833",
+          "#ff7266",
+          "#ffb5ab",
+          "#ffe9e5"
+        ]
+      },
+      "danger-ink": {
+        "role": "danger",
+        "displayName": "Danger Red Ink",
+        "canonical": "#b91c1c",
+        "light": "#b91c1c",
+        "dark": "#fca5a5",
+        "usage": "Error banner, form error, danger pill, danger menu items, outline danger button text (--danger-ink).",
+        "tonalRamp": [
+          "#1f0000",
+          "#4b0002",
+          "#7d0006",
+          "#ad1718",
+          "#d8473e",
+          "#f67a6d",
+          "#ffb5ab",
+          "#ffe9e5"
+        ]
+      },
+      "danger-wash": {
+        "role": "danger",
+        "displayName": "Danger Red Wash",
+        "canonical": "#fef2f2",
+        "light": "#fef2f2",
+        "dark": "rgba(248, 113, 113, .12)",
+        "usage": "Error banner and form-error background, danger pill, danger menu-item hover (--danger-soft).",
+        "tonalRamp": [
+          "#0d0a0a",
+          "#282323",
+          "#453e3e",
+          "#645b5b",
+          "#887d7d",
+          "#aba2a2",
+          "#d0c8c8",
+          "#f2eded"
+        ]
+      },
+      "danger-line": {
+        "role": "danger",
+        "displayName": "Danger Red Line",
+        "canonical": "#fecaca",
+        "light": "#fecaca",
+        "dark": "rgba(248, 113, 113, .32)",
+        "usage": "Danger pill and outline danger button borders, error toast border (--danger-border).",
+        "tonalRamp": [
+          "#130708",
+          "#341d1d",
+          "#563536",
+          "#7b5151",
+          "#a07373",
+          "#c19999",
+          "#e1c2c1",
+          "#fde9e9"
+        ]
+      },
+      "danger-fill": {
+        "role": "danger",
+        "displayName": "Danger Red Fill",
+        "canonical": "#dc2626",
+        "light": "#dc2626",
+        "dark": "#dc2626",
+        "usage": "Solid destructive button fill (ban submit, dialog confirm), identical in both themes (--danger-fill).",
+        "tonalRamp": [
+          "#1f0000",
+          "#4b0002",
+          "#7d0007",
+          "#b2000f",
+          "#e13833",
+          "#ff7266",
+          "#ffb5ab",
+          "#ffe9e5"
+        ]
+      },
+      "danger-fill-hover": {
+        "role": "danger",
+        "displayName": "Danger Red Fill Hover",
+        "canonical": "#b91c1c",
+        "light": "#b91c1c",
+        "dark": "#b91c1c",
+        "usage": "Solid destructive button hover/active fill (--danger-fill-hover).",
+        "tonalRamp": [
+          "#1f0000",
+          "#4b0002",
+          "#7d0006",
+          "#ad1718",
+          "#d8473e",
+          "#f67a6d",
+          "#ffb5ab",
+          "#ffe9e5"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "Stat-card values only (28px; 24px at ≤920px); tabular numerals."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "The one h1 per view — page titles (loading card h1 is 22px)."
+      },
+      "heading": {
+        "displayName": "Heading",
+        "purpose": "Panel titles and confirm-dialog titles."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Base paragraph and default text."
+      },
+      "control": {
+        "displayName": "Control",
+        "purpose": "Table body text, inputs, selects; row titles use 600 weight."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Button labels; field labels (12.5px), pills (12px) and badges (11.5px) share the cluster."
+      },
+      "caption": {
+        "displayName": "Caption",
+        "purpose": "Hints, cell subtitles, timestamps and toolbar counts."
+      },
+      "mono": {
+        "displayName": "Mono",
+        "purpose": "IDs, IPs, URIs, fingerprints and inline code; tabular numerals."
+      }
+    },
+    "shadows": [
+      {
+        "name": "shadow-sm",
+        "variable": "--shadow-sm",
+        "value": "0 1px 2px rgba(16, 24, 40, .05)",
+        "dark": "0 1px 2px rgba(0, 0, 0, .35)",
+        "purpose": "Resting cards, panels, stat cards, buttons, badges, phone top bar."
+      },
+      {
+        "name": "shadow-md",
+        "variable": "--shadow-md",
+        "value": "0 4px 12px rgba(16, 24, 40, .08), 0 1px 3px rgba(16, 24, 40, .06)",
+        "dark": "0 8px 24px rgba(0, 0, 0, .45)",
+        "purpose": "Row menu, toasts, login card, skip link."
+      },
+      {
+        "name": "shadow-lg",
+        "variable": "--shadow-lg",
+        "value": "0 16px 40px rgba(16, 24, 40, .18), 0 2px 6px rgba(16, 24, 40, .08)",
+        "dark": "0 16px 48px rgba(0, 0, 0, .6)",
+        "purpose": "Confirm dialog only."
+      },
+      {
+        "name": "focus-ring",
+        "variable": "--ring",
+        "value": "0 0 0 3px rgba(37, 99, 235, .22)",
+        "dark": "0 0 0 3px rgba(76, 141, 255, .32)",
+        "purpose": "Focus/selected ring on buttons, inputs, switches and segmented items; paired with the accent border."
+      },
+      {
+        "name": "pill-inset",
+        "value": "inset 0 0 0 1px var(--<tone>-border)",
+        "purpose": "Inset hairline on tinted pills (ok, accent, info, danger)."
+      },
+      {
+        "name": "backdrop",
+        "variable": "--backdrop",
+        "value": "rgba(15, 23, 42, .45)",
+        "dark": "rgba(2, 6, 12, .65)",
+        "purpose": "dialog::backdrop."
+      },
+      {
+        "name": "selection",
+        "variable": "--selection",
+        "value": "rgba(37, 99, 235, .18)",
+        "dark": "rgba(76, 141, 255, .3)",
+        "purpose": "::selection highlight."
+      }
+    ],
+    "motion": [
+      {
+        "name": "ease-state",
+        "value": ".15s ease",
+        "purpose": "State transitions on buttons, inputs, nav items, switch, segmented items."
+      },
+      {
+        "name": "row-hover",
+        "value": ".12s ease",
+        "purpose": "Table row hover background."
+      },
+      {
+        "name": "menu-in",
+        "value": "120ms ease-out",
+        "purpose": "Row menu entrance (opacity + translateY(-3px))."
+      },
+      {
+        "name": "dialog-in",
+        "value": "160ms ease-out",
+        "purpose": "Confirm dialog entrance (opacity, 6px rise, scale .98)."
+      },
+      {
+        "name": "toast-in",
+        "value": "180ms ease-out",
+        "purpose": "Toast entrance (opacity + 6px rise)."
+      },
+      {
+        "name": "toast-out",
+        "value": "220ms ease",
+        "purpose": "Toast dismissal fade + 4px drop."
+      },
+      {
+        "name": "pulse",
+        "value": "2.6s ease-in-out infinite",
+        "purpose": "Live-status dot halo; off for paused/error and prefers-reduced-motion."
+      },
+      {
+        "name": "shimmer",
+        "value": "1.6s ease infinite",
+        "purpose": "Skeleton loading bars; off under prefers-reduced-motion."
+      },
+      {
+        "name": "spin",
+        "value": "0.8s linear infinite",
+        "purpose": "Busy button icon rotation."
+      },
+      {
+        "name": "reduced-motion",
+        "value": "0.001ms, iteration 1",
+        "purpose": "prefers-reduced-motion collapses all animation/transition durations and stops pulse and shimmer."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "grid-collapse",
+        "value": "1100px",
+        "purpose": "Overview two-column grid collapses to one; events panel ordered second."
+      },
+      {
+        "name": "rail-to-topbar",
+        "value": "920px",
+        "purpose": "Fixed 232px sidebar becomes a sticky top bar with tab nav; stats 2-up; stat value 24px; main padding 18px 16px 48px."
+      },
+      {
+        "name": "phone",
+        "value": "640px",
+        "purpose": ".rtable tables become stacked key/value cards; 40–44px touch targets; header actions full-width; menu items 44px; toasts edge-to-edge."
+      },
+      {
+        "name": "narrow",
+        "value": "380px",
+        "purpose": "Stat grid becomes single column."
+      }
+    ],
+    "radii": [
+      {
+        "name": "r-xs",
+        "value": "4px",
+        "purpose": "Focus-visible clip radius, inline code."
+      },
+      {
+        "name": "r-sm",
+        "value": "6px",
+        "cssVar": "--r-sm",
+        "purpose": "Small buttons, segmented items, row-menu items, skeletons."
+      },
+      {
+        "name": "r-md",
+        "value": "8px",
+        "cssVar": "--r-md",
+        "purpose": "Buttons, inputs, selects, nav items, form errors, segmented track, logo tiles."
+      },
+      {
+        "name": "r-popover",
+        "value": "10px",
+        "purpose": "Row menu, toasts, empty-state icon tile."
+      },
+      {
+        "name": "r-lg",
+        "value": "12px",
+        "cssVar": "--r-lg",
+        "purpose": "Panels, table cards, stat cards, error banner."
+      },
+      {
+        "name": "r-dialog",
+        "value": "14px",
+        "purpose": "Confirm dialog."
+      },
+      {
+        "name": "r-xl",
+        "value": "16px",
+        "purpose": "Login card."
+      },
+      {
+        "name": "r-full",
+        "value": "999px",
+        "purpose": "Pills, badges, switch track, dots."
+      }
+    ],
+    "fontStacks": {
+      "sans": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Noto Sans TC\", \"PingFang TC\", \"Microsoft JhengHei\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+      "mono": "ui-monospace, SFMono-Regular, \"SF Mono\", Menlo, Consolas, \"Liberation Mono\", monospace"
+    }
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Primary action fill — the only solid blue button; login submit and non-destructive confirm OK.",
+      "html": "<button class=\"ds-btn ds-btn-primary\" type=\"button\">登入</button>",
+      "css": ".ds-btn {\n  display: inline-flex; align-items: center; justify-content: center; gap: 6px;\n  height: 34px; padding: 0 12px;\n  font: 600 13px/1 -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Noto Sans TC\", \"PingFang TC\", \"Microsoft JhengHei\", Roboto, \"Helvetica Neue\", Arial, sans-serif; letter-spacing: 0;\n  color: #111827; background: #ffffff;\n  border: 1px solid #e5e7eb; border-radius: 8px;\n  box-shadow: 0 1px 2px rgba(16, 24, 40, .05);\n  cursor: pointer; white-space: nowrap; text-decoration: none;\n  transition: background-color .15s ease, border-color .15s ease, color .15s ease, box-shadow .15s ease;\n}\n.ds-btn-primary { background: #2563eb; border-color: #2563eb; color: #ffffff; }\n.ds-btn-primary:hover, .ds-btn-primary:active { background: #1d4ed8; border-color: #1d4ed8; color: #ffffff; }\n.ds-btn:focus-visible { outline: none; box-shadow: 0 0 0 3px rgba(37, 99, 235, .22); border-color: #2563eb; }\n.ds-btn:disabled { opacity: .55; cursor: default; pointer-events: none; }\n@media (prefers-color-scheme: dark) {\n  .ds-btn { color: #e6eaf0; background: #151a21; border-color: #262d38; box-shadow: 0 1px 2px rgba(0, 0, 0, .35); }\n  .ds-btn-primary { background: #2563eb; border-color: #2563eb; color: #ffffff; }\n  .ds-btn-primary:hover, .ds-btn-primary:active { background: #1d4ed8; border-color: #1d4ed8; }\n  .ds-btn:focus-visible { box-shadow: 0 0 0 3px rgba(76, 141, 255, .32); border-color: #4c8dff; }\n}"
+    },
+    {
+      "name": "Secondary Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Default action button — surface on a hairline; toolbar actions such as 重新整理.",
+      "html": "<button class=\"ds-btn\" type=\"button\">重新整理</button>",
+      "css": ".ds-btn {\n  display: inline-flex; align-items: center; justify-content: center; gap: 6px;\n  height: 34px; padding: 0 12px;\n  font: 600 13px/1 -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Noto Sans TC\", \"PingFang TC\", \"Microsoft JhengHei\", Roboto, \"Helvetica Neue\", Arial, sans-serif; letter-spacing: 0;\n  color: #111827; background: #ffffff;\n  border: 1px solid #e5e7eb; border-radius: 8px;\n  box-shadow: 0 1px 2px rgba(16, 24, 40, .05);\n  cursor: pointer; white-space: nowrap; text-decoration: none;\n  transition: background-color .15s ease, border-color .15s ease, color .15s ease, box-shadow .15s ease;\n}\n.ds-btn:hover { background: #f9fafb; border-color: #d1d5db; }\n.ds-btn:active { background: #f3f4f6; }\n.ds-btn:focus-visible { outline: none; box-shadow: 0 0 0 3px rgba(37, 99, 235, .22); border-color: #2563eb; }\n.ds-btn:disabled { opacity: .55; cursor: default; pointer-events: none; }\n@media (prefers-color-scheme: dark) {\n  .ds-btn { color: #e6eaf0; background: #151a21; border-color: #262d38; box-shadow: 0 1px 2px rgba(0, 0, 0, .35); }\n  .ds-btn:hover { background: #1a2029; border-color: #333c49; }\n  .ds-btn:active { background: #1f2630; }\n  .ds-btn:focus-visible { box-shadow: 0 0 0 3px rgba(76, 141, 255, .32); border-color: #4c8dff; }\n}"
+    },
+    {
+      "name": "Danger Solid Button",
+      "kind": "button",
+      "refersTo": "button-danger-solid",
+      "description": "Destructive fill — ban submit and destructive dialog confirm; #dc2626 in both themes with white text.",
+      "html": "<button class=\"ds-btn ds-btn-danger-solid\" type=\"button\">刪除 Session</button>",
+      "css": ".ds-btn {\n  display: inline-flex; align-items: center; justify-content: center; gap: 6px;\n  height: 34px; padding: 0 12px;\n  font: 600 13px/1 -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Noto Sans TC\", \"PingFang TC\", \"Microsoft JhengHei\", Roboto, \"Helvetica Neue\", Arial, sans-serif; letter-spacing: 0;\n  color: #111827; background: #ffffff;\n  border: 1px solid #e5e7eb; border-radius: 8px;\n  box-shadow: 0 1px 2px rgba(16, 24, 40, .05);\n  cursor: pointer; white-space: nowrap; text-decoration: none;\n  transition: background-color .15s ease, border-color .15s ease, color .15s ease, box-shadow .15s ease;\n}\n.ds-btn-danger-solid { background: #dc2626; border-color: #dc2626; color: #ffffff; }\n.ds-btn-danger-solid:hover, .ds-btn-danger-solid:active { background: #b91c1c; border-color: #b91c1c; color: #ffffff; }\n.ds-btn:focus-visible { outline: none; box-shadow: 0 0 0 3px rgba(37, 99, 235, .22); border-color: #2563eb; }\n.ds-btn:disabled { opacity: .55; cursor: default; pointer-events: none; }\n@media (prefers-color-scheme: dark) {\n  .ds-btn { color: #e6eaf0; background: #151a21; border-color: #262d38; box-shadow: 0 1px 2px rgba(0, 0, 0, .35); }\n  .ds-btn-danger-solid { background: #dc2626; border-color: #dc2626; color: #ffffff; }\n  .ds-btn-danger-solid:hover, .ds-btn-danger-solid:active { background: #b91c1c; border-color: #b91c1c; }\n  .ds-btn:focus-visible { box-shadow: 0 0 0 3px rgba(76, 141, 255, .32); border-color: #4c8dff; }\n}"
+    },
+    {
+      "name": "Ghost Small Row Button",
+      "kind": "button",
+      "refersTo": "button-ghost",
+      "description": "Small ghost row action as used in table rows (中斷 / 解除封鎖); 14px stroke icon, 28px tall on desktop, 44px on phones.",
+      "html": "<button class=\"ds-btn ds-btn-ghost ds-btn-small\" type=\"button\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M12 4v8\"/><path d=\"M7.5 6.5a7 7 0 1 0 9 0\"/></svg>中斷</button>",
+      "css": ".ds-btn {\n  display: inline-flex; align-items: center; justify-content: center; gap: 6px;\n  height: 34px; padding: 0 12px;\n  font: 600 13px/1 -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Noto Sans TC\", \"PingFang TC\", \"Microsoft JhengHei\", Roboto, \"Helvetica Neue\", Arial, sans-serif; letter-spacing: 0;\n  color: #111827; background: #ffffff;\n  border: 1px solid #e5e7eb; border-radius: 8px;\n  box-shadow: 0 1px 2px rgba(16, 24, 40, .05);\n  cursor: pointer; white-space: nowrap; text-decoration: none;\n  transition: background-color .15s ease, border-color .15s ease, color .15s ease, box-shadow .15s ease;\n}\n.ds-btn svg { display: block; flex: none; }\n.ds-btn-small { height: 28px; padding: 0 9px; font-size: 12.5px; border-radius: 6px; gap: 5px; }\n.ds-btn-ghost { background: transparent; border-color: transparent; box-shadow: none; color: #4b5563; }\n.ds-btn-ghost:hover { background: #f3f4f6; border-color: transparent; color: #111827; }\n.ds-btn-ghost:active { background: #f3f4f6; color: #111827; }\n.ds-btn:focus-visible { outline: none; box-shadow: 0 0 0 3px rgba(37, 99, 235, .22); border-color: #2563eb; }\n@media (prefers-color-scheme: dark) {\n  .ds-btn { color: #e6eaf0; background: #151a21; border-color: #262d38; box-shadow: 0 1px 2px rgba(0, 0, 0, .35); }\n  .ds-btn-ghost { background: transparent; border-color: transparent; box-shadow: none; color: #b3bcc9; }\n  .ds-btn-ghost:hover { background: #1f2630; color: #e6eaf0; }\n  .ds-btn-ghost:active { background: #1f2630; color: #e6eaf0; }\n  .ds-btn:focus-visible { box-shadow: 0 0 0 3px rgba(76, 141, 255, .32); border-color: #4c8dff; }\n}"
+    },
+    {
+      "name": "Text Input",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "Text input with field label: 36px, hairline, accent border plus ring on focus; 40px / 14px on phones.",
+      "html": "<label class=\"ds-field\"><span class=\"ds-field-label\">IP 或 CIDR</span><input class=\"ds-input\" type=\"text\" placeholder=\"例如 203.0.113.7 或 203.0.113.0/24\"></label>",
+      "css": ".ds-field { display: flex; flex-direction: column; min-width: 0; font-family: -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Noto Sans TC\", \"PingFang TC\", \"Microsoft JhengHei\", Roboto, \"Helvetica Neue\", Arial, sans-serif; }\n.ds-field-label { display: block; font-size: 12.5px; font-weight: 600; color: #4b5563; margin-bottom: 6px; }\n.ds-input {\n  font: 400 13.5px/1.4 -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Noto Sans TC\", \"PingFang TC\", \"Microsoft JhengHei\", Roboto, \"Helvetica Neue\", Arial, sans-serif;\n  color: #111827; background: #ffffff;\n  border: 1px solid #e5e7eb; border-radius: 8px;\n  height: 36px; padding: 0 10px; min-width: 0; box-sizing: border-box;\n  transition: border-color .15s ease, box-shadow .15s ease, background-color .15s ease;\n}\n.ds-input::placeholder { color: #6b7280; opacity: 1; }\n.ds-input:hover { border-color: #d1d5db; }\n.ds-input:focus, .ds-input:focus-visible { outline: none; border-color: #2563eb; box-shadow: 0 0 0 3px rgba(37, 99, 235, .22); }\n@media (prefers-color-scheme: dark) {\n  .ds-field-label { color: #b3bcc9; }\n  .ds-input { color: #e6eaf0; background: #151a21; border-color: #262d38; }\n  .ds-input::placeholder { color: #8a94a3; }\n  .ds-input:hover { border-color: #333c49; }\n  .ds-input:focus, .ds-input:focus-visible { border-color: #4c8dff; box-shadow: 0 0 0 3px rgba(76, 141, 255, .32); }\n}"
+    },
+    {
+      "name": "Status Pill",
+      "kind": "chip",
+      "refersTo": "pill",
+      "description": "State and type pills — 22px, fully rounded, text plus dot; ok/off for session state, accent/info for grant kind, danger for bans.",
+      "html": "<span class=\"ds-pill ds-pill-ok\"><span class=\"ds-pill-dot\"></span>上線</span><span class=\"ds-pill ds-pill-off\"><span class=\"ds-pill-dot\"></span>離線</span><span class=\"ds-pill ds-pill-accent\">access</span><span class=\"ds-pill ds-pill-info\">refresh</span><span class=\"ds-pill ds-pill-danger\">封鎖</span>",
+      "css": ".ds-pill {\n  display: inline-flex; align-items: center; gap: 6px; margin: 0 6px 6px 0;\n  height: 22px; padding: 0 8px; border-radius: 999px;\n  font: 600 12px/1 -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Noto Sans TC\", \"PingFang TC\", \"Microsoft JhengHei\", Roboto, \"Helvetica Neue\", Arial, sans-serif; white-space: nowrap;\n  background: #f3f4f6; color: #4b5563;\n}\n.ds-pill-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }\n.ds-pill-ok { background: #ecfdf5; color: #047857; box-shadow: inset 0 0 0 1px #a7f3d0; }\n.ds-pill-off { background: #f3f4f6; color: #4b5563; }\n.ds-pill-accent { background: #eff6ff; color: #1d4ed8; box-shadow: inset 0 0 0 1px #bfdbfe; }\n.ds-pill-info { background: #fffbeb; color: #b45309; box-shadow: inset 0 0 0 1px #fde68a; }\n.ds-pill-danger { background: #fef2f2; color: #b91c1c; box-shadow: inset 0 0 0 1px #fecaca; }\n@media (prefers-color-scheme: dark) {\n  .ds-pill { background: rgba(148, 163, 184, .12); color: #cbd5e1; }\n  .ds-pill-ok { background: rgba(52, 211, 153, .12); color: #6ee7b7; box-shadow: inset 0 0 0 1px rgba(52, 211, 153, .32); }\n  .ds-pill-off { background: rgba(148, 163, 184, .12); color: #cbd5e1; box-shadow: none; }\n  .ds-pill-accent { background: rgba(76, 141, 255, .14); color: #8ab4ff; box-shadow: inset 0 0 0 1px rgba(76, 141, 255, .38); }\n  .ds-pill-info { background: rgba(251, 191, 36, .12); color: #fcd34d; box-shadow: inset 0 0 0 1px rgba(251, 191, 36, .32); }\n  .ds-pill-danger { background: rgba(248, 113, 113, .12); color: #fca5a5; box-shadow: inset 0 0 0 1px rgba(248, 113, 113, .32); }\n}"
+    },
+    {
+      "name": "Stat Card",
+      "kind": "card",
+      "refersTo": "stat-card",
+      "description": "Overview metric card — label, tabular value with denominator, hint; 4-up grid on desktop, 2-up ≤920px, 1-up ≤380px.",
+      "html": "<div class=\"ds-stat\"><span class=\"ds-stat-label\">上線 Sessions</span><span class=\"ds-stat-value\">2 <small>/ 3</small></span><span class=\"ds-stat-hint\">上線 / 已註冊</span></div>",
+      "css": ".ds-stat {\n  display: flex; flex-direction: column; gap: 2px;\n  width: 240px; max-width: 100%; box-sizing: border-box;\n  background: #ffffff; border: 1px solid #e5e7eb; border-radius: 12px;\n  box-shadow: 0 1px 2px rgba(16, 24, 40, .05);\n  padding: 15px 18px 14px; font-family: -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Noto Sans TC\", \"PingFang TC\", \"Microsoft JhengHei\", Roboto, \"Helvetica Neue\", Arial, sans-serif;\n}\n.ds-stat-label { font-size: 13px; font-weight: 500; color: #6b7280; }\n.ds-stat-value { font-size: 28px; font-weight: 700; letter-spacing: -.02em; line-height: 1.25; color: #111827; font-variant-numeric: tabular-nums; }\n.ds-stat-value small { font-size: 15px; font-weight: 500; color: #6b7280; letter-spacing: 0; }\n.ds-stat-hint { font-size: 12.5px; color: #6b7280; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }\n@media (prefers-color-scheme: dark) {\n  .ds-stat { background: #151a21; border-color: #262d38; box-shadow: 0 1px 2px rgba(0, 0, 0, .35); }\n  .ds-stat-label, .ds-stat-hint { color: #8a94a3; }\n  .ds-stat-value { color: #e6eaf0; }\n  .ds-stat-value small { color: #8a94a3; }\n}"
+    },
+    {
+      "name": "Sidebar Navigation",
+      "kind": "nav",
+      "refersTo": "nav-item",
+      "description": "Sidebar navigation item — 36px row with 18px stroke icon and count badge; active is accent-wash with accent-ink 600 label; becomes a 42px tab at ≤920px.",
+      "html": "<nav class=\"ds-nav\" aria-label=\"管理分區\"><a class=\"ds-nav-item ds-nav-item-active\" href=\"#\" aria-current=\"page\"><svg width=\"18\" height=\"18\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M4 5.5A1.5 1.5 0 0 1 5.5 4h4A1.5 1.5 0 0 1 11 5.5v4A1.5 1.5 0 0 1 9.5 11h-4A1.5 1.5 0 0 1 4 9.5z\"/><path d=\"M13 5.5A1.5 1.5 0 0 1 14.5 4h4A1.5 1.5 0 0 1 20 5.5v4a1.5 1.5 0 0 1-1.5 1.5h-4A1.5 1.5 0 0 1 13 9.5z\"/><path d=\"M4 14.5A1.5 1.5 0 0 1 5.5 13h4a1.5 1.5 0 0 1 1.5 1.5v4A1.5 1.5 0 0 1 9.5 20h-4A1.5 1.5 0 0 1 4 18.5z\"/><path d=\"M13 14.5a1.5 1.5 0 0 1 1.5-1.5h4a1.5 1.5 0 0 1 1.5 1.5v4a1.5 1.5 0 0 1-1.5 1.5h-4a1.5 1.5 0 0 1-1.5-1.5z\"/></svg><span class=\"ds-nav-label\">總覽</span></a><a class=\"ds-nav-item\" href=\"#\"><svg width=\"18\" height=\"18\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M4 5.5A1.5 1.5 0 0 1 5.5 4h13A1.5 1.5 0 0 1 20 5.5v4a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 9.5z\"/><path d=\"M4 14.5A1.5 1.5 0 0 1 5.5 13h13a1.5 1.5 0 0 1 1.5 1.5v4a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5z\"/><path d=\"M7.5 7.5h.01\"/><path d=\"M7.5 16.5h.01\"/></svg><span class=\"ds-nav-label\">Sessions</span><span class=\"ds-nav-badge\">2</span></a><a class=\"ds-nav-item\" href=\"#\"><svg width=\"18\" height=\"18\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z\"/><path d=\"M5.7 5.7l12.6 12.6\"/></svg><span class=\"ds-nav-label\">封鎖名單</span><span class=\"ds-nav-badge ds-nav-badge-danger\">1</span></a></nav>",
+      "css": ".ds-nav {\n  display: flex; flex-direction: column; gap: 2px;\n  width: 232px; box-sizing: border-box; padding: 12px 10px;\n  background: #ffffff; border: 1px solid #e5e7eb; border-radius: 12px;\n  box-shadow: 0 1px 2px rgba(16, 24, 40, .05); font-family: -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Noto Sans TC\", \"PingFang TC\", \"Microsoft JhengHei\", Roboto, \"Helvetica Neue\", Arial, sans-serif;\n}\n.ds-nav-item {\n  display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 10px;\n  border-radius: 8px; text-decoration: none; color: #4b5563;\n  font-size: 13.5px; font-weight: 500;\n  transition: background-color .15s ease, color .15s ease;\n}\n.ds-nav-item svg { display: block; flex: none; }\n.ds-nav-item:hover { background: #f3f4f6; color: #111827; }\n.ds-nav-item:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; border-radius: 4px; }\n.ds-nav-item-active, .ds-nav-item-active:hover { background: #eff6ff; color: #1d4ed8; font-weight: 600; }\n.ds-nav-label { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }\n.ds-nav-badge {\n  flex: none; min-width: 20px; box-sizing: border-box; text-align: center;\n  font: 600 11.5px/1 -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Noto Sans TC\", \"PingFang TC\", \"Microsoft JhengHei\", Roboto, \"Helvetica Neue\", Arial, sans-serif; font-variant-numeric: tabular-nums;\n  padding: 3px 7px; border-radius: 999px; background: #f3f4f6; color: #4b5563;\n}\n.ds-nav-item-active .ds-nav-badge { background: #ffffff; color: #1d4ed8; box-shadow: 0 1px 2px rgba(16, 24, 40, .05); }\n.ds-nav-badge-danger { background: #fef2f2; color: #b91c1c; }\n.ds-nav-item-active .ds-nav-badge-danger { background: #ffffff; color: #b91c1c; box-shadow: 0 1px 2px rgba(16, 24, 40, .05); }\n@media (prefers-color-scheme: dark) {\n  .ds-nav { background: #151a21; border-color: #262d38; box-shadow: 0 1px 2px rgba(0, 0, 0, .35); }\n  .ds-nav-item { color: #b3bcc9; }\n  .ds-nav-item:hover { background: #1f2630; color: #e6eaf0; }\n  .ds-nav-item:focus-visible { outline-color: #4c8dff; }\n  .ds-nav-item-active, .ds-nav-item-active:hover { background: rgba(76, 141, 255, .14); color: #8ab4ff; }\n  .ds-nav-badge { background: #1f2630; color: #b3bcc9; }\n  .ds-nav-item-active .ds-nav-badge { background: #151a21; color: #8ab4ff; box-shadow: 0 1px 2px rgba(0, 0, 0, .35); }\n  .ds-nav-badge-danger { background: rgba(248, 113, 113, .12); color: #fca5a5; }\n  .ds-nav-item-active .ds-nav-badge-danger { background: #151a21; color: #fca5a5; box-shadow: 0 1px 2px rgba(0, 0, 0, .35); }\n}"
+    },
+    {
+      "name": "Row Action Menu",
+      "kind": "custom",
+      "refersTo": "row-menu",
+      "description": "Row action menu opened from the ⋯ trigger (fixed in app, right-aligned, 120ms entrance); danger items in danger-ink with danger-wash hover; Arrow keys cycle, Escape refocuses the trigger; 44px items on phones.",
+      "html": "<div class=\"ds-menu\" role=\"menu\" aria-label=\"session 操作\"><button class=\"ds-menu-item\" role=\"menuitem\" type=\"button\"><svg width=\"15\" height=\"15\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M12 3l7 3v5c0 4.4-2.9 8-7 10-4.1-2-7-5.6-7-10V6z\"/><path d=\"M9.2 12l2 2 3.6-3.8\"/></svg><span>撤銷授權</span></button><button class=\"ds-menu-item ds-menu-item-danger\" role=\"menuitem\" type=\"button\"><svg width=\"15\" height=\"15\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z\"/><path d=\"M5.7 5.7l12.6 12.6\"/></svg><span>封鎖 IP 203.0.113.24</span></button><button class=\"ds-menu-item ds-menu-item-danger\" role=\"menuitem\" type=\"button\"><svg width=\"15\" height=\"15\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M4 7h16\"/><path d=\"M10 11v6\"/><path d=\"M14 11v6\"/><path d=\"M6 7l1 12a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-12\"/><path d=\"M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2\"/></svg><span>刪除 Session</span></button></div>",
+      "css": ".ds-menu {\n  display: inline-flex; flex-direction: column; min-width: 188px; max-width: 280px; box-sizing: border-box;\n  background: #ffffff; border: 1px solid #e5e7eb; border-radius: 10px;\n  box-shadow: 0 4px 12px rgba(16, 24, 40, .08), 0 1px 3px rgba(16, 24, 40, .06);\n  padding: 4px; font-family: -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Noto Sans TC\", \"PingFang TC\", \"Microsoft JhengHei\", Roboto, \"Helvetica Neue\", Arial, sans-serif;\n}\n.ds-menu-item {\n  display: flex; align-items: center; gap: 8px; width: 100%;\n  padding: 8px 9px; border: 0; border-radius: 6px; background: transparent; cursor: pointer;\n  font: 500 13px/1.35 -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Noto Sans TC\", \"PingFang TC\", \"Microsoft JhengHei\", Roboto, \"Helvetica Neue\", Arial, sans-serif; color: #111827; text-align: left;\n  white-space: nowrap; box-sizing: border-box;\n}\n.ds-menu-item svg { display: block; flex: none; }\n.ds-menu-item:hover, .ds-menu-item:focus-visible { background: #f3f4f6; outline: none; }\n.ds-menu-item-danger { color: #b91c1c; }\n.ds-menu-item-danger:hover, .ds-menu-item-danger:focus-visible { background: #fef2f2; }\n@media (prefers-color-scheme: dark) {\n  .ds-menu { background: #151a21; border-color: #262d38; box-shadow: 0 8px 24px rgba(0, 0, 0, .45); }\n  .ds-menu-item { color: #e6eaf0; }\n  .ds-menu-item:hover, .ds-menu-item:focus-visible { background: #1f2630; }\n  .ds-menu-item-danger { color: #fca5a5; }\n  .ds-menu-item-danger:hover, .ds-menu-item-danger:focus-visible { background: rgba(248, 113, 113, .12); }\n}"
+    },
+    {
+      "name": "Confirm Dialog",
+      "kind": "custom",
+      "refersTo": "dialog",
+      "description": "Native <dialog> confirmation — 440px max, 14px radius, shadow-lg, backdrop; the OK button is solid danger (or primary) and names the verb.",
+      "html": "<div class=\"ds-dialog\" role=\"dialog\" aria-modal=\"true\" aria-labelledby=\"ds-dialog-title\"><h2 class=\"ds-dialog-title\" id=\"ds-dialog-title\">刪除這個 session？</h2><p class=\"ds-dialog-body\">會中斷「DESKTOP-H360J9C」的連線，並撤銷它的所有 token 與待用授權碼。若連線器仍在執行，可能會自動重新註冊。</p><div class=\"ds-dialog-actions\"><button class=\"ds-dialog-cancel\" type=\"button\">取消</button><button class=\"ds-dialog-ok\" type=\"button\">刪除 Session</button></div></div>",
+      "css": ".ds-dialog {\n  width: min(440px, calc(100vw - 32px)); box-sizing: border-box; padding: 22px;\n  background: #ffffff; color: #111827; border-radius: 14px;\n  box-shadow: 0 16px 40px rgba(16, 24, 40, .18), 0 2px 6px rgba(16, 24, 40, .08);\n  font-family: -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Noto Sans TC\", \"PingFang TC\", \"Microsoft JhengHei\", Roboto, \"Helvetica Neue\", Arial, sans-serif;\n}\n.ds-dialog-title { margin: 0; font-size: 18px; font-weight: 600; letter-spacing: -.01em; line-height: 1.35; overflow-wrap: anywhere; }\n.ds-dialog-body { margin: 8px 0 0; color: #4b5563; font-size: 13.5px; line-height: 1.6; overflow-wrap: anywhere; }\n.ds-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }\n.ds-dialog-cancel, .ds-dialog-ok {\n  display: inline-flex; align-items: center; justify-content: center;\n  height: 34px; padding: 0 12px; font: 600 13px/1 -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Noto Sans TC\", \"PingFang TC\", \"Microsoft JhengHei\", Roboto, \"Helvetica Neue\", Arial, sans-serif; border-radius: 8px; cursor: pointer;\n  transition: background-color .15s ease, border-color .15s ease, box-shadow .15s ease;\n}\n.ds-dialog-cancel { background: #ffffff; color: #111827; border: 1px solid #e5e7eb; box-shadow: 0 1px 2px rgba(16, 24, 40, .05); }\n.ds-dialog-cancel:hover { background: #f9fafb; border-color: #d1d5db; }\n.ds-dialog-cancel:active { background: #f3f4f6; }\n.ds-dialog-ok { background: #dc2626; border: 1px solid #dc2626; color: #ffffff; }\n.ds-dialog-ok:hover, .ds-dialog-ok:active { background: #b91c1c; border-color: #b91c1c; }\n.ds-dialog-cancel:focus-visible, .ds-dialog-ok:focus-visible { outline: none; box-shadow: 0 0 0 3px rgba(37, 99, 235, .22); border-color: #2563eb; }\n@media (prefers-color-scheme: dark) {\n  .ds-dialog { background: #151a21; color: #e6eaf0; box-shadow: 0 16px 48px rgba(0, 0, 0, .6); }\n  .ds-dialog-body { color: #b3bcc9; }\n  .ds-dialog-cancel { background: #151a21; color: #e6eaf0; border-color: #262d38; box-shadow: 0 1px 2px rgba(0, 0, 0, .35); }\n  .ds-dialog-cancel:hover { background: #1a2029; border-color: #333c49; }\n  .ds-dialog-cancel:active { background: #1f2630; }\n  .ds-dialog-ok { background: #dc2626; border-color: #dc2626; color: #ffffff; }\n  .ds-dialog-ok:hover, .ds-dialog-ok:active { background: #b91c1c; border-color: #b91c1c; }\n  .ds-dialog-cancel:focus-visible, .ds-dialog-ok:focus-visible { box-shadow: 0 0 0 3px rgba(76, 141, 255, .32); border-color: #4c8dff; }\n}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Category Standard",
+    "overview": "The relay console is the best-behaved version of the admin category: a sidebar, a title line, stat cards, data tables, a recent-activity panel, a native confirm dialog and toasts — assembled with the restraint of Stripe Dashboard, Linear and Vercel and the familiarity of the category itself. The operator chose this canon on purpose. Nothing on screen is a costume: no themed metaphor, no illustration, no hero, no texture, no second accent. Polish, not novelty, is what separates it from the template it replaced. Familiarity is the point; craft is the difference.\n\nHealth, consequence and remedy read in one pass. Cool neutral ground carries white surfaces, one hairline border and one low shadow; a single signal blue marks primary actions, selection and focus; green, amber and red appear only where they mean something — online, warning, danger or banned — and slate says offline. The same grammar (view header, toolbar, table card, row actions, ⋯ menu, confirm dialog, toast) holds for all six views, and on a phone every data table turns into a stack of key/value cards so the operator can disconnect, revoke or ban without pinch-zoom.\n\nDeliberately rejected in the decision round: the themed directions (harbour-manifest stencil plates, patchbay label tape, timetable rack, lexicon page, high-density mosaic, coded record sleeve, darkroom exposure record) and any other costume; also rejected is the sloppy template's noise — extra colours, logos, ornaments, inconsistent spacing. The build ships as three embedded assets (`admin.html`, `admin.css`, `admin.js`; served at `/admin/app.css` and `/admin/app.js`) under a strict CSP: no external fonts, CDNs, images, inline styles or inline scripts, and Traditional Chinese copy throughout.",
+    "keyCharacteristics": [
+      "Cool-neutral canvas (`#f6f7f9`) with white surfaces, a 1px hairline and the smallest shadow that still reads as a card.",
+      "One blue accent (`#2563eb` in light; `#4c8dff` focus and `#8ab4ff` accent text in dark); solid fills stay `#2563eb` / `#dc2626` in both themes so white text keeps AA.",
+      "State colour only for state: green online and approval, amber warning, red danger or banned, slate offline — always with a word or icon.",
+      "One system sans stack (Traditional Chinese + Latin) and one system mono stack with tabular numerals for IDs, IPs, URIs, counts and timestamps.",
+      "Fixed type ramp: 14px body, 18px panel titles, 24px page titles, 28px stat values, a 12–13.5px control and caption cluster.",
+      "8px spacing grid with a 4px half-step; 232px sidebar; 16px gaps; radii 6 / 8 / 12 with 10, 14 and 16 for overlays and the login card.",
+      "Every abnormal row's remedy is one click away in the row itself, one confirmation from done, reported by a toast.",
+      "Phone is a first-class viewport: at ≤640px tables become stacked key/value cards and touch targets grow to 40–44px.",
+      "No external assets; icons are 24×24 stroked SVG paths drawn from JS path data."
+    ],
+    "rules": [
+      {
+        "name": "The One Blue Rule",
+        "section": "colors",
+        "body": "There is exactly one accent hue. It marks primary actions (`--accent-fill`), links and accent text (`--accent-ink`), focus (`--accent`), the active nav item and the checked switch. In dark theme accent ink, focus and selection tones lighten to `#4c8dff` / `#8ab4ff`; the solid fills do not change. Nothing else in any view is blue."
+      },
+      {
+        "name": "The State Means Something Rule",
+        "section": "colors",
+        "body": "Green, amber and red appear only as state — online, warning or pending, danger, banned, failure — and always alongside a word or an icon; offline is slate neutral. Decorative use of a status hue is a bug."
+      },
+      {
+        "name": "The Solid Fill Rule",
+        "section": "colors",
+        "body": "White text sits only on `#2563eb`, `#1d4ed8`, `#dc2626` or `#b91c1c` fills (5.17:1, 6.7:1, 4.83:1, 6.47:1), and those fills are identical in light and dark. Never put white text on a wash or a lighter tint, and never darken a fill token in dark mode."
+      },
+      {
+        "name": "The One Stack Rule",
+        "section": "typography",
+        "body": "Two families, both system: the sans stack for everything readable, the mono stack with tabular numerals for identifiers and data. No display face, no webfont, no third family."
+      },
+      {
+        "name": "The Tabular Rule",
+        "section": "typography",
+        "body": "Every number that can change under the 5-second poll — stat values, stat denominators, badges, counter values, toolbar counts, timestamps — carries `font-variant-numeric: tabular-nums` so digits never jitter."
+      },
+      {
+        "name": "The No-Eyebrow Rule",
+        "section": "typography",
+        "body": "Hierarchy comes from size and weight (600 / 700 at tight negative tracking), never from uppercase tracked kickers, overlines or eyebrow labels above a title. Headings are plain nouns in the operator's language (`總覽`, `Sessions`, `封鎖名單`)."
+      },
+      {
+        "name": "The Answer-First Rule",
+        "section": "layout",
+        "body": "The overview order never changes: health and online count (stat row), who is online and cumulative counters (left), what just happened (right), and each abnormal row's remedy in its own actions cell. Anything that pushes the stat row or the online table below the fold is a regression."
+      },
+      {
+        "name": "The 232 Rail Rule",
+        "section": "layout",
+        "body": "Navigation is the same six items in the same order (總覽, Sessions, OAuth 用戶端, 授權 Token, 封鎖名單, 事件紀錄) at every width: a 232px rail on desktop, a horizontal tab bar under the brand at ≤920px. Live-update status and the auto-refresh switch always sit at the foot of the rail and at the top-right of the phone bar."
+      },
+      {
+        "name": "The 44 at 640 Rule",
+        "section": "layout",
+        "body": "Below 640px tables never scroll sideways — `.rtable` rows become cards — and every control grows to a finger target: buttons 40px, small and icon-only buttons 44px, inputs and selects 40px with 14px text, segmented buttons 36px, menu items 44px min-height, row-action gaps 8px."
+      },
+      {
+        "name": "The Hairline Plus Haze Rule",
+        "section": "elevation",
+        "body": "A resting card is one hairline (`--border`) plus `shadow-sm` — never a heavy drop shadow, never a borderless floating card. If a component is not an overlay, it gets `sm` at most."
+      },
+      {
+        "name": "The Three Floaters Rule",
+        "section": "elevation",
+        "body": "Only three things float above the page: the row menu (fixed, right-aligned to its trigger, md), the toast stack (bottom-right, md) and the confirm dialog (native `<dialog>` plus backdrop, lg). Each has its own entrance animation, and none uses `backdrop-filter`."
+      },
+      {
+        "name": "The Soft Corner Rule",
+        "section": "shapes",
+        "body": "Controls use 8px (6px when small), cards and panels 12px, overlays 10px (menu, toast) or 14px (dialog), the login card 16px. Nothing is square except the phone tab bar; nothing exceeds 16px except pills, badges, switches and dots (999px)."
+      },
+      {
+        "name": "The Stroked Icon Rule",
+        "section": "shapes",
+        "body": "Every icon is a 1.8-stroke outline path on a 24×24 grid inheriting `currentColor`; filled, duotone and emoji-style icons are off-system. Icon-only buttons always carry an `aria-label` and the SVG is `aria-hidden=\"true\"`."
+      }
+    ],
+    "dos": [
+      "Do ground every view on canvas `#f6f7f9` (dark `#0e1116`) with `#ffffff` (dark `#151a21`) cards, a 1px `#e5e7eb` (dark `#262d38`) hairline and `shadow-sm`; reserve `shadow-md` for menu, toast and login card and `shadow-lg` for the confirm dialog.",
+      "Do keep one accent hue — `#2563eb` in light; `#4c8dff` for focus and the switch, `#8ab4ff` for accent text in dark — for links, focus, active nav, the checked switch and primary actions.",
+      "Do use solid `#2563eb` / `#dc2626` (hover `#1d4ed8` / `#b91c1c`) with `#ffffff` text, identical in both themes; they hold 5.17 / 4.83 / 6.7 / 6.47:1.",
+      "Do use green, amber and red only for state, always with a word or icon; offline is slate neutral.",
+      "Do set identifiers, IPs, URIs, counters and timestamps in the mono stack or `tabular-nums`, and keep every heading in the single system sans stack.",
+      "Do hold the type ramp: 14px body, 13.5px controls, 18px panel and dialog headings, 24px page titles, 28px stat values (24px at ≤920px), 12–12.5px captions.",
+      "Do give every data table the `.rtable` treatment so it becomes stacked key/value cards at ≤640px, and grow controls to 40–44px on phones.",
+      "Do put each abnormal row's remedy in its own actions cell or ⋯ menu, confirm destructive actions in the native `<dialog>` with the verb on the OK button, and report the outcome with a toast.",
+      "Do draw icons as 24×24 stroke paths (stroke-width 1.8, round caps) in JS, and label every icon-only button.",
+      "Do respect `prefers-reduced-motion`, keep `:focus-visible` and the skip link, and render every API string through `textContent`."
+    ],
+    "donts": [
+      "Don't introduce a second accent hue, decorative gradients (the login screen's faint radial accent wash is the only one; the skeleton shimmer is a loading affordance), textures, illustrations or themed metaphors.",
+      "Don't put white text on a wash or on any fill lighter than `#2563eb` / `#dc2626`, and don't change the solid fills in dark theme.",
+      "Don't add uppercase tracked kickers, overlines or eyebrow labels above headings.",
+      "Don't use glyph icons, emoji, icon fonts, raster images, external fonts, CDNs, inline `<style>`, `style=` attributes or inline scripts — the CSP is `default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'` and the console ships as three embedded files.",
+      "Don't use `backdrop-filter`, coloured or heavy shadows, or radii above 16px other than the 999px pill, badge, switch or dot.",
+      "Don't hide an abnormal row's remedy behind navigation: disconnect, revoke and ban stay one click from the row and one confirmation from done.",
+      "Don't signal state by colour alone — pills carry text (上線 / 離線), event rows carry a label beside the tone dot, counts carry numerals.",
+      "Don't drop the `.rtable` class from a data table, and don't shrink phone touch targets below 40px.",
+      "Don't add looping or scroll-driven motion beyond the 2.6s live-dot pulse and the 1.6s skeleton shimmer; state transitions stay at 150ms."
+    ]
+  }
+}

@@ -122,7 +122,7 @@ Shared-host endpoints (when `--public-host` is set or no `--tunnel-domain` is gi
 
 ## Admin dashboard
 
-Setting `--admin-token` / `RTA_RELAY_ADMIN_TOKEN` enables a small operator dashboard at `https://<public-host>/admin` plus the JSON API it calls. Open the page, paste the token (kept in the tab's `sessionStorage` only), and the page refreshes every 5 seconds while visible.
+Setting `--admin-token` / `RTA_RELAY_ADMIN_TOKEN` enables a small operator dashboard at `https://<public-host>/admin` plus the JSON API it calls. Open the page, paste the token (kept in the tab's `sessionStorage` only), and the page refreshes every 5 seconds while visible. The console has a sidebar (總覽, Sessions, OAuth 用戶端, 授權 Token, 封鎖名單, 事件紀錄), search and status filters, per-row action menus with confirmation dialogs, light/dark themes and a phone layout that turns tables into stacked cards.
 
 What it manages:
 
