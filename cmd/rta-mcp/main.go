@@ -22,8 +22,15 @@ func main() {
 	path := flag.String("path", "/mcp", "HTTP endpoint path for --transport=http")
 	dataDir := flag.String("data-dir", "", "Override application data directory")
 	relayURL := flag.String("relay-url", os.Getenv("RTA_RELAY_URL"), "Optional Relay Server origin URL to route RTA requests through")
-	authToken := flag.String("auth-token", os.Getenv("RTA_MCP_TOKEN"), "Optional bearer token for --transport=http")
+	authToken := flag.String("auth-token", os.Getenv("RTA_MCP_TOKEN"), "Optional bearer token for --transport=http (also used as the OAuth consent PIN)")
+	publicURL := flag.String("public-url", os.Getenv("RTA_MCP_PUBLIC_URL"), "Optional external origin (https://host) used in OAuth metadata behind a reverse proxy or tunnel")
 	flag.Parse()
+
+	publicOrigin, err := mcpserver.NormalizeMCPPublicURL(*publicURL)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "rta-mcp:", err)
+		os.Exit(2)
+	}
 
 	app, err := desktop.NewHeadlessApp(desktop.HeadlessOptions{
 		Root:           *dataDir,
@@ -62,7 +69,10 @@ func main() {
 			logger.Printf("warning: binding non-loopback address %s; place behind HTTPS", *addr)
 		}
 		mux := http.NewServeMux()
-		mux.Handle(*path, srv.HTTPHandler(*authToken))
+		srv.RegisterHTTP(mux, *path, mcpserver.HTTPOptions{
+			AuthToken: *authToken,
+			PublicURL: publicOrigin,
+		})
 		mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"ok":true}`))

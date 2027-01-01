@@ -12,7 +12,7 @@ The application can:
 2. **Analyze store sales** across periods, stores, categories (L1–L5), line-item products, weekly comparisons, and local history
 3. **Export reports** as AI-ready Markdown (`.md`), JSON (`.json`), and Excel (`.xlsx`) in the native desktop app; **CJK PDF reports** are exported locally in the browser via the web edition ([rtasales.com](https://rtasales.com))
 4. **Write daily sales amount and transaction count** into the company's existing `.xlsx` workbook without ever modifying the source file
-5. **Expose backend workflows to AI agents via MCP** (stdio or local Streamable HTTP) and **host or route through a Relay Server**
+5. **Expose backend workflows to AI agents via MCP** (stdio, Streamable HTTP with OAuth 2.1, or public **MCP Relay** tunnel) and **host or route through an RTA Relay Server**
 
 ---
 
@@ -26,8 +26,8 @@ The sidebar provides six pages:
 - **Excel Fill** — Scan, preview, retry failed rows, and save a new `.xlsx` copy with updated sales amount (column L) and transaction count (column AB).
 - **Accounts** — Add, edit, test sign-in, enable/disable, reorder priority (**Move up** / **Move down**), and delete RTA accounts stored in Windows Credential Manager.
 - **Item Codes** — Manage item-code (`man-code`) groups and import/export JSON catalogs.
-- **Relay** — Start/stop the built-in local Relay Server (`desktop.NewWebServer()`, default `127.0.0.1:8787`), view active session/lane counts, test remote Relay health, and toggle Relay client routing.
-- **Settings** — Switch UI language (**繁體中文 / English**) and theme (**System / Light / Dark**), configure query limits and local mapping, start/stop the local HTTP MCP server, view data folder and version, and clear local data with confirmation.
+- **Relay** — Start/stop **MCP Relay (Public Tunnel for Local MCP)** to publish the local HTTP MCP server as `https://<tunnel-id>.<domain>/mcp` over an outbound WebSocket (live status, tunnel ID, reset, and copyable Public MCP URL); below it, manage the secondary **Local Built-in RTA Relay Server (for the web app)** (`desktop.NewWebServer()`, default `127.0.0.1:8787`), test remote Relay health, and toggle RTA client routing.
+- **Settings** — Switch UI language (**繁體中文 / English**) and theme (**System / Light / Dark**), configure query limits and local mapping, configure and start/stop the HTTP MCP server (including **Public URL (optional)** and auto-start), view data folder and version, and clear local data with confirmation.
 
 The header bar displays the active Relay status badges, a live **MCP** toggle switch for the local HTTP MCP server, and quick language/theme buttons. Only one window instance can run at a time (second launches focus the existing window).
 
@@ -260,30 +260,49 @@ Open **Item Codes** to manage groups of item codes (`man-codes`) used for focuse
 
 `internal/mcpserver` exposes the desktop backend over the [Model Context Protocol](https://modelcontextprotocol.io) so AI assistants and agents can query sales reports, inspect line items, fill Excel workbooks, and manage item-code groups using your configured accounts.
 
+HTTP mode now implements **MCP authorization (OAuth 2.1)** so standard remote third-party AI clients (ChatGPT connectors, Claude connectors, Microsoft Copilot Studio, GitHub Copilot in VS Code, Cursor) can connect cleanly.
+
 ### Ways to start the MCP server
 
 | Mode | Command / UI | Default endpoint |
 | --- | --- | --- |
 | **Standalone stdio** | `rta-mcp` (or `rta-mcp --transport stdio`) | stdin / stdout |
-| **Standalone Streamable HTTP** | `rta-mcp --transport http --addr 127.0.0.1:8788 --path /mcp --auth-token <token>` | `http://127.0.0.1:8788/mcp` (plus `/healthz`) |
+| **Standalone Streamable HTTP** | `rta-mcp --transport http --addr 127.0.0.1:8788 --path /mcp --auth-token <token> --public-url https://rta.example.com` | `http://127.0.0.1:8788/mcp` (plus `/healthz` and OAuth 2.1 endpoints) |
 | **Native app headless stdio** | `RTA-Excel-Filler-portable.exe --mcp` (or `rta-native --mcp`) | stdin / stdout |
 | **Native app + HTTP sidecar** | `RTA-Excel-Filler-portable.exe --mcp-http --mcp-addr 127.0.0.1:8788` | `http://127.0.0.1:8788/mcp` |
-| **Native UI toggle** | Flip the **MCP** switch in the MyGo header bar, or start/stop in **Settings → MCP Server** | Uses configured address (default `127.0.0.1:8788/mcp`) |
+| **Native UI toggle** | Flip the **MCP** switch in the MyGo header bar, or start/stop in **Settings → MCP Server** (includes **Public URL (optional)** and auto-start on launch) | Uses configured address (default `127.0.0.1:8788/mcp`) |
+| **Native UI MCP Relay** | Open **Relay → MCP Relay (Public Tunnel for Local MCP)**, enter Relay Server URL, and click **Start MCP Relay** (auto-starts local HTTP MCP server) | `https://<tunnel-id>.<tunnel-domain>/mcp` |
+| **CLI MCP Relay tunnel** | Run `rta-mcp --transport http` alongside `rta-tunnel --relay https://mcp.rtasales.com` (see [docs/public-mcp-relay.md](docs/public-mcp-relay.md)) | `https://<tunnel-id>.<tunnel-domain>/mcp` |
 
 Common flags supported by `rta-mcp`:
 
 - `--transport` — `stdio` (default) or `http`
 - `--addr` — listen address for HTTP mode (default `127.0.0.1:8788`)
 - `--path` — HTTP endpoint path (default `/mcp`)
-- `--auth-token` — bearer token for HTTP mode (defaults to env `RTA_MCP_TOKEN`)
+- `--auth-token` — optional static bearer token for HTTP mode (defaults to env `RTA_MCP_TOKEN`); also required as the PIN on the OAuth consent page when set
+- `--public-url` — optional external origin only, e.g. `https://rta.example.com` (no path; defaults to env `RTA_MCP_PUBLIC_URL`). Set this behind an HTTPS reverse proxy so OAuth metadata and redirects advertise the public origin; **optional behind the MCP Relay tunnel**, because the relay forwards public `Host`, `X-Forwarded-Proto: https`, `X-Forwarded-Host`, and `X-Forwarded-For` automatically
 - `--relay-url` — optional Relay Server origin URL (defaults to env `RTA_RELAY_URL`)
 - `--data-dir` — override the application data directory
 
-`rta-native` also accepts `--mcp`, `--mcp-http`, `--mcp-addr`, `--relay-url` (env `RTA_RELAY_URL`), and `--data-dir`.
+`rta-native` also accepts `--mcp`, `--mcp-http`, `--mcp-addr`, `--relay-url` (env `RTA_RELAY_URL`), and `--data-dir`. In the MyGo native UI, **Settings → MCP Server** provides the **Public URL (optional)** field and the auto-start checkbox (when enabled, the HTTP MCP server starts automatically on launch), while the header bar **MCP** switch toggles it on/off at any time.
+
+### Remote OAuth 2.1 authorization
+
+When running in HTTP mode, `rta-mcp` and the MyGo native UI HTTP server implement the MCP authorization specification (OAuth 2.1):
+
+- **401 challenges** — Unauthenticated or invalid requests to `/mcp` return `401 Unauthorized` with a `WWW-Authenticate` header containing `resource_metadata` pointing to the protected resource metadata URL.
+- **Discovery endpoints** — `/.well-known/oauth-protected-resource`, `/.well-known/oauth-protected-resource/mcp` (matches `--path` when customized), `/.well-known/oauth-authorization-server`, and `/.well-known/openid-configuration`.
+- **Dynamic Client Registration** — `POST /register` for remote clients that register themselves automatically.
+- **Authorization endpoint** — `GET` / `POST /authorize` with a bilingual consent page (Traditional Chinese / English).
+- **Token endpoint** — `POST /token` supporting **Authorization Code + PKCE (`S256` required)** and **refresh token rotation**.
+- **Token lifetimes** — Access tokens are valid for **1 hour**; refresh tokens are valid for **30 days**.
+- **Static token as PIN and API key** — When a static token is configured (`--auth-token`, `RTA_MCP_TOKEN`, or Settings), the consent page asks you to enter it as a **PIN** before issuing tokens. The same static token also continues to work directly as an API key (`Authorization: Bearer <token>`) for clients that send manual headers or API keys.
+
+> **HTTPS requirement for remote clients:** Remote AI services (Microsoft Copilot Studio, ChatGPT, Claude web connectors, etc.) require an **HTTPS public URL**. The **recommended** approach is the built-in **MCP Relay tunnel** (`rta-relay` + `rta-tunnel`, or the MyGo **Relay** page), which gives each machine a `https://<tunnel-id>.<domain>/mcp` URL with **no inbound ports or reverse proxy required**. If you already run your own HTTPS reverse proxy (e.g. Caddy/nginx) or Cloudflare Tunnel, set `--public-url` / `RTA_MCP_PUBLIC_URL` (or **Public URL (optional)** in Settings) to that external origin. Local **stdio** clients (such as Claude Desktop and Claude Code) do **not** need HTTPS or OAuth—keep using `rta-mcp` or `RTA-Excel-Filler-portable.exe --mcp` over stdio.
 
 ### Client configuration examples
 
-**stdio (recommended for local desktop AI clients):**
+**stdio (recommended for local desktop AI clients, no OAuth required):**
 
 ```json
 {
@@ -312,22 +331,53 @@ Or using the standalone `rta-mcp` binary (with optional Relay routing):
 }
 ```
 
-**Streamable HTTP:**
+**Expose local MCP via MCP Relay tunnel (recommended for cloud AI clients — no inbound ports or reverse proxy):**
 
-Start the server first:
+- **(A) MyGo native UI (easiest, in-process connector):**
+  1. *(Optional)* In **Settings → MCP Server**, verify the local HTTP listen address (default `127.0.0.1:8788`) and set a static Bearer Token (used as the OAuth consent PIN and API key).
+  2. Open **Relay → MCP Relay (Public Tunnel for Local MCP)**.
+  3. Enter the **Relay Server URL** (e.g. `https://mcp.rtasales.com`) and optional **Connect Key** (only if the relay sets `--connect-key`).
+  4. Click **Start MCP Relay** (automatically starts the local HTTP MCP server). Once the status shows **Connected**, copy the displayed **Public MCP URL** (`https://<tunnel-id>.<domain>/mcp`).
+- **(B) CLI (`rta-mcp` HTTP + `rta-tunnel`):**
 
 ```powershell
+# Optional static token (acts as OAuth consent PIN and API key):
 $env:RTA_MCP_TOKEN = "replace-with-a-strong-random-token"
+# --public-url is optional behind rta-tunnel; the relay forwards Host and X-Forwarded-Proto=https.
 .\rta-mcp.exe --transport http --addr 127.0.0.1:8788 --path /mcp
 ```
 
-Then configure your MCP client:
+In a second terminal, start `rta-tunnel` (see [docs/public-mcp-relay.md](docs/public-mcp-relay.md) for deploying `rta-relay`):
+
+```powershell
+.\rta-tunnel.exe --relay https://mcp.rtasales.com `
+  --upstream http://127.0.0.1:8788 `
+  --connect-key "<relay-connect-key>" # omit if the relay does not require one
+```
+
+`rta-tunnel` prints `public MCP URL: https://<tunnel-id>.mcp.rtasales.com/mcp`. Paste that URL into your cloud AI client:
+
+- **Microsoft Copilot Studio:**
+  1. Add an MCP connector using **Streamable HTTP** with the tunnel URL `https://<tunnel-id>.<domain>/mcp`.
+  2. Use **OAuth** (auto-discovery; enter the static token as the consent PIN if configured), or choose **API key** authentication sending the static token in the `Authorization` header (`Bearer <token>`).
+- **ChatGPT (Connectors / custom connector):**
+  1. Add a custom MCP connector in ChatGPT settings and set the server URL to `https://<tunnel-id>.<domain>/mcp`.
+  2. Leave authentication on **OAuth** (auto-discovery via `/.well-known/oauth-protected-resource/mcp` and `POST /register`).
+  3. Complete the browser consent page; if a static token is configured, enter it as the PIN.
+- **Claude (custom connector & Claude Desktop / Claude Code):**
+  - *Remote custom connector (Claude web/desktop):* Add a custom connector with URL `https://<tunnel-id>.<domain>/mcp` using OAuth auto-discovery, then approve in the consent page (enter the static token PIN if configured).
+  - *Local stdio (Claude Desktop / Claude Code):* Use the `stdio` JSON snippet above with `rta-mcp` or `RTA-Excel-Filler-portable.exe --mcp` (no OAuth or public URL needed).
+
+*(Alternative: if you expose `http://127.0.0.1:8788` behind your own HTTPS reverse proxy instead of MCP Relay, pass `--public-url https://rta.example.com` or set `RTA_MCP_PUBLIC_URL`, and replace `https://<tunnel-id>.<domain>/mcp` with `https://<host>/mcp`.)*
+
+- **GitHub Copilot in VS Code (`.vscode/mcp.json`):**
 
 ```json
 {
-  "mcpServers": {
-    "rta-sales-http": {
-      "url": "http://127.0.0.1:8788/mcp",
+  "servers": {
+    "rta-sales": {
+      "type": "http",
+      "url": "https://<host>/mcp",
       "headers": {
         "Authorization": "Bearer replace-with-a-strong-random-token"
       }
@@ -335,6 +385,23 @@ Then configure your MCP client:
   }
 }
 ```
+
+- **Cursor (`~/.cursor/mcp.json` or `.cursor/mcp.json`):**
+
+```json
+{
+  "mcpServers": {
+    "rta-sales": {
+      "url": "https://<host>/mcp",
+      "headers": {
+        "Authorization": "Bearer replace-with-a-strong-random-token"
+      }
+    }
+  }
+}
+```
+
+For local testing against `http://127.0.0.1:8788/mcp`, replace `https://<host>/mcp` with `http://127.0.0.1:8788/mcp` (and omit `--public-url` / `RTA_MCP_PUBLIC_URL`).
 
 ### Available tools, resources, and prompt
 
@@ -362,21 +429,80 @@ Then configure your MCP client:
 - **No credential values exposed:** `list_profiles` and `rta://profiles` return safe metadata only; RTA login names and passwords are never returned.
 - **No destructive wipe tool:** `ClearLocalData` is intentionally **not** exposed over MCP.
 - **No overwriting source or existing files:** `apply_workbook` requires a new `.xlsx` `outputPath` different from the source workbook; `export_sales_report` creates a unique filename when writing to disk and never overwrites existing files.
-- **HTTP bearer token auth:** When a token is set (`--auth-token`, `RTA_MCP_TOKEN`, or Settings), requests must include `Authorization: Bearer <token>` (checked with constant-time comparison). `rta-mcp` **refuses to bind a non-loopback address without a token**; place any non-loopback HTTP listener behind HTTPS.
+- **HTTP OAuth 2.1 & bearer token auth:** Requests to `/mcp` accept either an OAuth 2.1 access token (1-hour TTL, issued via Authorization Code + PKCE `S256` with 30-day rotating refresh tokens) or, when a static token is set (`--auth-token`, `RTA_MCP_TOKEN`, or Settings), `Authorization: Bearer <token>` directly (constant-time comparison). When set, the static token is also required as a PIN on the `/authorize` consent page. `rta-mcp` **refuses to bind a non-loopback address without a token**; place any remote HTTP listener behind HTTPS and set `--public-url` / `RTA_MCP_PUBLIC_URL` (optional when behind MCP Relay).
+- **MCP Relay tunnel security:** The public tunnel itself does not authenticate MCP clients—keep your tunnel ID private, set a static token/OAuth on `rta-mcp`, and use **Reset Tunnel ID** (or `rta-tunnel --reset`) if a URL leaks. Run `rta-relay` over TLS with `--connect-key` strongly recommended; see [docs/public-mcp-relay.md](docs/public-mcp-relay.md).
 
 ---
 
-## Relay server & client routing
+## Relay features (MCP Relay vs. RTA web relay)
 
-The Relay Server (`desktop.NewWebServer()`) forwards only allowlisted RTA requests with short-lived in-memory sessions and cookies. It has **no** report storage, credential repository, workbook access, or business-operation RPCs.
+This project includes **two separate relay features** for different purposes:
 
-### Hosting a Relay Server
+1. **MCP Relay (public tunnel)** — `rta-relay` (`cmd/rta-relay`) + `rta-tunnel` (`cmd/rta-tunnel`) or the built-in connector in the MyGo **Relay** page. Exposes the local HTTP MCP server to cloud AI clients at `https://<tunnel-id>.<tunnel-domain>/mcp` over an outbound WebSocket, without opening inbound ports or configuring a reverse proxy.
+2. **RTA web relay** — `rta-web` (`cmd/rta-web`) or the built-in `desktop.NewWebServer()` (`/api/rta/*`). Relays only allowlisted RTA requests with short-lived in-memory sessions and cookies for the web app (and optional desktop/MCP client routing). It has **no** report storage, credential repository, workbook access, or business-operation RPCs.
 
-**Option A — Built-in Relay in the MyGo desktop UI:**
+---
 
-1. Open the **Relay** page.
+### 1. MCP Relay (public tunnel for local MCP)
+
+Each tunnel receives its own public HTTPS origin `https://<tunnel-id>.<tunnel-domain>/` (for example `https://<id>.mcp.rtasales.com/mcp`) because MCP OAuth endpoints use root-relative paths (`/mcp`, `/authorize`, `/token`, `/register`, `/.well-known/*`). The relay forwards public `Host`, `X-Forwarded-Proto: https`, `X-Forwarded-Host`, and `X-Forwarded-For` to the local MCP server so OAuth metadata, consent pages, and token endpoints derive the tunnel origin automatically (`--public-url` on `rta-mcp` is optional behind the tunnel).
+
+```text
+Cloud AI client ──HTTPS──▶ CDN (TLS edge) ──HTTPS/HTTP──▶ rta-relay
+   https://<id>.mcp.rtasales.com/mcp                         │  outbound WebSocket (wss)
+                                                             ▼
+                                  rta-tunnel / MyGo UI ──HTTP──▶ rta-mcp (127.0.0.1:8788)
+```
+
+#### Option A — MyGo native UI (Relay page)
+
+The first card on the **Relay** page is **MCP Relay (Public Tunnel for Local MCP)**:
+
+1. Enter **Relay Server URL** (placeholder `https://mcp.rtasales.com`) and optional **Connect Key** (required only when the relay sets `--connect-key`).
+2. Click **Start MCP Relay**. Starting the tunnel automatically starts the local HTTP MCP server using the address and token from **Settings**.
+3. Status pills and the top KPI cards update live (**Off** → **Connecting…** → **Connected**). Once connected, the card displays your **Public MCP URL** (`https://<tunnel-id>.<domain>/mcp`) ready to paste into Microsoft Copilot Studio, ChatGPT, or Claude, along with the OAuth/PIN/API-key hint.
+4. Click **Stop MCP Relay** to disconnect, or **Reset Tunnel ID** (while stopped) to generate a new tunnel ID/secret pair.
+
+#### Option B — Standalone CLI (`rta-tunnel`)
+
+```powershell
+# Start local MCP HTTP server (--public-url is optional behind rta-tunnel)
+.\rta-mcp.exe --transport http --addr 127.0.0.1:8788 --path /mcp
+
+# In another terminal, dial out to the public relay (default upstream http://127.0.0.1:8788)
+.\rta-tunnel.exe --relay https://mcp.rtasales.com `
+  --upstream http://127.0.0.1:8788 `
+  --connect-key "<relay-connect-key>"
+```
+
+On first run, `rta-tunnel` auto-generates a DNS-safe tunnel ID and 256-bit secret, saves them to the state file (`mcp-tunnel.json`, mode `0600`, default `<user config dir>/RTA Excel Filler/mcp-tunnel.json`), and prints `public MCP URL: https://<id>.mcp.rtasales.com/mcp`. Use `--reset` to discard saved credentials and register a new tunnel ID.
+
+#### Hosting `rta-relay`
+
+`rta-relay` (`cmd/rta-relay`) can be deployed behind **Cloudflare wildcard DNS + `--cdn cloudflare`** (recommended, with SSL/TLS Full (strict)) or with **direct TLS using a wildcard certificate** (`--tls-cert` / `--tls-key`). Setting `--connect-key` (16+ characters, sent as `X-Relay-Key`) is strongly recommended on public relays.
+
+Control endpoints on the relay's own host (e.g. `https://mcp.rtasales.com`):
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` | `/api/health` | Health probe (`{"ok":true,"tunnels":N,"connected":M}`) |
+| `GET` | `/api/tunnels/{id}/connect` | WebSocket upgrade for connectors (`Authorization: Bearer <secret>`, optional `X-Relay-Key`) |
+
+For all flags, environment variables, Cloudflare/TLS deployment examples, security notes, and local testing, see [docs/public-mcp-relay.md](docs/public-mcp-relay.md).
+
+---
+
+### 2. RTA web relay (for the web app & client routing)
+
+The RTA web relay (`desktop.NewWebServer()`, `/api/rta/*`) forwards only allowlisted RTA requests with short-lived in-memory sessions and cookies. It is shown below MCP Relay as secondary cards on the MyGo **Relay** page.
+
+#### Hosting an RTA web relay
+
+**Option A — Built-in RTA Relay in the MyGo desktop UI:**
+
+1. Open the **Relay** page and scroll to **Local Built-in RTA Relay Server (for the web app)**.
 2. Enter a **Listen Address** (default `127.0.0.1:8787`) and an optional **Static Web Dir** (leave blank for API relay only).
-3. Click **Start Relay**. Active session and lane counts appear in the KPI cards.
+3. Click **Start Relay**. The **Local RTA Relay** KPI card shows **Running** and its listen address.
 4. Click **Use this local Relay** to route this desktop app's own queries through it, or **Stop Relay** to shut it down.
 
 **Option B — Standalone `cmd/rta-web` binary:**
@@ -389,7 +515,7 @@ $env:RTA_WEB_STATIC = "/srv/pre-rtasales" # optional static web bundle directory
 go run ./cmd/rta-web
 ```
 
-**Relay HTTP endpoints:**
+**RTA web relay HTTP endpoints:**
 
 | Method | Path | Purpose |
 | --- | --- | --- |
@@ -400,20 +526,20 @@ go run ./cmd/rta-web
 | `POST` | `/api/rta/request` | Forward one allowlisted RTA request on a lane |
 | `DELETE` | `/api/rta/lane/{id}` | Close and drop cookies for a single lane |
 
-### Routing desktop UI and MCP clients through a Relay Server
+#### Routing desktop UI and MCP clients through an RTA Relay Server
 
 - **In the MyGo UI:** Open **Relay → Connect to Relay Server**, enable **Route RTA requests through Relay Server**, enter the Relay origin URL (e.g. `https://rtasales.com` or `http://127.0.0.1:8787`), click **Apply & Save**, and optionally click **Test Health**.
 - **Via CLI / environment:** Pass `--relay-url https://...` or set `RTA_RELAY_URL` when launching `rta-native` / `RTA-Excel-Filler-portable.exe` or `rta-mcp`.
 - Leaving the Relay URL empty (or unchecking the option) switches immediately back to **direct RTA** connections and clears cached query sessions.
 - The Go relay client automatically solves the proof-of-work challenge, maintains the session cookie jar, and transparently refreshes expired sessions once per request.
 
-### Topology & limits
+#### Topology & limits
 
 ```text
 [MyGo UI / rta-mcp / Browser WASM]
         │  (empty URL = direct to RTA)
         ▼  (HTTPS when non-loopback; auto PoW + session cookie)
-[Relay Server: UI built-in or rta-web]
+[RTA web relay: UI built-in or rta-web]
         │  (allowlisted RTA requests + per-lane cookies in memory)
         ▼
 [Upstream RTA]
@@ -434,7 +560,7 @@ Open **Settings**.
 | Max jobs per run | `1–100000`, default `2000`. Wide date ranges combined with many stores stop at this limit |
 | Query concurrency | `1–512`, default `160`. If the network is unstable, try `32` or `8` |
 | Local mapping | Optional JSON/CSV file, needed only if Excel column C codes differ from RTA store IDs |
-| MCP Server | HTTP listen address (default `127.0.0.1:8788`), optional Bearer Token, Start/Stop, and auto-start toggle |
+| MCP Server | HTTP listen address (default `127.0.0.1:8788`), **Public URL (optional)** (needed only behind your own HTTPS reverse proxy; optional behind MCP Relay), optional Bearer Token (API key / OAuth consent PIN), Start/Stop, and auto-start toggle. Starting **MCP Relay** on the **Relay** page also starts this server automatically (header bar has an **MCP** on/off switch) |
 | Local Data | Shows data directory path and current version; **Open folder** and confirmed **Clear local data** |
 
 After changing workload, mapping, or MCP address settings, click **Save settings**.
@@ -484,7 +610,8 @@ Key files stored here:
 - `sales-report.json.gz` — last completed sales report (gzip-compressed, **not encrypted**)
 - `workbook-session.json` — last workbook path and sheet selection (not workbook contents or previews)
 - `report-history-v1\` — saved historical report summaries
-- `native-ui-settings.json` — MyGo native UI preferences (theme, language, query, MCP, and Relay settings)
+- `native-ui-settings.json` — MyGo native UI preferences (theme, language, query, MCP, MCP Relay tunnel ID/secret, and RTA Relay settings)
+- `mcp-tunnel.json` — CLI `rta-tunnel` state file storing the persisted tunnel ID/secret (mode `0600`)
 
 RTA login names and passwords live in **Windows Credential Manager** under `RTA Excel Filler/profile/<profileID>`, not in these files.
 
@@ -500,9 +627,13 @@ Key entry points in this repository:
 
 - `cmd/rta-native` — MyGo native desktop app (`RTA-Excel-Filler-portable.exe`, `mygo.json`, `scripts/build-desktop.ps1`)
 - `cmd/rta-mcp` — standalone MCP server (`stdio` / Streamable `http`)
-- `cmd/rta-web` — standalone Relay Server (`desktop.NewWebServer()`)
+- `cmd/rta-relay` — public MCP tunnel relay server (`rta-relay`)
+- `cmd/rta-tunnel` — local outbound WebSocket connector for MCP Relay (`rta-tunnel`)
+- `cmd/rta-web` — standalone RTA web relay server (`desktop.NewWebServer()`, `/api/rta/*`)
 - `cmd/rta-browser` & `desktop/frontend` — Go WebAssembly web edition ([rtasales.com](https://rtasales.com))
 - `cmd/rta-excel-filler` — legacy Wails desktop source (retained alongside the web frontend)
 - `internal/mcpserver` — MCP tools, resources, and prompt definitions
+- `internal/mcptunnel` — MCP Relay WebSocket tunnel protocol, server, and client implementation
 - `internal/nativeui` — pure-Go MyGo UI pages
 - `internal/reportexport` — Markdown, JSON, TSV, and Excel report export logic
+- `docs/public-mcp-relay.md` — MCP Relay deployment, flags, security, and testing guide

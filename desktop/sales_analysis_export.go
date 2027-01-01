@@ -58,6 +58,27 @@ func (a *App) WriteSalesAnalysisPDF(request SalesAnalysisPDFWriteRequest) (strin
 	return writeUniquePDF(directory, filename, data)
 }
 
+// WriteSalesAnalysisPDFToPath writes raw PDF bytes without base64 overhead or overwriting.
+func (a *App) WriteSalesAnalysisPDFToPath(directory, filename string, data []byte) (string, error) {
+	releaseAdmission, admissionErr := a.admitWork()
+	if admissionErr != nil {
+		return "", admissionErr
+	}
+	defer releaseAdmission()
+	dir, err := validPDFDirectory(directory)
+	if err != nil {
+		return "", err
+	}
+	name, err := validPDFFilename(filename)
+	if err != nil {
+		return "", err
+	}
+	if len(data) == 0 || len(data) > maxSalesAnalysisPDFBytes || !bytes.HasPrefix(data, []byte("%PDF-")) {
+		return "", errors.New("generated report is not a valid PDF")
+	}
+	return writeUniquePDF(dir, name, data)
+}
+
 const maxSalesAnalysisTextBytes = 8 << 20
 
 // WriteSalesAnalysisTextExport stores a Markdown or JSON briefing without
