@@ -32,22 +32,25 @@ import (
 const (
 	defaultListen      = "127.0.0.1:8790"
 	minConnectKeyBytes = 16
+	minAdminTokenBytes = 24
 )
 
 type options struct {
-	Listen         string
-	PublicHost     string
-	TunnelDomain   string
-	PublicScheme   string
-	TLSCert        string
-	TLSKey         string
-	CDN            string
-	TrustedProxies string
-	ConnectKey     string
-	MaxTunnels     int
-	MaxInflight    int
-	StateFile      string
-	AllowPlainHTTP bool
+	Listen          string
+	PublicHost      string
+	TunnelDomain    string
+	PublicScheme    string
+	TLSCert         string
+	TLSKey          string
+	CDN             string
+	TrustedProxies  string
+	ConnectKey      string
+	AdminToken      string
+	MaxTunnels      int
+	MaxTunnelsPerIP int
+	MaxInflight     int
+	StateFile       string
+	AllowPlainHTTP  bool
 }
 
 func envOrDefault(getenv func(string) string, key, fallback string) string {
@@ -62,7 +65,7 @@ func parseFlags(args []string, getenv func(string) string, output io.Writer) (op
 	fs := flag.NewFlagSet("rta-relay", flag.ContinueOnError)
 	fs.SetOutput(output)
 	fs.StringVar(&opts.Listen, "listen", envOrDefault(getenv, "RTA_RELAY_LISTEN", defaultListen), "listen address for the relay (behind a CDN or TLS terminator, keep it on loopback)")
-	fs.StringVar(&opts.PublicHost, "public-host", envOrDefault(getenv, "RTA_RELAY_PUBLIC_HOST", ""), "shared public host[:port] serving every tunnel at https://<public-host>/mcp with an OAuth session picker (e.g. mcp.rtasales.com; when empty the connector handshake Host is used)")
+	fs.StringVar(&opts.PublicHost, "public-host", envOrDefault(getenv, "RTA_RELAY_PUBLIC_HOST", ""), "shared public host[:port] serving every tunnel at https://<public-host>/mcp with OAuth pairing-code login (e.g. mcp.rtasales.com; when empty the connector handshake Host is used)")
 	fs.StringVar(&opts.TunnelDomain, "tunnel-domain", envOrDefault(getenv, "RTA_RELAY_TUNNEL_DOMAIN", ""), "legacy host-per-tunnel DNS suffix, e.g. mcp.example.com serves tunnel abc at https://abc.mcp.example.com/ (optional; ignored when --public-host is set)")
 	fs.StringVar(&opts.PublicScheme, "public-scheme", envOrDefault(getenv, "RTA_RELAY_PUBLIC_SCHEME", ""), "scheme used in public tunnel URLs and X-Forwarded-Proto (https or http; default https)")
 	fs.StringVar(&opts.TLSCert, "tls-cert", envOrDefault(getenv, "RTA_RELAY_TLS_CERT", ""), "PEM certificate chain for serving HTTPS/WSS directly")
@@ -70,7 +73,9 @@ func parseFlags(args []string, getenv func(string) string, output io.Writer) (op
 	fs.StringVar(&opts.CDN, "cdn", envOrDefault(getenv, "RTA_RELAY_CDN", ""), "CDN in front of the relay: cloudflare (trusts Cloudflare edge ranges) or empty")
 	fs.StringVar(&opts.TrustedProxies, "trusted-proxies", envOrDefault(getenv, "RTA_RELAY_TRUSTED_PROXIES", ""), "extra trusted proxy CIDRs (comma separated) whose forwarded headers are honored")
 	fs.StringVar(&opts.ConnectKey, "connect-key", envOrDefault(getenv, "RTA_RELAY_CONNECT_KEY", ""), "shared key connectors must send as X-Relay-Key (optional; 16+ characters)")
+	fs.StringVar(&opts.AdminToken, "admin-token", envOrDefault(getenv, "RTA_RELAY_ADMIN_TOKEN", ""), "bearer token for the /admin dashboard and JSON API (optional; 24+ characters; admin disabled when empty)")
 	fs.IntVar(&opts.MaxTunnels, "max-tunnels", envInt(getenv, "RTA_RELAY_MAX_TUNNELS", mcptunnel.DefaultMaxTunnels), "maximum registered tunnels")
+	fs.IntVar(&opts.MaxTunnelsPerIP, "max-tunnels-per-ip", envInt(getenv, "RTA_RELAY_MAX_TUNNELS_PER_IP", mcptunnel.DefaultMaxTunnelsPerIP), "maximum registered tunnels owned by one client IP")
 	fs.IntVar(&opts.MaxInflight, "max-inflight", envInt(getenv, "RTA_RELAY_MAX_INFLIGHT", mcptunnel.DefaultMaxInflight), "maximum concurrent forwarded requests per tunnel")
 	fs.StringVar(&opts.StateFile, "state-file", envOrDefault(getenv, "RTA_RELAY_STATE_FILE", ""), "file to persist OAuth dynamic clients and tokens across restarts (optional; in-memory when empty)")
 	fs.BoolVar(&opts.AllowPlainHTTP, "allow-plain-http", envBool(getenv, "RTA_RELAY_ALLOW_PLAIN_HTTP", false), "allow serving plain HTTP on a non-loopback address (not recommended; without TLS or a CDN, client secrets cross the network in clear text)")
@@ -155,11 +160,22 @@ func (o options) validate() (options, error) {
 			return options{}, errors.New("--connect-key must not contain whitespace")
 		}
 	}
+	if o.AdminToken = strings.TrimSpace(o.AdminToken); o.AdminToken != "" {
+		if len(o.AdminToken) < minAdminTokenBytes {
+			return options{}, fmt.Errorf("--admin-token must be at least %d characters", minAdminTokenBytes)
+		}
+		if strings.ContainsAny(o.AdminToken, " \t\r\n") {
+			return options{}, errors.New("--admin-token must not contain whitespace")
+		}
+	}
 	if _, err := o.trustedProxies(); err != nil {
 		return options{}, fmt.Errorf("--trusted-proxies: %w", err)
 	}
 	if o.MaxTunnels <= 0 {
 		return options{}, errors.New("--max-tunnels must be positive")
+	}
+	if o.MaxTunnelsPerIP <= 0 {
+		return options{}, errors.New("--max-tunnels-per-ip must be positive")
 	}
 	if o.MaxInflight <= 0 {
 		return options{}, errors.New("--max-inflight must be positive")
@@ -239,6 +255,9 @@ func run(opts options, logger *log.Logger) error {
 		transport = "https (TLS)"
 	}
 	logger.Printf("rta-relay: listening on %s [%s], tunnel domain=%s, cdn=%s", opts.Listen, transport, opts.TunnelDomain, opts.CDN)
+	if opts.AdminToken != "" {
+		logger.Printf("rta-relay: admin dashboard enabled at /admin (bearer token required)")
+	}
 
 	select {
 	case <-ctx.Done():
@@ -271,15 +290,17 @@ func newRelayServer(opts options, logger *log.Logger) (*http.Server, *mcptunnel.
 		return nil, nil, fmt.Errorf("--trusted-proxies: %w", err)
 	}
 	relay := mcptunnel.NewRelay(mcptunnel.RelayConfig{
-		PublicHost:     opts.PublicHost,
-		TunnelDomain:   opts.TunnelDomain,
-		PublicScheme:   opts.PublicScheme,
-		ConnectKey:     opts.ConnectKey,
-		TrustedProxies: proxies,
-		MaxTunnels:     opts.MaxTunnels,
-		MaxInflight:    opts.MaxInflight,
-		StateFile:      opts.StateFile,
-		Logger:         logger,
+		PublicHost:      opts.PublicHost,
+		TunnelDomain:    opts.TunnelDomain,
+		PublicScheme:    opts.PublicScheme,
+		ConnectKey:      opts.ConnectKey,
+		AdminToken:      opts.AdminToken,
+		TrustedProxies:  proxies,
+		MaxTunnels:      opts.MaxTunnels,
+		MaxTunnelsPerIP: opts.MaxTunnelsPerIP,
+		MaxInflight:     opts.MaxInflight,
+		StateFile:       opts.StateFile,
+		Logger:          logger,
 	})
 	server := &http.Server{
 		Addr:              opts.Listen,

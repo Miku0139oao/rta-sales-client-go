@@ -1,7 +1,6 @@
 package mcptunnel
 
 import (
-	"encoding/base64"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -14,14 +13,12 @@ import (
 // relay restart), one-time authorization codes and issued access/refresh
 // tokens.
 type relayOAuthDiskState struct {
-	Version int `json:"version"`
-	// DeviceKey signs the "remember this browser" cookie (base64url, 32 bytes).
-	DeviceKey string                   `json:"device_key,omitempty"`
-	Clients   map[string]*relayClient  `json:"clients"`
-	Consents  map[string]*relayConsent `json:"consents,omitempty"`
-	Codes     map[string]*relayCode    `json:"codes,omitempty"`
-	Access    map[string]*relayGrant   `json:"access"`
-	Refresh   map[string]*relayGrant   `json:"refresh"`
+	Version  int                      `json:"version"`
+	Clients  map[string]*relayClient  `json:"clients"`
+	Consents map[string]*relayConsent `json:"consents,omitempty"`
+	Codes    map[string]*relayCode    `json:"codes,omitempty"`
+	Access   map[string]*relayGrant   `json:"access"`
+	Refresh  map[string]*relayGrant   `json:"refresh"`
 }
 
 const relayOAuthStateVersion = 1
@@ -39,9 +36,6 @@ func (o *relayOAuth) loadStateLocked() {
 	var state relayOAuthDiskState
 	if err := json.Unmarshal(data, &state); err != nil || state.Version != relayOAuthStateVersion {
 		return
-	}
-	if key, err := base64.RawURLEncoding.DecodeString(state.DeviceKey); err == nil && len(key) == 32 {
-		o.deviceKey = key
 	}
 	for id, client := range state.Clients {
 		if id != "" && client != nil {
@@ -80,13 +74,12 @@ func (o *relayOAuth) saveStateLocked() {
 		return
 	}
 	state := relayOAuthDiskState{
-		Version:   relayOAuthStateVersion,
-		DeviceKey: base64.RawURLEncoding.EncodeToString(o.deviceKey),
-		Clients:   make(map[string]*relayClient, len(o.clients)),
-		Consents:  make(map[string]*relayConsent, len(o.consents)),
-		Codes:     make(map[string]*relayCode, len(o.codes)),
-		Access:    make(map[string]*relayGrant, len(o.access)),
-		Refresh:   make(map[string]*relayGrant, len(o.refresh)),
+		Version:  relayOAuthStateVersion,
+		Clients:  make(map[string]*relayClient, len(o.clients)),
+		Consents: make(map[string]*relayConsent, len(o.consents)),
+		Codes:    make(map[string]*relayCode, len(o.codes)),
+		Access:   make(map[string]*relayGrant, len(o.access)),
+		Refresh:  make(map[string]*relayGrant, len(o.refresh)),
 	}
 	now := o.now()
 	for id, client := range o.clients {

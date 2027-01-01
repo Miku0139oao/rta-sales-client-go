@@ -60,16 +60,19 @@ func TestSharedRelayEmptyPairingCodeMessage(t *testing.T) {
 	if match == nil {
 		t.Fatalf("authorize page missing request_id")
 	}
-	form := url.Values{"request_id": {match[1]}, "decision": {"approve"}, "session_id": {"abc"}, "access_code": {""}}
+	form := url.Values{"request_id": {match[1]}, "decision": {"approve"}, "access_code": {""}}
 	resp, body = doPublic(t, client, ts.URL, "mcp.test", http.MethodPost, "/authorize", []byte(form.Encode()), map[string]string{"Content-Type": "application/x-www-form-urlencoded"})
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("empty code status=%d body=%s", resp.StatusCode, body)
 	}
 	page := string(body)
-	if !strings.Contains(page, "Enter this session&#39;s pairing code") && !strings.Contains(page, "Enter this session's pairing code") {
+	if !strings.Contains(page, "Enter the pairing code") || !strings.Contains(page, "請輸入配對碼") {
 		t.Fatalf("empty code page missing pairing-code guidance: %s", page)
 	}
 	if strings.Contains(page, "Session not found or offline") {
 		t.Fatalf("empty code page should not claim session is offline: %s", page)
+	}
+	if strings.Contains(page, "Test Laptop") || strings.Contains(page, `name="session_id"`) {
+		t.Fatalf("authorize page must not list or name sessions: %s", page)
 	}
 }

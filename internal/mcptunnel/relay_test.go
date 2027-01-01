@@ -874,7 +874,8 @@ func TestSharedRelayOAuthFlow(t *testing.T) {
 		t.Fatalf("register response %q: %v", body, err)
 	}
 
-	// 4. Login page lists connected sessions and asks for the pairing code.
+	// 4. Login page shows only the pairing-code form: connected sessions (names
+	// and ids) are never listed. The user enters the code shown on the computer.
 	verifier := "shared-flow-verifier-0123456789abcdefghijklmnopqrstuvwxyz"
 	authorizeQuery := url.Values{
 		"response_type":         {"code"},
@@ -890,9 +891,14 @@ func TestSharedRelayOAuthFlow(t *testing.T) {
 		t.Fatalf("authorize page status=%d body=%s", resp.StatusCode, body)
 	}
 	page := string(body)
-	for _, want := range []string{`action="/authorize"`, `value="abc"`, "Test Laptop", `name="access_code"`} {
+	for _, want := range []string{`action="/authorize"`, `name="access_code"`, "目前有 1 個"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("authorize page missing %q", want)
+		}
+	}
+	for _, leak := range []string{"Test Laptop", `value="abc"`, `name="session_id"`, `name="remember"`} {
+		if strings.Contains(page, leak) {
+			t.Errorf("authorize page must not expose %q: %s", leak, page)
 		}
 	}
 	match := regexp.MustCompile(`name="request_id" value="([^"]+)"`).FindStringSubmatch(page)
@@ -900,22 +906,22 @@ func TestSharedRelayOAuthFlow(t *testing.T) {
 		t.Fatalf("authorize page missing request_id: %s", page)
 	}
 	requestID := match[1]
-	approve := func(sessionID, accessCode string) (*http.Response, string) {
-		form := url.Values{"request_id": {requestID}, "decision": {"approve"}, "session_id": {sessionID}, "access_code": {accessCode}}
+	approve := func(accessCode string) (*http.Response, string) {
+		form := url.Values{"request_id": {requestID}, "decision": {"approve"}, "access_code": {accessCode}}
 		resp, body := doPublic(t, client, ts.URL, "mcp.test", http.MethodPost, "/authorize", []byte(form.Encode()), map[string]string{"Content-Type": "application/x-www-form-urlencoded"})
 		return resp, string(body)
 	}
 
-	// Unknown/offline session and wrong code are rejected; the consent stays usable.
-	if resp, page := approve("missing", SessionCodeFor("missing", testSecret)); resp.StatusCode != http.StatusBadRequest || !strings.Contains(page, "Session not found or offline") {
-		t.Fatalf("unknown session: status=%d page has error=%v", resp.StatusCode, strings.Contains(page, "Session not found or offline"))
+	// Codes that match no connected session are rejected; the consent stays usable.
+	if resp, page := approve(SessionCodeFor("missing", testSecret)); resp.StatusCode != http.StatusBadRequest || !strings.Contains(page, "Incorrect pairing code") {
+		t.Fatalf("unknown session code: status=%d page has error=%v", resp.StatusCode, strings.Contains(page, "Incorrect pairing code"))
 	}
-	if resp, page := approve("abc", "AAAA-AAAA"); resp.StatusCode != http.StatusBadRequest || !strings.Contains(page, "Incorrect session pairing code") {
-		t.Fatalf("wrong code: status=%d", resp.StatusCode)
+	if resp, page := approve("AAAA-AAAA"); resp.StatusCode != http.StatusBadRequest || !strings.Contains(page, "Incorrect pairing code") {
+		t.Fatalf("wrong code: status=%d page=%s", resp.StatusCode, page)
 	}
 
 	// 5. Correct pairing code issues an authorization code bound to session abc.
-	resp, approvePage := approve("abc", strings.ToLower(strings.ReplaceAll(SessionCodeFor("abc", testSecret), "-", " ")))
+	resp, approvePage := approve(strings.ToLower(strings.ReplaceAll(SessionCodeFor("abc", testSecret), "-", " ")))
 	if resp.StatusCode != http.StatusFound {
 		t.Fatalf("approve status=%d body=%s", resp.StatusCode, approvePage)
 	}

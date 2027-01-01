@@ -43,7 +43,7 @@ func (s *State) renderMCPRelaySection(c *ui.Context, p *palette) {
 	surfaceCard(c, p).FillWidth().Padding(18, 22, 18, 22).Gap(14).Children(func() {
 		sectionHeader(c, p,
 			s.tr("MCP 對外通道（Relay）", "MCP Public Tunnel (Relay)"),
-			s.tr("開啟後會產生公開網址，讓 Copilot Studio、ChatGPT 或 Claude 連到這台電腦。可同時綁定多個 Session，各自有獨立的配對碼。", "Creates a public URL so Copilot Studio, ChatGPT, or Claude can reach this computer. Bind multiple sessions at once, each with its own pairing code."),
+			s.tr("透過公開 Relay（mcp.rtasales.com）或自架 Relay，讓 Copilot Studio、ChatGPT 或 Claude 連到這台電腦。可同時綁定多個 Session，各自有獨立的配對碼。", "Connect Copilot Studio, ChatGPT, or Claude to this computer through the public relay (mcp.rtasales.com) or a self-hosted relay. Bind multiple sessions at once, each with its own pairing code."),
 			func() {
 				ui.Row(c).Gap(12).AlignItems(ui.Center).Shrink(0).Children(func() {
 					inlineStatusDot(c, statusDot, statusInk, statusLabel)
@@ -115,7 +115,7 @@ func (s *State) renderMCPRelaySection(c *ui.Context, p *palette) {
 		disclosureRow(c, p, "mcp-relay-guide", &s.mcpGuideExpanded, s.tr("如何加入 Copilot Studio / ChatGPT / Claude", "How to add to Copilot Studio / ChatGPT / Claude"), func() {
 			ui.Text(c, s.tr("1. 新增遠端 MCP 伺服器，貼上上方公開 MCP URL。", "1. Add a remote MCP server and paste the Public MCP URL above.")).FontSize(12.5).TextColor(p.body)
 			ui.Text(c, s.tr("2. 傳輸方式選 Streamable HTTP，驗證選 OAuth（自動探索）。", "2. Select Streamable HTTP transport and OAuth (auto-discovery).")).FontSize(12.5).TextColor(p.body)
-			ui.Text(c, s.tr("3. 跳轉到登入頁時選擇要連線的 Session（電腦名稱＋通道 ID），輸入該 Session 的配對碼後按核准。", "3. On the login page choose the session to connect (computer name + tunnel ID), enter its pairing code, and approve.")).FontSize(12.5).TextColor(p.body)
+			ui.Text(c, s.tr("3. 跳轉到登入頁時輸入上方該 Session 的配對碼後按核准；登入頁不會列出裝置名稱。", "3. On the login page enter the session's pairing code from above and approve; the login page never lists device names.")).FontSize(12.5).TextColor(p.body)
 			ui.Text(c, s.tr("若下方有設定存取 Token，授權同意頁需輸入該 Token 作為 PIN；也可直接填在 Authorization: Bearer。", "If you set a Bearer Token below, enter it as the PIN on the consent page (or pass it as Authorization: Bearer).")).FontSize(12).TextColor(p.muted)
 		})
 
@@ -126,9 +126,9 @@ func (s *State) renderMCPRelaySection(c *ui.Context, p *palette) {
 			})
 			ui.Column(c).FillWidth().Gap(3).Children(func() {
 				formRow(c, p, s.tr("Connect Key（選填）", "Connect Key (optional)"), 156, func() {
-					ui.TextInput(c.Key("mcp-relay-key"), &s.mcpRelayKeyInput).Placeholder(s.tr("留空時自動從資料夾讀取", "Auto-loaded from data folder if blank")).Height(36).Grow(1).Disabled(mcp.Running)
+					ui.TextInput(c.Key("mcp-relay-key"), &s.mcpRelayKeyInput).Placeholder(s.tr("公開 Relay 免填", "Not needed for the public relay")).Height(36).Grow(1).Disabled(mcp.Running)
 				})
-				ui.Text(c, s.tr("會自動讀取應用程式資料夾中的 mcp-relay-connect-key 檔案。", "Automatically reads the mcp-relay-connect-key file from the app data folder.")).
+				ui.Text(c, s.tr("公開 Relay（mcp.rtasales.com）不需要 Connect Key；只有自架且設定 --connect-key 的 Relay 才需填寫，或放在應用程式資料夾的 mcp-relay-connect-key 檔案。", "The public relay (mcp.rtasales.com) needs no Connect Key; only self-hosted relays that set --connect-key require one, or put it in the mcp-relay-connect-key file in the app data folder.")).
 					FontSize(11.5).TextColor(p.muted)
 			})
 			ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Wrap().Children(func() {

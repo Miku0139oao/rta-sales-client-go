@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="color-scheme" content="light dark">
+<title>RTA Relay 管理後台</title>
+<link rel="stylesheet" href="/admin/app.css">
+<script src="/admin/app.js" defer></script>
+</head>
+<body>
+<a class="skip-link" href="#main">跳至主要內容</a>
+
+<section class="login-screen" id="login-panel" aria-labelledby="login-title">
+  <div class="login-card">
+    <div class="login-brand">
+      <span class="logo" data-icon="relay" data-size="22" aria-hidden="true"></span>
+      <div class="login-brand-text">
+        <strong>RTA Relay</strong>
+        <span>管理後台 · mcp.rtasales.com</span>
+      </div>
+    </div>
+    <h1 id="login-title">管理員登入</h1>
+    <p class="lede">輸入 relay 伺服器的 <code>RTA_RELAY_ADMIN_TOKEN</code>。Token 只保留在分頁的 sessionStorage，關閉分頁即清除。</p>
+    <form id="login-form" autocomplete="off">
+      <label class="field-label" for="token-input">Admin token</label>
+      <div class="token-field">
+        <input id="token-input" type="password" placeholder="貼上 admin token" autocomplete="off" spellcheck="false" required>
+        <button type="button" class="btn ghost icon-btn" id="toggle-token" aria-label="顯示 token" aria-pressed="false"></button>
+      </div>
+      <button type="submit" class="btn primary block" id="login-submit">登入</button>
+    </form>
+    <p class="form-error" id="login-error" role="alert" hidden></p>
+  </div>
+</section>
+
+<div class="app" id="app" hidden>
+  <aside class="sidebar">
+    <div class="brand">
+      <span class="logo" data-icon="relay" data-size="20" aria-hidden="true"></span>
+      <div class="brand-text"><strong>RTA Relay</strong><span>管理後台</span></div>
+    </div>
+    <nav class="nav" aria-label="管理分區">
+      <a class="nav-item" href="#/overview" data-nav="overview"><span class="icon" data-icon="overview" data-size="18" aria-hidden="true"></span><span class="nav-label">總覽</span></a>
+      <a class="nav-item" href="#/sessions" data-nav="sessions"><span class="icon" data-icon="sessions" data-size="18" aria-hidden="true"></span><span class="nav-label">Sessions</span><span class="badge" id="badge-sessions" hidden>0</span></a>
+      <a class="nav-item" href="#/clients" data-nav="clients"><span class="icon" data-icon="clients" data-size="18" aria-hidden="true"></span><span class="nav-label">OAuth 用戶端</span><span class="badge" id="badge-clients" hidden>0</span></a>
+      <a class="nav-item" href="#/grants" data-nav="grants"><span class="icon" data-icon="grants" data-size="18" aria-hidden="true"></span><span class="nav-label">授權 Token</span></a>
+      <a class="nav-item" href="#/bans" data-nav="bans"><span class="icon" data-icon="bans" data-size="18" aria-hidden="true"></span><span class="nav-label">封鎖名單</span><span class="badge danger" id="badge-bans" hidden>0</span></a>
+      <a class="nav-item" href="#/events" data-nav="events"><span class="icon" data-icon="events" data-size="18" aria-hidden="true"></span><span class="nav-label">事件紀錄</span></a>
+    </nav>
+    <div class="sidebar-foot">
+      <div class="live" aria-live="polite"><span class="live-dot" id="live-dot" aria-hidden="true"></span><span id="live-text">尚未更新</span></div>
+      <label class="switch-row" for="auto-refresh"><span>每 5 秒自動更新</span><input type="checkbox" id="auto-refresh" class="switch" checked></label>
+      <div class="sidebar-actions">
+        <button type="button" class="btn ghost" id="refresh-btn"><span class="icon" data-icon="refresh" data-size="16" aria-hidden="true"></span><span>立即更新</span></button>
+        <button type="button" class="btn ghost" id="logout-btn"><span class="icon" data-icon="logout" data-size="16" aria-hidden="true"></span><span>登出</span></button>
+      </div>
+    </div>
+  </aside>
+
+  <div class="main-col">
+    <main id="main" tabindex="-1">
+      <div class="banner error" id="error-banner" role="alert" hidden>
+        <span class="icon" data-icon="alert" data-size="16" aria-hidden="true"></span>
+        <span id="error-text"></span>
+        <button type="button" class="btn ghost small" id="error-dismiss">關閉</button>
+      </div>
+
+      <section class="view" data-view="overview" aria-labelledby="h-overview">
+        <header class="view-head">
+          <h1 id="h-overview">總覽</h1>
+          <p class="view-sub">Relay 即時狀態與最近活動。</p>
+        </header>
+        <div class="status-band" role="group" aria-label="關鍵狀態">
+          <div class="status-cell">
+            <span class="status-label">上線 Sessions</span>
+            <span class="status-value" id="stat-sessions">—</span>
+            <span class="status-hint">上線 / 已註冊</span>
+          </div>
+          <div class="status-cell">
+            <span class="status-label">已授權 Token</span>
+            <span class="status-value" id="stat-grants">—</span>
+            <span class="status-hint">access / refresh</span>
+          </div>
+          <div class="status-cell">
+            <span class="status-label">OAuth 用戶端</span>
+            <span class="status-value" id="stat-clients">—</span>
+            <span class="status-hint" id="stat-clients-hint">—</span>
+          </div>
+          <div class="status-cell">
+            <span class="status-label">封鎖名單</span>
+            <span class="status-value" id="stat-bans">—</span>
+            <span class="status-hint">IP 或 CIDR</span>
+          </div>
+        </div>
+        <div class="split">
+          <section class="panel" aria-labelledby="h-online">
+            <div class="panel-head"><h2 id="h-online">上線中的 Sessions</h2><a class="link" href="#/sessions">查看全部</a></div>
+            <ul class="session-list" id="overview-sessions"></ul>
+          </section>
+          <section class="panel" aria-labelledby="h-recent">
+            <div class="panel-head"><h2 id="h-recent">最近事件</h2><a class="link" href="#/events">全部事件</a></div>
+            <ul class="activity-list" id="overview-events"></ul>
+          </section>
+        </div>
+        <section class="panel" aria-labelledby="h-counters">
+          <div class="panel-head"><h2 id="h-counters">自啟動累計</h2><span class="muted small" id="overview-uptime"></span></div>
+          <dl class="counter-grid" id="overview-counters"></dl>
+        </section>
+      </section>
+
+      <section class="view" data-view="sessions" aria-labelledby="h-sessions" hidden>
+        <header class="view-head">
+          <h1 id="h-sessions">Sessions</h1>
+          <p class="view-sub">桌面 App 或 rta-tunnel 連上 relay 的 session。連線器會自動重連；要永久擋下請封鎖它的來源 IP。</p>
+        </header>
+        <div class="toolbar">
+          <label class="search">
+            <span class="search-icon icon" data-icon="search" data-size="16" aria-hidden="true"></span>
+            <input id="tunnel-search" type="search" placeholder="搜尋 session ID、名稱或 IP" autocomplete="off" aria-label="搜尋 session">
+          </label>
+          <div class="segmented" role="group" aria-label="依狀態篩選" id="tunnel-status-group">
+            <button type="button" data-tunnel-status="all" aria-pressed="true">全部</button>
+            <button type="button" data-tunnel-status="online" aria-pressed="false">上線</button>
+            <button type="button" data-tunnel-status="offline" aria-pressed="false">離線</button>
+          </div>
+          <span class="toolbar-count" id="tunnel-count" aria-live="polite"></span>
+        </div>
+        <div class="table-card">
+          <table class="cols-wide">
+            <thead><tr><th scope="col">Session</th><th scope="col">狀態</th><th scope="col">來源 IP</th><th scope="col">授權<span class="th-sub">access / refresh</span></th><th scope="col">最後活動</th><th scope="col"><span class="sr-only">操作</span></th></tr></thead>
+            <tbody id="tunnels-body"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="view" data-view="clients" aria-labelledby="h-clients" hidden>
+        <header class="view-head">
+          <h1 id="h-clients">OAuth 用戶端</h1>
+          <p class="view-sub">透過動態註冊建立的 AI 用戶端。撤銷授權會讓它的 token 立即失效，但保留註冊；刪除用戶端則需要重新註冊才能再連線。</p>
+        </header>
+        <div class="toolbar">
+          <label class="search">
+            <span class="search-icon icon" data-icon="search" data-size="16" aria-hidden="true"></span>
+            <input id="client-search" type="search" placeholder="搜尋名稱、Client ID 或回呼 URI" autocomplete="off" aria-label="搜尋用戶端">
+          </label>
+          <span class="toolbar-count" id="client-count" aria-live="polite"></span>
+        </div>
+        <div class="table-card">
+          <table class="cols-mid">
+            <thead><tr><th scope="col">用戶端</th><th scope="col">回呼 URI</th><th scope="col">授權<span class="th-sub">access / refresh</span></th><th scope="col">註冊時間</th><th scope="col"><span class="sr-only">操作</span></th></tr></thead>
+            <tbody id="clients-body"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="view" data-view="grants" aria-labelledby="h-grants" hidden>
+        <header class="view-head">
+          <h1 id="h-grants">授權 Token</h1>
+          <p class="view-sub">目前有效的 access / refresh token。這裡只顯示中介資料與短指紋，永遠不會顯示 token 本身。</p>
+        </header>
+        <div class="toolbar">
+          <label class="search">
+            <span class="search-icon icon" data-icon="search" data-size="16" aria-hidden="true"></span>
+            <input id="grant-search" type="search" placeholder="搜尋用戶端、Session 或 Scope" autocomplete="off" aria-label="搜尋授權">
+          </label>
+          <div class="segmented" role="group" aria-label="依類型篩選" id="grant-kind-group">
+            <button type="button" data-grant-kind="all" aria-pressed="true">全部</button>
+            <button type="button" data-grant-kind="access" aria-pressed="false">access</button>
+            <button type="button" data-grant-kind="refresh" aria-pressed="false">refresh</button>
+          </div>
+          <span class="toolbar-count" id="grant-count" aria-live="polite"></span>
+        </div>
+        <div class="table-card">
+          <table class="cols-mid">
+            <thead><tr><th scope="col">類型</th><th scope="col">用戶端</th><th scope="col">Session</th><th scope="col">Scope</th><th scope="col">到期</th></tr></thead>
+            <tbody id="grants-body"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="view" data-view="bans" aria-labelledby="h-bans" hidden>
+        <header class="view-head">
+          <h1 id="h-bans">封鎖名單</h1>
+          <p class="view-sub">被封鎖的 IP 或 CIDR 無法建立 session、呼叫 OAuth 端點或透過 relay 使用 MCP；既有的 session 與授權會立即被清除。</p>
+        </header>
+        <form class="panel ban-form" id="ban-form" autocomplete="off">
+          <div class="field grow">
+            <label class="field-label" for="ban-target">IP 或 CIDR</label>
+            <input id="ban-target" type="text" placeholder="例如 203.0.113.7 或 203.0.113.0/24" required spellcheck="false">
+          </div>
+          <div class="field grow">
+            <label class="field-label" for="ban-reason">原因（選填）</label>
+            <input id="ban-reason" type="text" placeholder="例如 濫用配對碼" maxlength="200">
+          </div>
+          <button type="submit" class="btn danger" id="ban-submit"><span class="icon" data-icon="bans" data-size="16" aria-hidden="true"></span><span>封鎖</span></button>
+        </form>
+        <div class="table-card">
+          <table class="cols-mid">
+            <thead><tr><th scope="col">目標</th><th scope="col">原因</th><th scope="col">封鎖時間</th><th scope="col"><span class="sr-only">操作</span></th></tr></thead>
+            <tbody id="bans-body"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="view" data-view="events" aria-labelledby="h-events" hidden>
+        <header class="view-head">
+          <h1 id="h-events">事件紀錄</h1>
+          <p class="view-sub">連線、配對、token 與管理操作的稽核紀錄，最新的在最上面。紀錄不含 token、配對碼或任何密鑰。</p>
+        </header>
+        <div class="toolbar">
+          <label class="select-field">
+            <span class="sr-only">事件類型</span>
+            <select id="event-type"></select>
+          </label>
+          <label class="search">
+            <span class="search-icon icon" data-icon="search" data-size="16" aria-hidden="true"></span>
+            <input id="event-search" type="search" placeholder="搜尋 IP、Session、用戶端或訊息" autocomplete="off" aria-label="搜尋事件">
+          </label>
+          <span class="toolbar-count" id="event-count" aria-live="polite"></span>
+        </div>
+        <div class="table-card">
+          <table class="cols-xl">
+            <thead><tr><th scope="col">時間</th><th scope="col">事件</th><th scope="col">IP</th><th scope="col">Session</th><th scope="col">用戶端</th><th scope="col">訊息</th></tr></thead>
+            <tbody id="events-body"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+
+<dialog class="dialog" id="confirm-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-body">
+  <h2 id="confirm-title"></h2>
+  <p id="confirm-body"></p>
+  <div class="dialog-actions">
+    <button type="button" class="btn" id="confirm-cancel">取消</button>
+    <button type="button" class="btn danger solid" id="confirm-ok">確認</button>
+  </div>
+</dialog>
+
+<div class="toasts" id="toasts" aria-live="polite"></div>
+</body>
+</html>

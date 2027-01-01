@@ -14,9 +14,9 @@ import (
 )
 
 // relayConnectKeyFileName is the file under the app data directory (see
-// docs/public-mcp-relay.md) that stores the relay's shared --connect-key on
-// the operator's machine. The Relay page falls back to it when the Connect Key
-// field is left empty, so the desktop app connects without manual copy/paste.
+// docs/public-mcp-relay.md) that can store a self-hosted relay's --connect-key.
+// The Relay page falls back to it when the Connect Key field is left empty; the
+// hosted public relay (mcp.rtasales.com) needs no key at all.
 const relayConnectKeyFileName = "mcp-relay-connect-key"
 
 // maxMCPTunnelSessions caps how many relay sessions one desktop client can
@@ -42,9 +42,9 @@ func readSavedRelayConnectKey(dataRoot string) string {
 	return key
 }
 
-// sanitizeMCPTunnelName normalizes a session label shown in the relay's login
-// page session picker: control characters and runs of whitespace become one
-// space and the label is capped at 64 runes.
+// sanitizeMCPTunnelName normalizes a session label kept for diagnostics (the
+// login page never displays it): control characters and runs of whitespace
+// become one space and the label is capped at 64 runes.
 func sanitizeMCPTunnelName(raw string) string {
 	var b strings.Builder
 	lastSpace := false
@@ -114,8 +114,8 @@ func buildRelaySessions(list []MCPTunnelSession) []*mcpRelaySession {
 type mcpRelaySession struct {
 	ID     string
 	Secret string
-	// Name is the label shown in the relay's session picker; empty lets the
-	// connector fall back to the local host name.
+	// Name is a connector label kept for diagnostics; the login page never
+	// displays it. Empty lets the connector fall back to the local host name.
 	Name      string
 	gen       uint64
 	cancel    context.CancelFunc
@@ -332,7 +332,7 @@ func (s *State) startRelaySessionLocked(sess *mcpRelaySession, parent context.Co
 	id, secret, name := sess.ID, sess.Secret, strings.TrimSpace(sess.Name)
 	disconnectedMsg := s.tr("連線中斷，正在重試…", "Disconnected, retrying…")
 	disconnectPrefix := s.tr("連線中斷，正在重試：", "Disconnected, retrying: ")
-	rejectedMsg := s.tr("Relay 拒絕連線（403 Forbidden）：請確認 Connect Key 是否正確（或已放在資料夾的 mcp-relay-connect-key 檔案），也可按該 Session 的「重新產生」後再試。", "Relay rejected the connection (403 Forbidden): check the Connect Key (or the mcp-relay-connect-key file in the app data folder), or use Regenerate for this session and try again.")
+	rejectedMsg := s.tr("Relay 拒絕連線（403 Forbidden）：公開 Relay（mcp.rtasales.com）不需要 Connect Key；若是自架 Relay，請確認 --connect-key 與 Connect Key 欄位相符（或資料夾中的 mcp-relay-connect-key 檔案），也可按該 Session 的「重新產生」後再試。", "Relay rejected the connection (403 Forbidden): the public relay (mcp.rtasales.com) needs no Connect Key; for a self-hosted relay check that the Connect Key matches its --connect-key (or the mcp-relay-connect-key file in the app data folder), or use Regenerate for this session and try again.")
 	go func() {
 		runErr := mcptunnel.Run(ctx, mcptunnel.ClientConfig{
 			RelayURL:    relayURL,
@@ -404,7 +404,7 @@ func (s *State) failMCPRelay(message string) {
 func (s *State) StartMCPRelay(relayURL, connectKey string) {
 	relayClean, err := mcptunnel.NormalizeRelayURL(relayURL)
 	if err != nil {
-		s.failMCPRelay(s.tr("請輸入有效的 Relay URL（https://mcp.example.com）", "Enter a valid Relay URL (https://mcp.example.com)"))
+		s.failMCPRelay(s.tr("請輸入有效的 Relay URL（例如 https://mcp.rtasales.com）", "Enter a valid Relay URL (e.g. https://mcp.rtasales.com)"))
 		return
 	}
 	if s.mcpSrv == nil {

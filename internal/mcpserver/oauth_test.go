@@ -535,3 +535,22 @@ func TestNormalizeMCPPublicURL(t *testing.T) {
 		}
 	}
 }
+
+// TestConsentCSPAllowsCrossOriginRedirect guards against a "form-action 'self'"
+// CSP directive on the consent page: Chromium applies form-action to redirects
+// after a form submission, which silently blocks the 302 back to the client's
+// redirect_uri (a different origin) and makes Approve appear to do nothing.
+func TestConsentCSPAllowsCrossOriginRedirect(t *testing.T) {
+	rec := httptest.NewRecorder()
+	setConsentHeaders(rec)
+	csp := rec.Header().Get("Content-Security-Policy")
+	if csp == "" {
+		t.Fatal("consent response missing Content-Security-Policy")
+	}
+	if strings.Contains(strings.ToLower(csp), "form-action") {
+		t.Fatalf("consent CSP must not restrict form-action redirects: %q", csp)
+	}
+	if !strings.Contains(csp, "frame-ancestors 'none'") {
+		t.Fatalf("consent CSP lost frame-ancestors: %q", csp)
+	}
+}

@@ -1,6 +1,8 @@
 # Build and deploy rta-relay (public MCP tunnel relay) to the rtasales.com web host.
-# Keeps the existing /etc/rta-relay.env (connect key); create it once on the server
-# before the first run (see docs/public-mcp-relay.md).
+# Keeps the existing /etc/rta-relay.env; create it once on the server before the
+# first run (see docs/public-mcp-relay.md). The hosted public relay leaves
+# RTA_RELAY_CONNECT_KEY unset; private relays set it. Set RTA_RELAY_ADMIN_TOKEN
+# (24+ chars) in /etc/rta-relay.env to enable the /admin dashboard and API.
 # Usage (from repo root):
 #   $env:RTA_DEPLOY_HOST = 'root@your-server'; .\scripts\deploy-mcp-relay.ps1 [-SkipCaddy]
 # or: .\scripts\deploy-mcp-relay.ps1 -HostName 'root@your-server' [-SkipCaddy]
@@ -44,7 +46,7 @@ if (-not (Test-Path $binary)) {
     throw 'linux rta-relay binary was not built'
 }
 
-ssh $hostName "test -f /etc/rta-relay.env || { echo 'missing /etc/rta-relay.env on server (set RTA_RELAY_CONNECT_KEY etc. first)' >&2; exit 1; }"
+ssh $hostName "test -f /etc/rta-relay.env || { echo 'missing /etc/rta-relay.env on server (set RTA_RELAY_PUBLIC_HOST etc. first)' >&2; exit 1; }"
 scp -q $binary "${hostName}:/tmp/rta-relay-linux-amd64"
 scp -q (Join-Path $root 'deploy\rta-relay.service') "${hostName}:/tmp/rta-relay.service"
 

@@ -608,7 +608,11 @@ func setConsentHeaders(w http.ResponseWriter) {
 	w.Header().Set("Pragma", "no-cache")
 	w.Header().Set("X-Frame-Options", "DENY")
 	w.Header().Set("Referrer-Policy", "no-referrer")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+	// No form-action directive: Chromium applies form-action to redirects that
+	// follow a form submission, so "form-action 'self'" blocks the 302 back to
+	// the client's redirect_uri (a different origin) and the Approve button
+	// appears to do nothing.
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'")
 }
 
 func (p *oauthProvider) renderConsent(w http.ResponseWriter, status int, data map[string]any) {

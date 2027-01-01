@@ -41,10 +41,6 @@ type relayOAuth struct {
 	mu        sync.Mutex
 	now       func() time.Time
 	stateFile string
-	// deviceKey signs the "remember this browser" cookie. It is generated on
-	// first start and persisted in the state file so remembered browsers stay
-	// trusted across relay restarts.
-	deviceKey []byte
 	clients   map[string]*relayClient
 	consents  map[string]*relayConsent
 	codes     map[string]*relayCode
@@ -107,15 +103,6 @@ func newRelayOAuth(stateFile string) *relayOAuth {
 		refresh:   make(map[string]*relayGrant),
 	}
 	o.loadStateLocked()
-	if len(o.deviceKey) == 0 {
-		key := make([]byte, 32)
-		if _, err := rand.Read(key); err == nil {
-			o.deviceKey = key
-		}
-		// Persist the freshly generated device key right away so remembered
-		// browsers survive a restart even before any other OAuth change.
-		o.saveStateLocked()
-	}
 	o.reapLocked(o.now())
 	return o
 }
@@ -298,6 +285,17 @@ func relayPKCEChallenge(verifier string) string {
 }
 
 func (r *Relay) handleRegister(w http.ResponseWriter, req *http.Request) {
+	ip := ClientIP(req, r.cfg.TrustedProxies)
+	if r.admin.isBanned(ip) {
+		r.adminCount("blocked_requests")
+		writeRelayOAuthError(w, http.StatusForbidden, "access_denied", "this address is blocked")
+		return
+	}
+	if !r.allowOAuth(ip) {
+		w.Header().Set("Retry-After", "30")
+		writeRelayOAuthError(w, http.StatusTooManyRequests, "rate_limited", "too many OAuth requests")
+		return
+	}
 	contentType := strings.ToLower(strings.TrimSpace(strings.Split(req.Header.Get("Content-Type"), ";")[0]))
 	if contentType != "application/json" {
 		writeRelayOAuthError(w, http.StatusBadRequest, "invalid_client_metadata", "JSON registration metadata required")
@@ -397,6 +395,8 @@ func (r *Relay) handleRegister(w http.ResponseWriter, req *http.Request) {
 	o.saveStateLocked()
 	o.mu.Unlock()
 	r.cfg.Logger.Printf("mcptunnel: dynamic client %s registered (%q)", client.ID, client.Name)
+	r.adminCount("clients_registered")
+	r.adminEvent(relayEvent{Type: "client_registered", IP: ip, ClientID: client.ID, ClientName: client.Name})
 
 	response := map[string]any{
 		"client_id":                  client.ID,
@@ -417,98 +417,40 @@ func (r *Relay) handleRegister(w http.ResponseWriter, req *http.Request) {
 	writeRelayOAuthJSON(w, http.StatusCreated, response)
 }
 
-// relaySessionOption is one connected session shown on the login page.
-type relaySessionOption struct {
-	ID       string
-	Name     string
-	Label    string
-	Selected bool
-	// Trusted means this browser already approved this session's pairing code
-	// and chose to be remembered, so re-approving it needs no code.
-	Trusted bool
+// onlineSessionCount reports how many sessions are currently connected across
+// the relay. The login page shows only this count, never session names or ids.
+func (r *Relay) onlineSessionCount() int {
+	return r.Stats().Connected
 }
 
-func (r *Relay) onlineSessionOptions(selectedID string, trusted map[string]deviceTrust) []relaySessionOption {
-	r.mu.Lock()
-	tunnels := make([]*tunnel, 0, len(r.tunnels))
-	for _, t := range r.tunnels {
-		tunnels = append(tunnels, t)
-	}
-	r.mu.Unlock()
-	options := make([]relaySessionOption, 0, len(tunnels))
-	for _, t := range tunnels {
-		t.mu.Lock()
-		connected := t.active != nil
-		name := t.name
-		codeHash := t.codeHash
-		t.mu.Unlock()
-		if !connected {
-			continue
-		}
-		if name == "" {
-			name = "RTA MCP session"
-		}
-		isTrusted := false
-		if trust, ok := trusted[t.id]; ok {
-			isTrusted = subtle.ConstantTimeCompare([]byte(trust.Code), []byte(sessionCodeFingerprint(codeHash))) == 1
-		}
-		options = append(options, relaySessionOption{
-			ID:       t.id,
-			Name:     name,
-			Label:    fmt.Sprintf("%s (%s)", name, t.id),
-			Selected: t.id == selectedID,
-			Trusted:  isTrusted,
-		})
-	}
-	sort.Slice(options, func(i, j int) bool { return options[i].ID < options[j].ID })
-	return options
-}
-
-// sessionCodeFingerprintOf returns the pairing-code fingerprint of a
-// connected session, or "" when it is unknown or offline.
-func (r *Relay) sessionCodeFingerprintOf(sessionID string) string {
-	r.mu.Lock()
-	t := r.tunnels[sessionID]
-	r.mu.Unlock()
-	if t == nil {
+// sessionIDByCode returns the id of the connected session whose pairing code
+// matches normalizedCode, or "" when no online session matches. It checks
+// every connected tunnel so the lookup time does not reveal which session
+// matched.
+func (r *Relay) sessionIDByCode(normalizedCode string) string {
+	if normalizedCode == "" {
 		return ""
-	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.active == nil {
-		return ""
-	}
-	return sessionCodeFingerprint(t.codeHash)
-}
-
-const (
-	sessionCodeOK = iota
-	sessionMissing
-	sessionBadCode
-)
-
-// checkSessionCode reports whether sessionID is a connected tunnel whose
-// pairing code matches normalizedCode.
-func (r *Relay) checkSessionCode(sessionID, normalizedCode string) int {
-	if sessionID == "" || normalizedCode == "" {
-		return sessionMissing
-	}
-	r.mu.Lock()
-	t := r.tunnels[sessionID]
-	r.mu.Unlock()
-	if t == nil {
-		return sessionMissing
-	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.active == nil {
-		return sessionMissing
 	}
 	sum := sessionCodeHash(normalizedCode)
-	if subtle.ConstantTimeCompare(sum[:], t.codeHash[:]) != 1 {
-		return sessionBadCode
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	ids := make([]string, 0, len(r.tunnels))
+	for id := range r.tunnels {
+		ids = append(ids, id)
 	}
-	return sessionCodeOK
+	sort.Strings(ids)
+	matched := ""
+	for _, id := range ids {
+		t := r.tunnels[id]
+		t.mu.Lock()
+		active := t.active != nil
+		equal := subtle.ConstantTimeCompare(sum[:], t.codeHash[:]) == 1
+		t.mu.Unlock()
+		if active && equal && matched == "" {
+			matched = id
+		}
+	}
+	return matched
 }
 
 var relayConsentPage = template.Must(template.New("relay-consent").Parse(`<!doctype html>
@@ -516,8 +458,8 @@ var relayConsentPage = template.Must(template.New("relay-consent").Parse(`<!doct
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-{{if not .Sessions}}<meta http-equiv="refresh" content="5">{{end}}
-<title>RTA MCP Relay — 選擇連線 Session / Authorize</title>
+{{if not .Online}}<meta http-equiv="refresh" content="5">{{end}}
+<title>RTA MCP Relay — 輸入配對碼 / Authorize</title>
 <style>
 body{font-family:system-ui,-apple-system,"Segoe UI","Microsoft JhengHei",sans-serif;background:#f4f6f8;color:#16232a;margin:0;padding:32px 16px}
 .card{max-width:560px;margin:0 auto;background:#fff;border-radius:14px;box-shadow:0 2px 16px rgba(0,0,0,.08);padding:28px}
@@ -528,17 +470,10 @@ dt{color:#55666f}
 dd{margin:0;word-break:break-all}
 .warn{background:#fff7e6;border:1px solid #f0d49a;color:#7a5200;border-radius:10px;padding:12px;font-size:13px;margin:0 0 18px}
 .error{background:#fdecec;border:1px solid #f1b5b5;color:#8a1f1f;border-radius:10px;padding:12px;font-size:13px;margin:0 0 18px}
-fieldset{border:1px solid #d6dee3;border-radius:10px;padding:10px 12px;margin:0 0 16px}
-legend{font-size:13px;font-weight:600;padding:0 4px}
-.session{display:flex;gap:8px;align-items:flex-start;padding:8px 4px;font-size:14px;border-bottom:1px solid #eef2f4}
-.session:last-child{border-bottom:0}
-.session small{display:block;color:#55666f}
-.session .remembered{color:#087f78;font-weight:600}
-.empty{color:#55666f;font-size:13px;padding:6px 4px}
+.status{background:#eef7f6;border:1px solid #b9dfdb;color:#0a5f5a;border-radius:10px;padding:12px;font-size:13px;margin:0 0 16px}
+.empty{background:#fff7e6;border:1px solid #f0d49a;color:#7a5200;border-radius:10px;padding:12px;font-size:13px;margin:0 0 16px}
 label.code{display:block;font-size:13px;font-weight:600;margin:0 0 6px}
-input[type=text]{width:100%;box-sizing:border-box;padding:10px 12px;border:1px solid #c9d3d9;border-radius:8px;font-size:16px;letter-spacing:.12em;text-transform:uppercase;margin:0 0 14px}
-label.remember{display:flex;gap:8px;align-items:center;font-size:13px;color:#33454e;margin:0 0 16px}
-label.remember input{margin:0}
+input[type=text]{width:100%;box-sizing:border-box;padding:10px 12px;border:1px solid #c9d3d9;border-radius:8px;font-size:16px;letter-spacing:.12em;text-transform:uppercase;margin:0 0 16px}
 .actions{display:flex;gap:10px;justify-content:flex-end}
 button{min-height:38px;padding:0 18px;border-radius:8px;font-size:14px;font-weight:600;cursor:pointer;border:1px solid #c9d3d9;background:#fff;color:#16232a}
 button.primary{background:#087f78;border-color:#087f78;color:#fff}
@@ -546,7 +481,7 @@ button.primary{background:#087f78;border-color:#087f78;color:#fff}
 </head>
 <body>
 <main class="card">
-<h1>選擇要授權的本機 Session / Choose a session</h1>
+<h1>輸入配對碼以授權連線 / Enter pairing code to authorize</h1>
 <p class="sub">RTA 銷售分析 MCP (Model Context Protocol) · mcp.rtasales.com</p>
 {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
 <dl>
@@ -555,25 +490,16 @@ button.primary{background:#087f78;border-color:#087f78;color:#fff}
 <dt>資源 / Resource</dt><dd>{{.Resource}}</dd>
 {{if .Scope}}<dt>Scope</dt><dd>{{.Scope}}</dd>{{end}}
 </dl>
-<form method="post" action="/authorize">
-<input type="hidden" name="request_id" value="{{.RequestID}}">
-<input type="hidden" name="return_to" value="{{.ReturnTo}}">
-<fieldset>
-<legend>本機 Session / Local sessions online now</legend>
-{{if .Sessions}}
-{{range .Sessions}}
-<label class="session">
-<input type="radio" name="session_id" value="{{.ID}}" {{if .Selected}}checked{{end}} required>
-<span>{{.Name}}<small>{{.ID}}{{if .Trusted}} · <span class="remembered">已記住此瀏覽器，免再輸入配對碼 / remembered — no code needed</span>{{end}}</small></span>
-</label>
-{{end}}
+{{if .Online}}
+<p class="status">目前有 {{.Online}} 個本機 Session 上線中。請輸入要連線的那台電腦上顯示的配對碼。</p>
 {{else}}
 <div class="empty">目前沒有已連線的 session。請先在本機啟動 MCP Relay（rta-tunnel 或桌面 App 的 Relay 頁面），此頁會自動重新整理。<br>No session is connected yet. Start the connector on your machine (rta-tunnel or the desktop app's Relay page); this page refreshes automatically.</div>
 {{end}}
-</fieldset>
-<label class="code" for="access_code">Session 配對碼（已記住的 session 免填）/ Session pairing code</label>
-<input id="access_code" name="access_code" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX" value="{{.AccessCode}}">
-<label class="remember"><input type="checkbox" name="remember" value="1" checked> 記住此瀏覽器 90 天（下次免輸入配對碼） / Remember this browser</label>
+<form method="post" action="/authorize">
+<input type="hidden" name="request_id" value="{{.RequestID}}">
+<input type="hidden" name="return_to" value="{{.ReturnTo}}">
+<label class="code" for="access_code">Session 配對碼 / Session pairing code</label>
+<input id="access_code" name="access_code" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX" value="" required autofocus>
 <p class="warn">配對碼顯示在你要連線的電腦上（rta-tunnel 日誌或桌面 App 的 MCP Relay 頁面）。只能授權你本人持有配對碼的 session。若這不是你剛啟動的連線，請按「拒絕」。</p>
 <div class="actions">
 <button type="submit" name="decision" value="deny" formnovalidate>拒絕 / Deny</button>
@@ -592,9 +518,8 @@ type relayConsentData struct {
 	Scope       string
 	RequestID   string
 	ReturnTo    string
-	Sessions    []relaySessionOption
+	Online      int
 	Error       string
-	AccessCode  string
 }
 
 func setRelayConsentHeaders(w http.ResponseWriter) {
@@ -603,10 +528,15 @@ func setRelayConsentHeaders(w http.ResponseWriter) {
 	w.Header().Set("Pragma", "no-cache")
 	w.Header().Set("X-Frame-Options", "DENY")
 	w.Header().Set("Referrer-Policy", "no-referrer")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+	// No form-action directive: Chromium applies form-action to redirects that
+	// follow a form submission, so "form-action 'self'" blocks the 302 back to
+	// the client's redirect_uri (any other origin) and the Approve button
+	// appears to do nothing. The page ships no scripts and its form action is
+	// hardcoded same-origin, so the directive adds no protection here.
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'")
 }
 
-func (r *Relay) renderRelayConsent(w http.ResponseWriter, status int, client *relayClient, consent *relayConsent, resource, errorMessage, selectedID string, trusted map[string]deviceTrust) {
+func (r *Relay) renderRelayConsent(w http.ResponseWriter, status int, client *relayClient, consent *relayConsent, resource, errorMessage string) {
 	data := relayConsentData{
 		ClientName:  client.Name,
 		ClientID:    client.ID,
@@ -615,9 +545,8 @@ func (r *Relay) renderRelayConsent(w http.ResponseWriter, status int, client *re
 		Scope:       consent.Scope,
 		RequestID:   consent.ID,
 		ReturnTo:    consent.ReturnTo,
-		Sessions:    r.onlineSessionOptions(selectedID, trusted),
+		Online:      r.onlineSessionCount(),
 		Error:       errorMessage,
-		AccessCode:  "",
 	}
 	setRelayConsentHeaders(w)
 	w.WriteHeader(status)
@@ -675,10 +604,9 @@ code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:13px;b
 <p class="lead">這是 RTA 銷售分析 MCP 的公開中繼站。所有 AI 用戶端（Microsoft Copilot Studio、ChatGPT、Claude、VS Code 等）都使用同一個 MCP URL；連線時再於登入頁選擇要連到哪一台電腦上的 rta-mcp，不需要為每台電腦設定不同網址。</p>
 <ol>
 <li>在 AI 用戶端新增遠端 MCP 伺服器，URL 填 <code>{{.Endpoint}}</code>，需要驗證時選擇 OAuth／依畫面登入。</li>
-<li>瀏覽器會開啟此站台的登入頁：選擇你要連線的本機 session（電腦名稱），輸入桌面 App 的 MCP Relay 頁或 rta-tunnel 啟動時顯示的配對碼 <code>XXXX-XXXX</code>，再按「核准」。</li>
-<li>勾選「記住此瀏覽器」後，同一台電腦下次重新登入只要選取已記住的 session 直接按「核准」，不必再輸入配對碼。</li>
+<li>瀏覽器會開啟此站台的登入頁：輸入你要連線的電腦上顯示的配對碼 <code>XXXX-XXXX</code>（桌面 App 的 MCP Relay 頁或 rta-tunnel 啟動時顯示），再按「核准」。配對碼會自動對應到該台電腦的 session；登入頁不會列出其他 session。</li>
 </ol>
-<p class="status">目前有 {{.Online}} 個本機 session 上線中（名稱與配對在登入頁顯示）。</p>
+<p class="status">目前有 {{.Online}} 個本機 session 上線中。</p>
 <p class="foot">MCP endpoint：<code>{{.Endpoint}}</code><br>OAuth metadata：<code>{{.Origin}}/.well-known/oauth-protected-resource/mcp</code></p>
 </main>
 </body>
@@ -828,6 +756,22 @@ func (r *Relay) createConsentForAuthorize(w http.ResponseWriter, req *http.Reque
 }
 
 func (r *Relay) handleAuthorizeGet(w http.ResponseWriter, req *http.Request) {
+	ip := ClientIP(req, r.cfg.TrustedProxies)
+	if r.admin.isBanned(ip) {
+		r.adminCount("blocked_requests")
+		renderRelayNotice(w, http.StatusForbidden,
+			"存取受限 / Access blocked",
+			"此 IP 已被 Relay 管理員封鎖。\nThis address has been blocked by the relay administrator.")
+		return
+	}
+	if !r.allowOAuth(ip) {
+		w.Header().Set("Retry-After", "30")
+		renderRelayNotice(w, http.StatusTooManyRequests,
+			"請求過於頻繁 / Too many requests",
+			"請稍候一分鐘後再試，或回到 AI 服務重新連線。\nToo many authorization requests. Wait a minute and try again from your AI client.")
+		return
+	}
+	r.adminCount("authorize_get")
 	query := req.URL.Query()
 	returnTo := req.URL.RequestURI()
 	if len(returnTo) > relayMaxRequestBytes {
@@ -837,32 +781,25 @@ func (r *Relay) handleAuthorizeGet(w http.ResponseWriter, req *http.Request) {
 	if !ok {
 		return
 	}
-	resource := consent.Resource
-
-	trusted := r.trustedSessions(req)
-	selected := ""
-	sessions := r.onlineSessionOptions("", trusted)
-	if len(sessions) == 1 {
-		selected = sessions[0].ID
-	} else {
-		// With several sessions online, preselect the one this browser has
-		// already paired with when there is exactly one such session.
-		trustedID := ""
-		trustedCount := 0
-		for _, session := range sessions {
-			if session.Trusted {
-				trustedID = session.ID
-				trustedCount++
-			}
-		}
-		if trustedCount == 1 {
-			selected = trustedID
-		}
-	}
-	r.renderRelayConsent(w, http.StatusOK, client, consent, resource, "", selected, trusted)
+	r.renderRelayConsent(w, http.StatusOK, client, consent, consent.Resource, "")
 }
 
 func (r *Relay) handleAuthorizePost(w http.ResponseWriter, req *http.Request) {
+	ip := ClientIP(req, r.cfg.TrustedProxies)
+	if r.admin.isBanned(ip) {
+		r.adminCount("blocked_requests")
+		renderRelayNotice(w, http.StatusForbidden,
+			"存取受限 / Access blocked",
+			"此 IP 已被 Relay 管理員封鎖。\nThis address has been blocked by the relay administrator.")
+		return
+	}
+	if !r.allowOAuth(ip) {
+		w.Header().Set("Retry-After", "30")
+		renderRelayNotice(w, http.StatusTooManyRequests,
+			"請求過於頻繁 / Too many requests",
+			"請稍候一分鐘後再試，或回到 AI 服務重新連線。\nToo many authorization requests. Wait a minute and try again from your AI client.")
+		return
+	}
 	req.Body = http.MaxBytesReader(w, req.Body, relayMaxRequestBytes)
 	if err := req.ParseForm(); err != nil {
 		http.Error(w, "invalid form submission", http.StatusBadRequest)
@@ -870,7 +807,6 @@ func (r *Relay) handleAuthorizePost(w http.ResponseWriter, req *http.Request) {
 	}
 	requestID := req.PostForm.Get("request_id")
 	decision := req.PostForm.Get("decision")
-	trusted := r.trustedSessions(req)
 	o := r.oauth
 
 	o.mu.Lock()
@@ -952,9 +888,8 @@ func (r *Relay) handleAuthorizePost(w http.ResponseWriter, req *http.Request) {
 	if rotated {
 		snap := *consent
 		o.mu.Unlock()
-		selected := strings.TrimSpace(req.PostForm.Get("session_id"))
 		r.renderRelayConsent(w, http.StatusBadRequest, client, &snap, snap.Resource,
-			"授權請求已過期，已重新整理此頁面。請重新確認 session（已記住的 session 免輸入配對碼）後再按核准。The authorization request expired; the form was refreshed. Confirm the session (no pairing code is needed for remembered sessions) and approve again.", selected, trusted)
+			"授權請求已過期，已重新整理此頁面。請輸入配對碼後再按核准。The authorization request expired; the form was refreshed. Enter the pairing code and approve again.")
 		return
 	}
 	if decision == "deny" {
@@ -962,6 +897,8 @@ func (r *Relay) handleAuthorizePost(w http.ResponseWriter, req *http.Request) {
 		delete(o.consents, requestID)
 		o.saveStateLocked()
 		o.mu.Unlock()
+		r.adminCount("authorize_denied")
+		r.adminEvent(relayEvent{Type: "pairing_denied", IP: ip, ClientID: client.ID, ClientName: client.Name})
 		relayRedirectAuthorize(w, req, redirectURI, state, "", "access_denied")
 		return
 	}
@@ -973,63 +910,14 @@ func (r *Relay) handleAuthorizePost(w http.ResponseWriter, req *http.Request) {
 	consentSnapshot := *consent
 	o.mu.Unlock()
 
-	sessionID := strings.TrimSpace(req.PostForm.Get("session_id"))
-	accessCode := NormalizeSessionCode(req.PostForm.Get("access_code"))
-	remember := req.PostForm.Get("remember") != ""
-	result := sessionMissing
-	trustedSession := sessionID != "" && r.sessionTrusted(sessionID, trusted)
-	if sessionID != "" && accessCode == "" && trustedSession {
-		// This browser already entered the pairing code for this session and
-		// chose to be remembered; re-approving it needs no code.
-		result = sessionCodeOK
-	} else if sessionID != "" && accessCode == "" {
-		// Distinguish an empty pairing-code field from an offline session so
-		// users are told exactly what to fill in.
-		r.renderRelayConsent(w, http.StatusBadRequest, client, &consentSnapshot, consentSnapshot.Resource, "請輸入此 session 的配對碼（桌面 App 的 MCP Relay 頁或 rta-tunnel 啟動時會顯示，格式 XXXX-XXXX）。Enter this session's pairing code (shown on the desktop app's MCP Relay page or by rta-tunnel at startup, format XXXX-XXXX).", sessionID, trusted)
+	rawCode := strings.TrimSpace(req.PostForm.Get("access_code"))
+	if rawCode == "" {
+		r.renderRelayConsent(w, http.StatusBadRequest, client, &consentSnapshot, consentSnapshot.Resource,
+			"請輸入配對碼（桌面 App 的 MCP Relay 頁或 rta-tunnel 啟動時會顯示，格式 XXXX-XXXX）。Enter the pairing code (shown on the desktop app's MCP Relay page or by rta-tunnel at startup, format XXXX-XXXX).")
 		return
-	} else if sessionID != "" {
-		result = r.checkSessionCode(sessionID, accessCode)
 	}
-
-	switch result {
-	case sessionCodeOK:
-		o.mu.Lock()
-		current := o.consents[requestID]
-		if current == nil {
-			o.mu.Unlock()
-			renderRelayNotice(w, http.StatusBadRequest,
-				"授權請求已失效 / Authorization request expired",
-				"此授權頁面已失效（可能已完成或已過期）。\n請關閉此頁面，回到 AI 服務重新按連線／授權，再開啟新的授權頁面。\nThis authorization page is no longer valid. Close this tab and start the connection again from your AI client.")
-			return
-		}
-		code, err := relayRandomSecret(32)
-		if err != nil {
-			delete(o.consents, requestID)
-			o.mu.Unlock()
-			relayRedirectAuthorize(w, req, current.RedirectURI, current.State, "", "server_error")
-			return
-		}
-		now := o.now()
-		evictRelayUntil(o.codes, relayMaxCodes, func(c *relayCode) time.Time { return c.Expires })
-		o.codes[code] = &relayCode{
-			ClientID:      current.ClientID,
-			RedirectURI:   current.RedirectURI,
-			CodeChallenge: current.CodeChallenge,
-			Scope:         current.Scope,
-			Resource:      current.Resource,
-			TunnelID:      sessionID,
-			Expires:       now.Add(relayCodeTTL),
-		}
-		redirectURI, state, clientID := current.RedirectURI, current.State, current.ClientID
-		delete(o.consents, requestID)
-		o.saveStateLocked()
-		o.mu.Unlock()
-		r.cfg.Logger.Printf("mcptunnel: session %s authorized for client %s", sessionID, clientID)
-		if fingerprint := r.sessionCodeFingerprintOf(sessionID); fingerprint != "" {
-			r.writeDeviceCookie(w, req, sessionID, fingerprint, remember)
-		}
-		relayRedirectAuthorize(w, req, redirectURI, state, code, "")
-	case sessionBadCode:
+	sessionID := r.sessionIDByCode(NormalizeSessionCode(rawCode))
+	if sessionID == "" {
 		o.mu.Lock()
 		current := o.consents[requestID]
 		if current == nil {
@@ -1046,20 +934,53 @@ func (r *Relay) handleAuthorizePost(w http.ResponseWriter, req *http.Request) {
 		}
 		o.saveStateLocked()
 		o.mu.Unlock()
-		r.cfg.Logger.Printf("mcptunnel: pairing code rejected for session %s (attempt %d/%d)", sessionID, attempts, relayMaxCodeAttempts)
+		r.cfg.Logger.Printf("mcptunnel: pairing code rejected (attempt %d/%d)", attempts, relayMaxCodeAttempts)
+		r.adminCount("authorize_code_rejected")
+		r.adminEvent(relayEvent{Type: "pairing_code_rejected", IP: ip, ClientID: client.ID, ClientName: client.Name, Message: fmt.Sprintf("attempt %d/%d", attempts, relayMaxCodeAttempts)})
 		if attempts >= relayMaxCodeAttempts {
 			http.Error(w, "too many incorrect session codes; close this page and start the connection again", http.StatusTooManyRequests)
 			return
 		}
-		r.renderRelayConsent(w, http.StatusBadRequest, client, &consentSnapshot, consentSnapshot.Resource, "配對碼不正確，請確認所選 session 與電腦上顯示的配對碼。Incorrect session pairing code.", sessionID, trusted)
-	default:
-		message := "請選擇已連線的 session，並輸入該 session 的配對碼（已記住的 session 免填）。Select a connected session and enter its pairing code (not needed for remembered sessions)."
-		if sessionID != "" {
-			message = "找不到此 session，或該 session 目前已離線。Session not found or offline."
-		}
-		r.cfg.Logger.Printf("mcptunnel: authorize rejected for session %q (missing or offline)", sessionID)
-		r.renderRelayConsent(w, http.StatusBadRequest, client, &consentSnapshot, consentSnapshot.Resource, message, sessionID, trusted)
+		r.renderRelayConsent(w, http.StatusBadRequest, client, &consentSnapshot, consentSnapshot.Resource,
+			"配對碼不正確，或對應的 Session 目前不在線。請確認配對碼與電腦上顯示的是否一致。Incorrect pairing code, or that session is offline. Check the code shown on the computer and that its relay is connected.")
+		return
 	}
+
+	o.mu.Lock()
+	current := o.consents[requestID]
+	if current == nil {
+		o.mu.Unlock()
+		renderRelayNotice(w, http.StatusBadRequest,
+			"授權請求已失效 / Authorization request expired",
+			"此授權頁面已失效（可能已完成或已過期）。\n請關閉此頁面，回到 AI 服務重新按連線／授權，再開啟新的授權頁面。\nThis authorization page is no longer valid. Close this tab and start the connection again from your AI client.")
+		return
+	}
+	code, err := relayRandomSecret(32)
+	if err != nil {
+		delete(o.consents, requestID)
+		o.mu.Unlock()
+		relayRedirectAuthorize(w, req, current.RedirectURI, current.State, "", "server_error")
+		return
+	}
+	issuedAt := o.now()
+	evictRelayUntil(o.codes, relayMaxCodes, func(c *relayCode) time.Time { return c.Expires })
+	o.codes[code] = &relayCode{
+		ClientID:      current.ClientID,
+		RedirectURI:   current.RedirectURI,
+		CodeChallenge: current.CodeChallenge,
+		Scope:         current.Scope,
+		Resource:      current.Resource,
+		TunnelID:      sessionID,
+		Expires:       issuedAt.Add(relayCodeTTL),
+	}
+	redirectURI, state, clientID := current.RedirectURI, current.State, current.ClientID
+	delete(o.consents, requestID)
+	o.saveStateLocked()
+	o.mu.Unlock()
+	r.cfg.Logger.Printf("mcptunnel: session %s authorized for client %s", sessionID, clientID)
+	r.adminCount("authorize_approved")
+	r.adminEvent(relayEvent{Type: "pairing_approved", IP: ip, TunnelID: sessionID, ClientID: client.ID, ClientName: client.Name})
+	relayRedirectAuthorize(w, req, redirectURI, state, code, "")
 }
 
 func relayClientAuthOK(client *relayClient, secret string, usedBasic bool) bool {
@@ -1112,6 +1033,17 @@ func writeRelayTokenResponse(w http.ResponseWriter, accessToken, refreshToken, s
 }
 
 func (r *Relay) handleToken(w http.ResponseWriter, req *http.Request) {
+	ip := ClientIP(req, r.cfg.TrustedProxies)
+	if r.admin.isBanned(ip) {
+		r.adminCount("blocked_requests")
+		writeRelayOAuthError(w, http.StatusForbidden, "access_denied", "this address is blocked")
+		return
+	}
+	if !r.allowOAuth(ip) {
+		w.Header().Set("Retry-After", "30")
+		writeRelayOAuthError(w, http.StatusTooManyRequests, "rate_limited", "too many OAuth requests")
+		return
+	}
 	req.Body = http.MaxBytesReader(w, req.Body, relayMaxRequestBytes)
 	if err := req.ParseForm(); err != nil {
 		writeRelayOAuthError(w, http.StatusBadRequest, "invalid_request", "cannot parse form body")
@@ -1183,6 +1115,8 @@ func (r *Relay) handleToken(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 		r.cfg.Logger.Printf("mcptunnel: access token issued for client %s tunnel %s", client.ID, tunnelID)
+		r.adminCount("token_issued")
+		r.adminEvent(relayEvent{Type: "token_issued", IP: ip, TunnelID: tunnelID, ClientID: client.ID, ClientName: client.Name})
 		writeRelayTokenResponse(w, accessToken, refreshToken, entry.Scope, expiresIn)
 	case "refresh_token":
 		refreshValue := form.Get("refresh_token")
@@ -1215,6 +1149,8 @@ func (r *Relay) handleToken(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 		r.cfg.Logger.Printf("mcptunnel: access token refreshed for client %s tunnel %s", client.ID, tunnelID)
+		r.adminCount("token_refreshed")
+		r.adminEvent(relayEvent{Type: "token_refreshed", IP: ip, TunnelID: tunnelID, ClientID: client.ID, ClientName: client.Name})
 		writeRelayTokenResponse(w, accessToken, refreshToken, grant.Scope, expiresIn)
 	default:
 		r.cfg.Logger.Printf("mcptunnel: token rejected: unsupported_grant_type %q for client %s", form.Get("grant_type"), client.ID)
@@ -1243,6 +1179,7 @@ func (r *Relay) handleRelayMCP(w http.ResponseWriter, req *http.Request) {
 	// The relay's token is consumed here; the connector adds the local MCP
 	// credential. The session marker tells the connector this is a
 	// relay-authenticated request.
+	r.adminCount("mcp_requests")
 	cloned := req.Clone(req.Context())
 	cloned.Header.Del("Authorization")
 	cloned.Header.Del("X-Rta-Relay-Session")
