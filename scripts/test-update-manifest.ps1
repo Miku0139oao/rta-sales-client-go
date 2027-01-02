@@ -85,22 +85,14 @@ try {
         if ($script:Mode -eq 'tamper' -and $Path.EndsWith('portable.exe')) { $text='evil' }
         [IO.File]::WriteAllText($Path,$text,[Text.UTF8Encoding]::new($false))
     }
-    function Get-FileHash {
-        param($LiteralPath,$Algorithm)
-        if ($LiteralPath.EndsWith('publisher-reference.exe')) {
-            $hash=if ($script:Mode -eq 'reference') { 'bad' } else { 'db7a3dc5971b7de58a687a9057ca95f53389770fb664b343b9b379abd9399de7' }
-            return @{Hash=$hash}
-        }
-        return Microsoft.PowerShell.Utility\Get-FileHash -LiteralPath $LiteralPath -Algorithm SHA256
-    }
     function Get-ValidatedPublisher {
         param($Path)
         if ($script:Mode -eq 'signature') { throw 'Synthetic invalid signature' }
         if ($script:Mode -eq 'publisher' -and $Path.EndsWith('portable.exe')) { return 'different subject' }
-        return 'synthetic verified subject'
+        return $script:PublisherSubject
     }
     function Assert-PortablePE { param($Path,$Version) if ($script:Mode -eq 'pe') { throw 'Synthetic PE mismatch' } }
-    foreach ($mode in @('changed','tamper','reference','signature','publisher','pe')) {
+    foreach ($mode in @('changed','tamper','signature','publisher','pe')) {
         $script:Mode=$mode; $script:Lookups=0
         Reject { New-UpdateManifest $out }
         if ([IO.File]::ReadAllText($sentinel) -cne 'previous deployment') { throw "Failure $mode replaced existing manifest" }

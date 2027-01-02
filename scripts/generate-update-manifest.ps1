@@ -8,6 +8,8 @@ $ErrorActionPreference = 'Stop'
 $script:UpdateRepo = 'Miku0139oao/rta-sales-client-go'
 $script:PortableName = 'RTA-Excel-Filler-portable.exe'
 $script:SumsName = 'SHA256SUMS.txt'
+# Full certificate subject of every release since v0.4.16. Installed apps reject any other publisher.
+$script:PublisherSubject = 'CN=Konjacraft LLC, O=Konjacraft LLC, L=Sheridan, S=Wyoming, C=US, PostalCode=82801'
 
 function Assert-ReleaseMetadata {
     param([System.Collections.IDictionary]$Release)
@@ -142,11 +144,7 @@ function New-UpdateManifest {
         }
         $exe = Join-Path $temp $script:PortableName
         Assert-Checksums ([IO.File]::ReadAllText((Join-Path $temp $script:SumsName))) $latest.assets[0].digest.Substring(7)
-        $reference = Join-Path $temp 'publisher-reference.exe'
-        Get-VerifiedDownload "https://github.com/$script:UpdateRepo/releases/download/v0.4.8/$script:PortableName" $reference 256MB
-        if ((Get-FileHash -LiteralPath $reference -Algorithm SHA256).Hash.ToLowerInvariant() -cne 'db7a3dc5971b7de58a687a9057ca95f53389770fb664b343b9b379abd9399de7') { throw 'Pinned publisher reference hash mismatch' }
-        $publisher = Get-ValidatedPublisher $reference
-        if ((Get-ValidatedPublisher $exe) -cne $publisher) { throw 'Portable publisher differs from verified pinned reference' }
+        if ((Get-ValidatedPublisher $exe) -cne $script:PublisherSubject) { throw 'Portable publisher differs from the pinned subject' }
         Assert-PortablePE $exe $latest.tag_name.Substring(1)
         $rechecked = Get-LatestStable | ConvertTo-Json -Depth 10 -Compress
         if ($rechecked -cne $identity) { throw 'Latest release or asset identities changed during verification; rerun' }

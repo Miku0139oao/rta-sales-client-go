@@ -45,7 +45,15 @@ New builds read version and changelog metadata from a fixed [GitHub Pages manife
 
 ## Release highlights
 
-### v0.4.15 (current stable)
+### v0.4.16 (current stable)
+
+The desktop app has a new native interface: the query flow, product details, item-code groups and dark mode are redesigned, large reports switch and filter faster, and AI assistants can query your sales.
+
+**Upgrading from 0.4.15 or earlier needs one manual download.** Releases are now signed by Konjacraft LLC, and older versions refuse updates from a different publisher. Close the app and replace the old file with the new one; accounts and item-code groups are kept.
+
+[v0.4.16 release notes (Traditional Chinese)](docs/releases/v0.4.16.zh-TW.md) · [Update safety and deployment](docs/portable-updates.md).
+
+### v0.4.15
 
 The web edition runs query scheduling, embedded OCR, report calculations and Excel filling in a Web Worker using Go WebAssembly. PDF generation (with CJK support) also runs locally in the browser. The server relays only allowlisted RTA requests and keeps short-lived login cookies in memory; workbooks and reports are not uploaded for server storage. Completed reports use IndexedDB. Legacy localStorage reports migrate only after a successful commit, and failed saves keep the previous completed report.
 

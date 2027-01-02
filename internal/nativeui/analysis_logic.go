@@ -539,6 +539,15 @@ type storeCompRow struct {
 	Basket     *float64
 }
 
+func storeRowsHaveTransactions(rows []storeCompRow) bool {
+	for i := range rows {
+		if rows[i].TxCount != nil {
+			return true
+		}
+	}
+	return false
+}
+
 func buildStoreComparisonRows(
 	res *desktop.SalesAnalysisResult,
 	sums func(key string) *rowSums,
@@ -641,6 +650,29 @@ func buildStoreComparisonRows(
 				r.ReturnAmt = st.Totals.ReturnAmount
 				r.NetQty = st.Totals.NetQuantity
 				r.HasCurrent = true
+			}
+		}
+	}
+
+	// The service counts transactions for the whole selection, never per store:
+	// with one store selected, that count is the store's own.
+	if res.SelectedStores == 1 && len(index) == 1 {
+		totals := res.Totals
+		for _, p := range res.Periods {
+			if p.Key == "current" {
+				totals = p.Totals
+			}
+		}
+		for _, r := range index {
+			if r.TxCount == nil && totals.TransactionCount != nil {
+				r.TxCount = totals.TransactionCount
+				if *totals.TransactionCount > 0 {
+					net := totals.NetSalesAmount
+					if totals.TrendNetSalesAmount != nil {
+						net = *totals.TrendNetSalesAmount
+					}
+					r.Basket = floatPtr(net / *totals.TransactionCount)
+				}
 			}
 		}
 	}
