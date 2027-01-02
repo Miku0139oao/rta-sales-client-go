@@ -973,7 +973,12 @@ func (s *State) renderAnalysisStoresTab(c *ui.Context, p *palette) {
 			{ID: "basket", Title: s.tr("客單價", "Basket"), Width: 88, Align: ui.End, Sortable: true},
 		}
 		_, stSpecs := s.tableSpecsForID("stores")
-		cols, origIdx := filterTableColsByIDs(allCols, []string{"id", "name", "cur", "prev", "yoy", "vsPrev", "vsYoY", "tx", "basket"}, s.tableVisibleSet("stores", stSpecs))
+		visible := s.tableVisibleSet("stores", stSpecs)
+		if !storeRowsHaveTransactions(rows) {
+			delete(visible, "tx") // only known for one store at a time
+			delete(visible, "basket")
+		}
+		cols, origIdx := filterTableColsByIDs(allCols, []string{"id", "name", "cur", "prev", "yoy", "vsPrev", "vsYoY", "tx", "basket"}, visible)
 		prevSort := s.analysisStoreSort
 		s.analysisTableStores.Sort = &s.analysisStoreSort
 		ui.Table(c.Key("stores-table"), &s.analysisTableStores, cols, len(rows), func(row, col int) {
