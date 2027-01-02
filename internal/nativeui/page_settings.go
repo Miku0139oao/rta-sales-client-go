@@ -92,6 +92,7 @@ func (s *State) renderSettingsGeneralTab(c *ui.Context, p *palette, dirty bool) 
 						s.settings.Theme = "system"
 					}
 					s.persistSettings()
+					s.SyncNativeTheme()
 				}
 			})
 
@@ -597,14 +598,13 @@ func (s *State) resetAllInMemoryStateAfterClear() {
 	// Item codes
 	s.manGroups = nil
 	s.manSearch = ""
-	s.manLastSearchExpand = ""
-	s.manExpanded = make(map[string]bool)
+	s.manCodeSearch = ""
+	s.manUndo = manUndoState{}
 	s.manPasteDrafts = make(map[string]string)
 	s.manGroupDuplicate = make(map[string]string)
 	s.manSelectedID = ""
 	s.manEditName = ""
 	s.manEditRaw = ""
-	s.manPasteDraft = ""
 	s.manNameDialogOpen = false
 	s.manNameDialogID = ""
 	s.manNameDialogValue = ""
@@ -613,9 +613,7 @@ func (s *State) resetAllInMemoryStateAfterClear() {
 	s.manNameErr = ""
 	s.manDialogErr = ""
 	s.manErr = ""
-	s.manMsg = ""
 	s.manLoadErr = ""
-	s.manDuplicateNotice = ""
 	s.manTransferNotice = ""
 	s.manDeleteConfirm = false
 	s.manImportConfirm = false

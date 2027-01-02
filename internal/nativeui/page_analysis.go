@@ -906,13 +906,9 @@ func (s *State) renderTopRankedCard(c *ui.Context, p *palette, key string, list 
 			case 1:
 				ui.Text(c, it.Code).FontSize(12.5).TextColor(p.muted).SingleLine().FontFeatures("tnum")
 			case 2:
-				btn := ui.ButtonBase(c.Key(key + "-open-" + it.Code + "-" + fmt.Sprint(row))).FillWidth().Height(28).AlignItems(ui.Center)
-				if btn.Clicked() {
+				if productLink(c.Key(key+"-open-"+it.Code+"-"+fmt.Sprint(row)), p, it.Name).Clicked() {
 					s.openProductDetails(it.Code, it.Name)
 				}
-				btn.Children(func() {
-					ui.Text(c, it.Name).FontSize(13).FontWeight(500).TextColor(p.accentInk).SingleLine()
-				})
 			case 3:
 				if amountFirst {
 					ui.Text(c, formatMoney(it.Amount)).FontSize(13).FontWeight(600).TextColor(p.ink).SingleLine().FontFeatures("tnum")
@@ -1318,13 +1314,9 @@ func (s *State) renderCategoryRankingCard(c *ui.Context, p *palette, key string,
 			case 0:
 				ui.Text(c, r.cat).FontSize(12.5).TextColor(p.muted).SingleLine()
 			case 1:
-				btn := ui.ButtonBase(c.Key(fmt.Sprintf("%s-it-%d-%s", key, row, r.code))).FillWidth().Height(28).AlignItems(ui.Center)
-				if btn.Clicked() {
+				if productLink(c.Key(fmt.Sprintf("%s-it-%d-%s", key, row, r.code)), p, r.name).Clicked() {
 					s.openProductDetails(r.code, r.name)
 				}
-				btn.Children(func() {
-					ui.Text(c, r.name).FontSize(13).FontWeight(500).TextColor(p.accentInk).SingleLine()
-				})
 			case 2:
 				ui.Text(c, formatMoney(r.amt)).FontSize(12.5).FontWeight(600).TextColor(p.ink).SingleLine().FontFeatures("tnum")
 			case 3:
@@ -1430,13 +1422,9 @@ func (s *State) renderAnalysisFocusTab(c *ui.Context, p *palette) {
 						case 1:
 							ui.Text(c, r.code).FontSize(12.5).TextColor(p.muted).SingleLine().FontFeatures("tnum")
 						case 2:
-							btn := ui.ButtonBase(c.Key(fmt.Sprintf("%s-o-%d-%s", key, row, r.code))).FillWidth().Height(28).AlignItems(ui.Center)
-							if btn.Clicked() {
+							if productLink(c.Key(fmt.Sprintf("%s-o-%d-%s", key, row, r.code)), p, r.name).Clicked() {
 								s.openProductDetails(r.code, r.name)
 							}
-							btn.Children(func() {
-								ui.Text(c, r.name).FontSize(13).FontWeight(500).TextColor(p.accentInk).SingleLine()
-							})
 						case 3:
 							ui.Text(c, formatMoney(r.amt)).FontSize(13).FontWeight(600).TextColor(p.ink).SingleLine().FontFeatures("tnum")
 						case 4:
@@ -1582,17 +1570,13 @@ func (s *State) renderAnalysisItemsTab(c *ui.Context, p *palette) {
 				case 2:
 					ui.Text(c, it.ArticleCode).FontSize(12.5).TextColor(p.muted).SingleLine().FontFeatures("tnum")
 				case 3:
-					btn := ui.ButtonBase(c.Key(fmt.Sprintf("it-open-%d-%s", row, it.ArticleCode))).FillWidth().Height(28).AlignItems(ui.Center)
-					if btn.Clicked() {
+					label := it.ArticleName
+					if it.BrandName != "" {
+						label = fmt.Sprintf("%s  ·  %s", it.ArticleName, it.BrandName)
+					}
+					if productLink(c.Key(fmt.Sprintf("it-open-%d-%s", row, it.ArticleCode)), p, label).Clicked() {
 						s.openProductDetails(it.ArticleCode, it.ArticleName)
 					}
-					btn.Children(func() {
-						label := it.ArticleName
-						if it.BrandName != "" {
-							label = fmt.Sprintf("%s  ·  %s", it.ArticleName, it.BrandName)
-						}
-						ui.Text(c, label).FontSize(13).FontWeight(500).TextColor(p.accentInk).SingleLine()
-					})
 				case 4:
 					ui.Text(c, formatNumber(it.TransactionCount)).FontSize(12.5).TextColor(p.body).SingleLine().FontFeatures("tnum")
 				case 5:

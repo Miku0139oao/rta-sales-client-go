@@ -316,8 +316,8 @@ func (s *State) tableSpecsForID(tableID string) (title string, specs []tableColu
 	case "hist-cmp":
 		return pick("歷史比較", "History Comparison"), []tableColumnSpec{
 			{"store", pick("門店", "Store")},
-			{"a", "A"},
-			{"b", "B"},
+			{"a", pick("這份報表", "This report")},
+			{"b", pick("比較對象", "Compared with")},
 			{"diff", pick("差異", "Difference")},
 			{"pct", pick("變化 %", "Change %")},
 		}
@@ -353,29 +353,26 @@ func (s *State) renderColumnPickerModal(c *ui.Context, p *palette) {
 	open := true
 	ui.Modal(c, &open, func() {
 		vis := s.tableVisibleSet(tableID, specs)
-		ui.Column(c).Width(360).Gap(12).Padding(6).Children(func() {
-			cardHeader(c, p,
-				s.tr("顯示欄位", "Visible columns"),
-				title,
-				func() {
-					if ghostButton(c, p, s.tr("重設", "Reset"), nil, len(vis) == len(specs)).Height(28).PaddingX(8).Clicked() {
-						s.resetTableColumns(tableID)
+		_, winH := c.Size()
+		ui.Column(c).Width(360).Gap(12).Children(func() {
+			s.dialogHeader(c, p, s.tr("要顯示哪些欄位？", "Which columns?"), title, false, &open, nil)
+			ui.Scroll(c).MaxHeight(max(200, winH-240)).FillWidth().Children(func() {
+				ui.Column(c).FillWidth().Gap(2).Children(func() {
+					for _, sp := range specs {
+						checked := vis[sp.ID]
+						last := checked && len(vis) <= 1
+						if checkRow(c.Key("colvis-"+tableID+"-"+sp.ID), p, &checked, sp.Label, "", last).Changed() {
+							s.toggleTableColumn(tableID, specs, sp.ID)
+						}
 					}
-				},
-			)
-			ui.Column(c).FillWidth().Gap(6).Padding(8, 10, 8, 10).Radius(10).Background(p.field).Border(1, p.line).Children(func() {
-				for _, sp := range specs {
-					checked := vis[sp.ID]
-					disabled := checked && len(vis) <= 1
-					if ui.Checkbox(c.Key("colvis-"+tableID+"-"+sp.ID), &checked, sp.Label).Disabled(disabled).Changed() {
-						s.toggleTableColumn(tableID, specs, sp.ID)
-					}
-				}
+				})
 			})
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-				ui.Text(c, s.tr("至少保留一欄；偏好會自動儲存。", "Keep at least one column; saved automatically.")).FontSize(12.5).TextColor(p.muted)
+				if ghostButton(c.Key("colvis-reset"), p, s.tr("全部顯示", "Show all"), nil, len(vis) == len(specs)).Clicked() {
+					s.resetTableColumns(tableID)
+				}
 				ui.Spacer(c)
-				if primaryButton(c, p, s.tr("完成", "Done"), iconCheck, false).Height(30).Clicked() {
+				if primaryButton(c.Key("colvis-done"), p, s.tr("完成", "Done"), nil, false).Clicked() {
 					open = false
 				}
 			})

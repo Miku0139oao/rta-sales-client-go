@@ -36,8 +36,8 @@ func TestProductImageStoreIDPrefersSelectedStores(t *testing.T) {
 func TestProductImageStateDefaultsAndMissingProfile(t *testing.T) {
 	st := &State{}
 	snap := st.productImageState("p1", "107", "230987")
-	if !snap.loading || snap.source != nil {
-		t.Fatalf("missing entry = %+v, want loading placeholder", snap)
+	if snap.loading || snap.source != nil {
+		t.Fatalf("missing entry = %+v, want the quiet placeholder, not a spinner that never ends", snap)
 	}
 	// No profile/store/app: ensure is a silent no-op and does not create entries.
 	st.ensureProductImage("230987")

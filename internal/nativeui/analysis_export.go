@@ -248,22 +248,15 @@ func (s *State) renderExportOptionsModal(c *ui.Context, p *palette) {
 	whitelistEmpty := !s.exportUseFilters && s.exportCatMode == "whitelist" && len(s.exportCategories) == 0
 
 	guardedModal(c, &s.exportModalOpen, s.exportBusy, func() {
-		ui.Column(c).Width(760).MaxHeight(680).Gap(12).Padding(6).Children(func() {
-			cardHeader(c, p,
-				s.tr("分店、分組匯出", "Export by store or group"),
-				s.tr("可以一次產生好幾份檔案", "Create several files at once"),
-				func() {
-					countPill(c, p, fmt.Sprintf("%d %s", fileCount, s.tr("個檔案", "files")), fileCount > 0)
-					if softButton(c, p, s.tr("關閉", "Close"), nil, s.exportBusy).Height(28).Clicked() {
-						s.exportModalOpen = false
-					}
-				},
-			)
+		_, winH := c.Size()
+		ui.Column(c).Width(720).Gap(14).Children(func() {
+			s.dialogHeader(c, p, s.tr("分店、分組匯出", "Export by store or group"),
+				s.tr("可以一次產生好幾份檔案。", "Create several files at once."), s.exportBusy, &s.exportModalOpen, nil)
 
-			ui.Scroll(c.Key("export-modal-scroll")).Grow(1).MinHeight(0).MaxHeight(520).FillWidth().Children(func() {
+			ui.Scroll(c.Key("export-modal-scroll")).MaxHeight(max(240, winH-250)).FillWidth().Children(func() {
 				ui.Column(c).FillWidth().Gap(12).Padding(0, 4, 4, 0).Children(func() {
 					// 1. Content scope & exclusions
-					ui.Column(c).FillWidth().Padding(12, 14, 12, 14).Gap(8).Radius(10).Background(p.cardInner).Children(func() {
+					ui.Column(c).FillWidth().Padding(4, 0, 16, 0).Gap(10).BorderWidth(0, 0, 1, 0).BorderColor(p.subtleLine).Children(func() {
 						ui.Text(c, s.tr("報表內容範圍", "Report contents")).FontSize(13.5).Bold().TextColor(p.ink)
 						if s.exportCanUseFilters {
 							scopeIdx := 0
@@ -294,7 +287,7 @@ func (s *State) renderExportOptionsModal(c *ui.Context, p *palette) {
 								modeIdx = 1
 							}
 							if segmentedControl(c, p, "export-cat-mode", s.tr("分類篩選模式", "Category mode"), &modeIdx,
-								[]string{s.tr("排除下列分類", "Blacklist (exclude)"), s.tr("僅保留下列分類", "Whitelist (keep only)")}, 170) {
+								[]string{s.tr("排除下列分類", "Leave out"), s.tr("僅保留下列分類", "Keep only")}, 170) {
 								if modeIdx == 1 {
 									s.exportCatMode = "whitelist"
 									if len(s.exportCategories) == 0 {
@@ -349,7 +342,7 @@ func (s *State) renderExportOptionsModal(c *ui.Context, p *palette) {
 					})
 
 					// 2. Output formats + Ranking limit
-					ui.Column(c).FillWidth().Padding(12, 14, 12, 14).Gap(8).Radius(10).Background(p.cardInner).Children(func() {
+					ui.Column(c).FillWidth().Padding(4, 0, 16, 0).Gap(10).BorderWidth(0, 0, 1, 0).BorderColor(p.subtleLine).Children(func() {
 						ui.Text(c, s.tr("輸出格式", "Export formats")).FontSize(13.5).Bold().TextColor(p.ink)
 						ui.Row(c).FillWidth().Gap(14).AlignItems(ui.Center).Wrap().Children(func() {
 							ui.Checkbox(c.Key("exp-pdf"), &s.exportPDFEnabled, s.tr("PDF 報表 (.pdf)", "PDF report (.pdf)")).Disabled(s.exportBusy)
@@ -396,7 +389,7 @@ func (s *State) renderExportOptionsModal(c *ui.Context, p *palette) {
 
 					// 3. Combined vs per-store files
 					if len(availStores) > 1 {
-						ui.Column(c).FillWidth().Padding(12, 14, 12, 14).Gap(8).Radius(10).Background(p.cardInner).Children(func() {
+						ui.Column(c).FillWidth().Padding(4, 0, 16, 0).Gap(10).BorderWidth(0, 0, 1, 0).BorderColor(p.subtleLine).Children(func() {
 							ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 								ui.Text(c, s.tr("要哪些門店的報表", "Which stores")).FontSize(13.5).Bold().TextColor(p.ink)
 								ui.Spacer(c)
@@ -435,8 +428,8 @@ func (s *State) renderExportOptionsModal(c *ui.Context, p *palette) {
 
 					// 4. Promoter group scope & detail files
 					if len(s.manGroups) > 0 {
-						ui.Column(c).FillWidth().Padding(12, 14, 12, 14).Gap(8).Radius(10).Background(p.cardInner).Children(func() {
-							ui.Text(c, s.tr("推廣群組報告", "Promoter group reports")).FontSize(13.5).Bold().TextColor(p.ink)
+						ui.Column(c).FillWidth().Padding(4, 0, 16, 0).Gap(10).BorderWidth(0, 0, 1, 0).BorderColor(p.subtleLine).Children(func() {
+							ui.Text(c, s.tr("貨號群組報告", "Promoter group reports")).FontSize(13.5).Bold().TextColor(p.ink)
 							grpMode := 0
 							if s.exportGroupDetail {
 								grpMode = 1
@@ -941,11 +934,11 @@ func (s *State) runPresetWorkflow(pr AnalysisPreset) {
 	}
 	recipe := pr.effectiveWorkflow()
 	if !recipe.hasOutput() {
-		s.analysisErr = s.tr("此範本未啟用任何輸出格式（PDF / Excel / AI）。", "This preset has no output enabled (PDF / Excel / AI).")
+		s.analysisErr = s.tr("這個常用查詢未啟用任何輸出格式（PDF / Excel / AI）。", "This preset has no output enabled (PDF / Excel / AI).")
 		return
 	}
 	if len(pr.StoreIDs) == 0 {
-		s.analysisErr = s.tr("此範本未包含任何門店。", "This preset has no stores.")
+		s.analysisErr = s.tr("這個常用查詢未包含任何門店。", "This preset has no stores.")
 		return
 	}
 	if errMsg := s.validatePresetStage(pr); errMsg != "" {
@@ -957,7 +950,7 @@ func (s *State) runPresetWorkflow(pr AnalysisPreset) {
 	resolvedMonth := resolvePresetMonth(pr, time.Now())
 	periods, ok := buildPeriodRequests(pr.PeriodMode, resolvedMonth, pr.From, pr.To, s.settings.Locale, time.Now())
 	if !ok || len(periods) == 0 {
-		s.analysisErr = s.tr("範本期間格式不正確。", "Invalid period in preset.")
+		s.analysisErr = s.tr("這個常用查詢的期間不正確。", "Invalid period in preset.")
 		return
 	}
 	leaseID, leaseErr := s.acquireExportLease()
@@ -1036,7 +1029,7 @@ func (s *State) runPresetWorkflow(pr AnalysisPreset) {
 		}
 		if len(validStores) == 0 {
 			s.update(func() {
-				s.analysisErr = s.tr("此範本的門店在目前帳號皆不可用。", "None of the preset's stores are available for this account.")
+				s.analysisErr = s.tr("這個常用查詢的門店在目前帳號皆不可用。", "None of the preset's stores are available for this account.")
 			})
 			return
 		}

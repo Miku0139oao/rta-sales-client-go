@@ -81,7 +81,7 @@ func inlineStatusDot(c *ui.Context, dotColor, inkColor ui.Color, label string) {
 }
 
 func countPill(c *ui.Context, p *palette, text string, active bool) {
-	bg := p.field
+	bg := p.panelInset
 	ink := p.muted
 	if active {
 		bg = p.navActive
@@ -323,7 +323,7 @@ func softButton(c *ui.Context, p *palette, label string, icon *ui.SVG, disabled 
 	hover := progress(btn, "hover", btn.Hovered() && !disabled, fadeMotion)
 	baseBg := p.card
 	if p.dark {
-		baseBg = p.cardInner
+		baseBg = p.panelInset
 	}
 	bg := baseBg.Mix(p.hover, hover)
 	line := p.fieldLine.Mix(p.axis, hover)
@@ -380,7 +380,7 @@ func dangerButton(c *ui.Context, p *palette, label string, icon *ui.SVG, disable
 	hover := progress(btn, "hover", btn.Hovered() && !disabled, fadeMotion)
 	baseBg := p.card
 	if p.dark {
-		baseBg = p.cardInner
+		baseBg = p.panelInset
 	}
 	bg := baseBg.Mix(p.bad.background, hover)
 	line := p.bad.dot.Alpha(0.38).Mix(p.bad.dot.Alpha(0.65), hover)
@@ -482,14 +482,18 @@ func segmentedControl(c *ui.Context, p *palette, key, label string, selected *in
 	before := *selected
 	picker := ui.SegmentedBase(c.Key(key), selected, len(names))
 	pillX := picker.Track.AnimateTo("pill", float32(*selected)*segWidth, pillMotion)
-	pillBg := p.card
+	pillBg := p.segment
+	trackBg := p.panelInset
+	if p.dark {
+		trackBg = p.field
+	}
 	pillLine := p.line.Alpha(0.85)
 	picker.Track.
 		Label(label).
 		Width(float32(len(names))*segWidth).
 		Height(36).
 		Radius(10).
-		Background(p.panelInset).
+		Background(trackBg).
 		Border(1, p.fieldLine.Alpha(0.7)).
 		Shrink(0).
 		Draw(func(pt *ui.Painter, r ui.Rect) {
@@ -581,10 +585,7 @@ func underlineTabsWidth(c *ui.Context, p *palette, key, label string, selected *
 func searchBox(c *ui.Context, p *palette, key string, query *string, placeholder string, width float32) (ui.Element, bool) {
 	var input ui.Element
 	changed := false
-	fieldBg := p.card
-	if p.dark {
-		fieldBg = p.panelInset
-	}
+	fieldBg := p.fieldBackground()
 	field := ui.Row(c.Key(key)).
 		Height(36).
 		Padding(0, 6, 0, 12).
@@ -743,10 +744,7 @@ func fieldButton(c *ui.Context, p *palette, label string, icon, trailing *ui.SVG
 		AlignItems(ui.Center).
 		Shrink(0)
 	hover := progress(btn, "hover", btn.Hovered() && !disabled, fadeMotion)
-	bg := p.card
-	if p.dark {
-		bg = p.panelInset
-	}
+	bg := p.fieldBackground()
 	ink := p.ink
 	if disabled {
 		ink = p.muted

@@ -29,8 +29,11 @@ const (
 // Options configures a native UI State.
 type Options struct {
 	SystemDarkFn func() bool
-	OpenURLFn    func(string) error
-	MCPServer    *mcpserver.Server
+	// SetThemeFn gives the title bar and system dialogs the theme picked in
+	// Settings: "light", "dark" or "system".
+	SetThemeFn func(string)
+	OpenURLFn  func(string) error
+	MCPServer  *mcpserver.Server
 }
 
 // State owns all client-side view state for the MyGo native desktop UI.
@@ -39,6 +42,7 @@ type State struct {
 	win          *mygo.Window
 	headlessMu   sync.Mutex
 	systemDarkFn func() bool
+	setThemeFn   func(string)
 	openURLFn    func(string) error
 	themeOff     func()
 	mcpSrv       *mcpserver.Server
@@ -182,16 +186,14 @@ type State struct {
 	clipboardWriteFn  func(string) error
 
 	// Product details dialog state
-	productDetailOpen       bool
-	productDetailCode       string
-	productDetailName       string
-	productDetailPeriod     string
-	productDetailPeriodSort ui.SortOrder
-	productDetailStoreSort  ui.SortOrder
-	productDetailPeriodList ui.ListState
-	productDetailStoreList  ui.ListState
-	productImageMu          sync.Mutex
-	productImages           map[string]*productImageEntry
+	productDetailOpen      bool
+	productDetailCode      string
+	productDetailName      string
+	productDetailPeriod    string
+	productDetailStoreSort ui.SortOrder
+	productDetailStoreList ui.ListState
+	productImageMu         sync.Mutex
+	productImages          map[string]*productImageEntry
 
 	// Export options dialog state
 	exportModalOpen       bool
@@ -233,7 +235,6 @@ type State struct {
 	presetRecipeExcel    bool
 	presetRecipeAI       bool
 	presetRecipePerStore bool
-	presetEditID         string
 	presetErr            string
 	presetDeleteID       string
 	presetLoadErr        string
@@ -316,38 +317,35 @@ type State struct {
 	accountDeleteDialog    bool
 
 	// Item codes page state
-	manGroups           []desktop.ManCodeGroup
-	manLoading          bool
-	manLoadErr          string
-	manSearch           string
-	manLastSearchExpand string
-	manExpanded         map[string]bool
-	manPasteDrafts      map[string]string
-	manGroupDuplicate   map[string]string
-	manSelectedID       string
-	manEditName         string
-	manEditRaw          string
-	manPasteDraft       string
-	manNameDialogOpen   bool
-	manNameDialogID     string // "" = create, non-empty = rename
-	manNameDialogValue  string
-	manBulkDialogOpen   bool
-	manBulkDialogID     string
-	manNameErr          string
-	manDialogErr        string
-	manDuplicateNotice  string
-	manTransferKind     string // "", "export", "import"
-	manTransferNotice   string
-	manImportConfirm    bool
-	manFocusName        bool
-	manUnsavedOpen      bool
-	manPendingAction    func()
-	manCatalogEpoch     int
-	manBusy             bool
-	manErr              string
-	manMsg              string
-	manDeleteConfirm    bool
-	latestArticleNames  map[string]string
+	manGroups          []desktop.ManCodeGroup
+	manLoading         bool
+	manLoadErr         string
+	manSearch          string
+	manCodeSearch      string
+	manCodeList        ui.ListState
+	manUndo            manUndoState
+	manPasteDrafts     map[string]string
+	manGroupDuplicate  map[string]string
+	manSelectedID      string
+	manEditName        string
+	manEditRaw         string
+	manNameDialogOpen  bool
+	manNameDialogID    string // "" = create, non-empty = rename
+	manNameDialogValue string
+	manBulkDialogOpen  bool
+	manBulkDialogID    string
+	manNameErr         string
+	manDialogErr       string
+	manTransferKind    string // "", "export", "import"
+	manTransferNotice  string
+	manImportConfirm   bool
+	manUnsavedOpen     bool
+	manPendingAction   func()
+	manCatalogEpoch    int
+	manBusy            bool
+	manErr             string
+	manDeleteConfirm   bool
+	latestArticleNames map[string]string
 
 	// Settings page state
 	settingsTab                int // 0: general, 1: MCP & Relay, 2: advanced/developer
@@ -485,6 +483,7 @@ func New(app *desktop.App, opts Options) *State {
 	st := &State{
 		app:                        app,
 		systemDarkFn:               opts.SystemDarkFn,
+		setThemeFn:                 opts.SetThemeFn,
 		openURLFn:                  opts.OpenURLFn,
 		mcpSrv:                     opts.MCPServer,
 		settings:                   s,
@@ -533,7 +532,6 @@ func New(app *desktop.App, opts Options) *State {
 		excelTo:                    "",
 		accountTestResults:         make(map[string]profileTestState),
 		latestArticleNames:         make(map[string]string),
-		manExpanded:                make(map[string]bool),
 		manPasteDrafts:             make(map[string]string),
 		manGroupDuplicate:          make(map[string]string),
 		settingsMaxJobsText:        fmt.Sprint(normalizeMaxJobs(s.MaxJobs)),
@@ -1001,6 +999,13 @@ func (s *State) systemDark() bool {
 		return s.systemDarkFn()
 	}
 	return false
+}
+
+// SyncNativeTheme applies the saved theme to the parts the system draws.
+func (s *State) SyncNativeTheme() {
+	if s.setThemeFn != nil {
+		s.setThemeFn(s.settings.Theme)
+	}
 }
 
 func (s *State) persistSettings() {

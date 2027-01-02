@@ -8,10 +8,14 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+// manUndoState keeps a group's item codes as they were before the last removal.
+type manUndoState struct {
+	groupID string
+	label   string
+	codes   []string
+}
+
 func (s *State) ensureManMaps() {
-	if s.manExpanded == nil {
-		s.manExpanded = make(map[string]bool)
-	}
 	if s.manPasteDrafts == nil {
 		s.manPasteDrafts = make(map[string]string)
 	}
@@ -20,34 +24,19 @@ func (s *State) ensureManMaps() {
 	}
 }
 
-func (s *State) expandManGroupsMatchingQuery(query string) {
-	q := strings.ToLower(strings.TrimSpace(query))
-	var idKey strings.Builder
-	idKey.WriteString(q)
-	idKey.WriteByte(0)
-	for i, g := range s.manGroups {
-		if i > 0 {
-			idKey.WriteByte(',')
-		}
-		idKey.WriteString(g.ID)
+// manCodeMatches reports whether an item code or its product name contains q,
+// which is lower case and trimmed.
+func (s *State) manCodeMatches(code, q string) bool {
+	return strings.Contains(strings.ToLower(code), q) ||
+		strings.Contains(strings.ToLower(s.latestArticleNames[code]), q)
+}
+
+// manProductLabel names an item code the way people know it.
+func (s *State) manProductLabel(code string) string {
+	if name := s.latestArticleNames[code]; name != "" {
+		return name
 	}
-	key := idKey.String()
-	if key == s.manLastSearchExpand {
-		return
-	}
-	s.manLastSearchExpand = key
-	if q == "" {
-		return
-	}
-	s.ensureManMaps()
-	for _, g := range s.manGroups {
-		for _, code := range g.Codes {
-			if strings.Contains(strings.ToLower(code), q) {
-				s.manExpanded[g.ID] = true
-				break
-			}
-		}
-	}
+	return code
 }
 
 func (s *State) renderItemCodesPage(c *ui.Context, p *palette) {
@@ -56,277 +45,360 @@ func (s *State) renderItemCodesPage(c *ui.Context, p *palette) {
 		s.manCatalogEpoch = s.catalogEpoch
 		s.refreshArticleNamesFromState()
 	}
+	busy := s.manBusy || s.manTransferKind != ""
 
-	pageBusy := s.manBusy || s.manTransferKind != ""
-	importLabel := s.tr("匯入", "Import")
-	if s.manTransferKind == "import" {
-		importLabel = s.tr("匯入中…", "Importing…")
-	}
-	exportLabel := s.tr("匯出", "Export")
-	if s.manTransferKind == "export" {
-		exportLabel = s.tr("匯出中…", "Exporting…")
-	}
+	ui.Column(c).Fill().Padding(16, 24, 20, 24).Gap(12).Children(func() {
+		if s.manErr != "" {
+			noticeBannerTone(c, p, p.bad, iconAlert, s.manErr)
+		}
+		if s.manLoadErr != "" {
+			s.actionNotice(c, p, "ic-retry", p.bad, iconAlert, s.tr("無法載入貨號群組：", "Could not load groups: ")+s.manLoadErr,
+				s.tr("重試", "Retry"), busy || s.manLoading, s.refreshManGroups)
+		}
+		if s.manTransferNotice != "" {
+			s.actionNotice(c, p, "ic-transfer", p.good, iconCheck, s.manTransferNotice,
+				s.tr("關閉", "Dismiss"), false, func() { s.manTransferNotice = "" })
+		}
+		if len(s.manGroups) == 0 {
+			s.renderManEmpty(c, p, busy)
+			return
+		}
+		group, ok := findManCodeGroup(s.manGroups, s.manSelectedID)
+		if !ok {
+			group = s.manGroups[0]
+		}
+		ui.Row(c).FillWidth().Grow(1).Basis(0).MinHeight(0).Gap(16).AlignItems(ui.Stretch).Children(func() {
+			s.renderManGroupList(c, p, group.ID, busy)
+			s.renderManGroupDetail(c, p, group, busy)
+		})
+	})
+}
 
-	s.expandManGroupsMatchingQuery(s.manSearch)
-	visibleGroups := filterManCodeGroups(s.manGroups, s.manSearch)
-	searchLower := strings.ToLower(strings.TrimSpace(s.manSearch))
+func (s *State) renderManEmpty(c *ui.Context, p *palette, busy bool) {
+	surfaceCard(c, p).FillWidth().Padding(56, 28, 56, 28).Center().Gap(10).Children(func() {
+		if s.manLoading {
+			ui.Spinner(c)
+			ui.Text(c, s.tr("載入中…", "Loading…")).FontSize(14).TextColor(p.muted)
+			return
+		}
+		ui.Icon(c, iconItemCode).Size(30, 30).TextColor(p.muted).Margin(0, 0, 4, 0)
+		ui.Text(c, s.tr("把常看的商品放成一組", "Keep the products you follow together")).FontSize(18).Bold().TextColor(p.ink).Role(ui.RoleHeading)
+		ui.Text(c, s.tr("例如一個品牌或這個月的主推商品。查詢銷售時選這一組，就只看這些商品。",
+			"A brand, say, or this month's promotions. Pick the group in a report to see only those products.")).
+			FontSize(14).TextColor(p.body).TextAlign(ui.Center).MaxWidth(440)
+		ui.Row(c).Gap(8).Margin(8, 0, 0, 0).AlignItems(ui.Center).Children(func() {
+			if softButton(c.Key("ic-empty-import"), p, s.tr("從備份還原", "Restore a backup"), nil, busy).Height(40).Clicked() {
+				s.openManImportConfirm()
+			}
+			if primaryButton(c.Key("ic-empty-add"), p, s.tr("新增群組", "New group"), iconPlus, busy).Height(40).Clicked() {
+				s.openManCreateDialog()
+			}
+		})
+	})
+}
 
-	ui.Scroll(c).Fill().Padding(20, 28, 32, 28).Children(func() {
-		ui.Column(c).FillWidth().AlignItems(ui.Center).Children(func() {
-			ui.Column(c).MaxWidth(960).FillWidth().Gap(14).Children(func() {
-				// Compact header toolbar
-				ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Wrap().Children(func() {
-					ui.Text(c, fmt.Sprintf("%d %s", len(s.manGroups), s.tr("個組別", "groups"))).
-						FontSize(13).TextColor(p.muted).NoWrap()
-					ui.Spacer(c)
-					if softButton(c.Key("ic-export"), p, exportLabel, iconDownload, pageBusy).Clicked() {
-						s.exportManCodes()
+// renderManGroupList is the left pane: find a group, pick it, or add one.
+func (s *State) renderManGroupList(c *ui.Context, p *palette, selectedID string, busy bool) {
+	query := strings.ToLower(strings.TrimSpace(s.manSearch))
+	surfaceCard(c, p).Width(256).Shrink(0).Padding(12).Gap(10).Children(func() {
+		ui.Row(c).FillWidth().Padding(0, 0, 0, 6).Gap(4).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, s.tr("群組", "Groups")).FontSize(15).Bold().TextColor(p.ink).Grow(1).MinWidth(0).Role(ui.RoleHeading)
+			if s.manTransferKind != "" {
+				ui.Spinner(c)
+			}
+			if softButton(c.Key("ic-new"), p, s.tr("新增", "New"), iconPlus, busy).Height(30).PaddingX(10).
+				Tooltip(s.tr("新增群組", "New group")).Clicked() {
+				s.openManCreateDialog()
+			}
+			moreButton(c.Key("ic-more"), p, s.tr("備份與還原", "Back up and restore"), busy, func(m *ui.Menu) {
+				if m.Item(s.tr("備份所有群組…", "Back up all groups…")).Chosen() {
+					s.exportManCodes()
+				}
+				if m.Item(s.tr("從備份還原…", "Restore a backup…")).Chosen() {
+					s.openManImportConfirm()
+				}
+			})
+		})
+		if len(s.manGroups) > 1 {
+			searchBox(c, p, "ic-search", &s.manSearch, s.tr("找群組或商品", "Find a group or product"), 0)
+		}
+		ui.Scroll(c.Key("ic-groups")).FillWidth().Grow(1).Basis(0).MinHeight(0).Children(func() {
+			ui.Column(c).FillWidth().Gap(2).Children(func() {
+				shown := 0
+				for _, g := range s.manGroups {
+					found := ""
+					if query != "" && !strings.Contains(strings.ToLower(g.Name), query) {
+						for _, code := range g.Codes {
+							if s.manCodeMatches(code, query) {
+								found = s.manProductLabel(code)
+								break
+							}
+						}
+						if found == "" {
+							continue
+						}
 					}
-					if softButton(c.Key("ic-import"), p, importLabel, iconUpload, pageBusy).Clicked() {
-						s.openManImportConfirm()
+					shown++
+					if s.manGroupRow(c.Key("grp-"+g.ID), p, g, found, g.ID == selectedID).Clicked() && g.ID != selectedID {
+						s.showManGroup(g)
 					}
-					if primaryButton(c.Key("ic-new"), p, s.tr("新增組別", "New group"), iconPlus, pageBusy).Clicked() {
-						s.openManCreateDialog()
-					}
-				})
-
-				if s.manErr != "" {
-					noticeBannerTone(c, p, p.bad, iconAlert, s.manErr)
 				}
-				if s.manTransferNotice != "" {
-					noticeBannerTone(c, p, p.good, iconCheck, s.manTransferNotice)
-				} else if s.manMsg != "" {
-					noticeBannerTone(c, p, p.good, iconCheck, s.manMsg)
-				}
-
-				// Search box above the accordion list (matches Wails ItemCodesPage)
-				if len(s.manGroups) > 0 {
-					searchBox(c, p, "ic-search", &s.manSearch, s.tr("搜尋組別名稱或貨號代碼…", "Search groups or item codes…"), 0)
-				}
-
-				// Loading state
-				if s.manLoading && len(s.manGroups) == 0 {
-					surfaceCard(c, p).FillWidth().Padding(44, 24, 44, 24).Center().Gap(10).Children(func() {
-						ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-							ui.Spinner(c)
-							ui.Text(c, s.tr("載入中…", "Loading…")).FontSize(13.5).TextColor(p.muted)
-						})
-					})
-					return
-				}
-
-				// Load error state
-				if s.manLoadErr != "" && len(s.manGroups) == 0 {
-					surfaceCard(c, p).FillWidth().Padding(40, 24, 40, 24).Center().Gap(10).Children(func() {
-						ui.Text(c, s.tr("無法載入貨號群組", "Failed to load item code groups")).FontSize(15.5).Bold().TextColor(p.ink)
-						ui.Text(c, s.manLoadErr).FontSize(13).TextColor(p.muted).TextAlign(ui.Center)
-						if softButton(c.Key("ic-retry"), p, s.tr("重試", "Retry"), iconRefresh, false).Clicked() {
-							s.refreshManGroups()
-						}
-					})
-					return
-				}
-
-				// Empty state
-				if len(s.manGroups) == 0 {
-					surfaceCard(c, p).FillWidth().Padding(48, 24, 48, 24).Center().Gap(10).Children(func() {
-						ui.Icon(c, iconItemCode).Size(28, 28).TextColor(p.muted.Alpha(0.7))
-						ui.Text(c, s.tr("尚未建立群組", "No code groups yet")).FontSize(16).Bold().TextColor(p.ink)
-						ui.Text(c, s.tr("建立群組後，可在銷售分析只追蹤這些商品。", "Create a group to focus sales analysis on specific products.")).FontSize(13).TextColor(p.muted).TextAlign(ui.Center)
-						if primaryButton(c.Key("ic-empty-add"), p, s.tr("新增組別", "New group"), iconPlus, pageBusy).Clicked() {
-							s.openManCreateDialog()
-						}
-					})
-					return
-				}
-
-				if s.manLoadErr != "" {
-					ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-						noticeBannerTone(c, p, p.bad, iconAlert, s.manLoadErr)
-						if softButton(c.Key("ic-retry-inline"), p, s.tr("重試", "Retry"), iconRefresh, pageBusy).Clicked() {
-							s.refreshManGroups()
-						}
-					})
-				}
-
-				// No search matches
-				if len(visibleGroups) == 0 {
-					surfaceCard(c, p).FillWidth().Padding(36, 24, 36, 24).Center().Gap(8).Children(func() {
-						ui.Text(c, s.tr("沒有符合搜尋條件的群組", "No groups match this search")).FontSize(14).TextColor(p.muted)
-						if ghostButton(c.Key("ic-clear-search"), p, s.tr("清除搜尋", "Clear search"), nil, false).Height(28).Clicked() {
-							s.manSearch = ""
-						}
-					})
-					return
-				}
-
-				// Single-column accordion list of groups
-				for _, g := range visibleGroups {
-					grp := g
-					expanded := s.manExpanded[grp.ID]
-					s.renderManGroupAccordionItem(c, p, grp, expanded, pageBusy, searchLower)
+				if shown == 0 {
+					ui.Text(c, s.tr("找不到符合的群組或商品。", "No group or product matches.")).FontSize(13).TextColor(p.muted).Padding(8, 6, 8, 6)
 				}
 			})
 		})
 	})
 }
 
-func (s *State) renderManGroupAccordionItem(c *ui.Context, p *palette, grp desktop.ManCodeGroup, expanded, pageBusy bool, searchLower string) {
-	surfaceCard(c.Key("grp-card-"+grp.ID), p).FillWidth().Children(func() {
-		// Header row: click title area to toggle expand/collapse
-		ui.Row(c).FillWidth().Padding(12, 14, 12, 14).Gap(10).AlignItems(ui.Center).Children(func() {
-			toggleBtn := pressable(ui.ButtonBase(c.Key("grp-toggle-"+grp.ID)), 0.99).
-				Label(fmt.Sprintf("%s (%d)", grp.Name, len(grp.Codes))).
-				Grow(1).
-				MinWidth(0).
-				Height(34).
-				PaddingX(4).
-				Gap(10).
-				Radius(6).
-				Justify(ui.Start).
-				AlignItems(ui.Center)
-			hov := progress(toggleBtn, "hover", toggleBtn.Hovered(), fadeMotion)
-			toggleBtn.Background(p.hover.Alpha(hov * 0.65)).Children(func() {
-				chev := iconChevronRight
-				if expanded {
-					chev = iconChevronDown
-				}
-				ui.Icon(c, chev).Size(16, 16).TextColor(p.muted).Shrink(0)
-				ui.Text(c, grp.Name).FontSize(14.5).Bold().TextColor(p.ink).SingleLine().Shrink(1)
-				ui.Text(c, fmt.Sprintf("%d %s", len(grp.Codes), s.tr("個代碼", "codes"))).
-					FontSize(12.5).TextColor(p.muted).NoWrap().Shrink(0).FontFeatures("tnum")
-			})
-			if toggleBtn.Clicked() {
-				s.manExpanded[grp.ID] = !expanded
+func (s *State) manGroupRow(c *ui.Context, p *palette, g desktop.ManCodeGroup, found string, selected bool) ui.Element {
+	height := float32(40)
+	if found != "" {
+		height = 54
+	}
+	btn := pressable(ui.ButtonBase(c), 0.99).Label(g.Name).FillWidth().Height(height).PaddingX(10).Gap(8).
+		Radius(8).Justify(ui.Start).AlignItems(ui.Center)
+	hover := progress(btn, "hover", btn.Hovered() && !selected, fadeMotion)
+	lit := progress(btn, "selected", selected, fadeMotion)
+	btn.Background(p.hover.Alpha(hover).Mix(p.navActive, lit)).Children(func() {
+		ui.Column(c).Grow(1).MinWidth(0).Gap(1).AlignItems(ui.Start).Children(func() {
+			ui.Text(c, g.Name).FontSize(14).FontWeight(labelWeight(selected)).TextColor(p.ink.Mix(p.accentInk, lit)).SingleLine()
+			if found != "" {
+				ui.Text(c, found).FontSize(12.5).TextColor(p.muted).SingleLine()
 			}
+		})
+		ui.Text(c, fmt.Sprint(len(g.Codes))).FontSize(13).TextColor(p.muted.Mix(p.accentInk, lit)).NoWrap().FontFeatures("tnum")
+	})
+	return btn
+}
 
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-				if softButton(c.Key("grp-rename-"+grp.ID), p, s.tr("重新命名", "Rename"), iconEdit, pageBusy).Height(30).PaddingX(10).Clicked() {
-					s.openManRenameDialog(grp)
+// showManGroup opens a group in the right pane, its list from the top.
+func (s *State) showManGroup(g desktop.ManCodeGroup) {
+	s.selectManGroup(g)
+	s.manCodeSearch = ""
+	s.manCodeList = ui.ListState{}
+	s.manUndo = manUndoState{}
+}
+
+// renderManGroupDetail is the right pane: the products of one group.
+func (s *State) renderManGroupDetail(c *ui.Context, p *palette, g desktop.ManCodeGroup, busy bool) {
+	surfaceCard(c.Key("grp-detail-"+g.ID), p).Grow(1).Basis(0).MinWidth(0).Padding(18, 20, 8, 20).Gap(14).Children(func() {
+		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+				ui.Text(c, g.Name).FontSize(20).Bold().TextColor(p.ink).SingleLine().Role(ui.RoleHeading)
+				ui.Text(c, fmt.Sprintf(s.tr("%d 個商品", "%d products"), len(g.Codes))).FontSize(13).TextColor(p.muted).FontFeatures("tnum")
+			})
+			if softButton(c.Key("grp-sales"), p, s.tr("看這組的銷售", "See this group's sales"), iconAnalysis, busy || len(g.Codes) == 0).Height(36).Clicked() {
+				s.requestManAction(func() { s.showGroupSales(g.ID) })
+			}
+			moreButton(c.Key("grp-more"), p, s.tr("群組選項", "Group options"), busy, func(m *ui.Menu) {
+				if m.Item(s.tr("重新命名…", "Rename…")).Chosen() {
+					s.openManRenameDialog(g)
 				}
-				delBtn := pressable(ui.ButtonBase(c.Key("grp-del-"+grp.ID)), 0.90).
-					Label(fmt.Sprintf(s.tr("刪除 %s", "Delete %s"), grp.Name)).
-					Tooltip(s.tr("刪除組別", "Delete group")).
-					Disabled(pageBusy).
-					Size(30, 30).
-					Radius(6).
-					Center().
-					Shrink(0)
-				dhov := progress(delBtn, "hover", delBtn.Hovered() && !pageBusy, fadeMotion)
-				delColor := p.muted.Mix(p.bad.ink, dhov)
-				delBtn.Background(p.bad.background.Alpha(dhov * 0.85)).Children(func() {
-					ui.Icon(c, iconTrash).Size(15, 15).TextColor(delColor)
-				})
-				if delBtn.Clicked() {
-					s.selectManGroup(grp)
+				if m.Item(s.tr("編輯整份貨號清單…", "Edit the whole code list…")).Chosen() {
+					s.openManBulkDialog(g)
+				}
+				m.Separator()
+				if m.Item(s.tr("刪除群組…", "Delete group…")).Danger().Chosen() {
+					s.selectManGroup(g)
 					s.openManDeleteDialog()
 				}
 			})
 		})
-
-		if !expanded {
-			return
+		s.renderManAddRow(c, p, g, busy)
+		if s.manUndo.groupID == g.ID {
+			s.actionNotice(c, p, "ic-undo", p.info, iconInfo,
+				fmt.Sprintf(s.tr("已移除「%s」。", "Removed “%s”."), s.manUndo.label),
+				s.tr("復原", "Undo"), busy, s.undoManRemoval)
 		}
+		s.renderManProducts(c, p, g, busy)
+	})
+}
 
-		// Expanded body: compact wrapped chips + inline add/paste + bulk edit action
-		ui.Box(c).FillWidth().Height(1).Background(p.subtleLine)
-		ui.Column(c).FillWidth().Padding(14, 18, 16, 18).Gap(12).Children(func() {
-			if len(grp.Codes) == 0 {
-				ui.Text(c, s.tr("這個組別還沒有代碼，可在下方直接輸入或貼上。", "No codes in this group yet. Type or paste codes below.")).
-					FontSize(12.5).TextColor(p.muted)
-			} else {
-				// Scannable wrapped code chips instead of 100 tall bordered rows.
-				// Large groups (>40 codes) scroll within a comfortable viewport so the
-				// inline add input stays immediately reachable below.
-				renderChips := func() {
-					ui.Row(c).FillWidth().Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
-						for _, code := range grp.Codes {
-							itemCode := code
-							artName := s.latestArticleNames[itemCode]
-							matched := searchLower != "" && strings.Contains(strings.ToLower(itemCode), searchLower)
-							chipBg := p.panelInset
-							chipBorder := p.subtleLine
-							if matched {
-								chipBg = p.navActive
-								chipBorder = p.activeLine
-							}
-							ui.Row(c.Key("chip-"+grp.ID+"-"+itemCode)).
-								Height(28).
-								Padding(0, 4, 0, 10).
-								Gap(5).
-								Radius(7).
-								Background(chipBg).
-								Border(1, chipBorder).
-								AlignItems(ui.Center).
-								MaxWidth(320).
-								Children(func() {
-									ui.Text(c, itemCode).FontSize(12.5).FontWeight(600).TextColor(p.ink).NoWrap().Shrink(0).FontFeatures("tnum")
-									if artName != "" {
-										ui.Text(c, artName).FontSize(12.5).TextColor(p.muted).SingleLine().Shrink(1).MinWidth(0)
-									}
-									rmBtn := pressable(ui.ButtonBase(c.Key("rmcode-"+grp.ID+"-"+itemCode)), 0.88).
-										Label(fmt.Sprintf(s.tr("刪除 %s", "Delete %s"), itemCode)).
-										Tooltip(fmt.Sprintf(s.tr("移除 %s", "Remove %s"), itemCode)).
-										Disabled(pageBusy).
-										Size(20, 20).
-										Radius(4).
-										Center().
-										Shrink(0)
-									rhov := progress(rmBtn, "hover", rmBtn.Hovered() && !pageBusy, fadeMotion)
-									rmColor := p.muted.Mix(p.bad.ink, rhov)
-									rmBtn.Background(p.bad.background.Alpha(rhov)).Children(func() {
-										ui.Icon(c, iconX).Size(12, 12).TextColor(rmColor)
-									})
-									if rmBtn.Clicked() {
-										s.removeCodeFromGroup(grp.ID, itemCode)
-									}
-								})
-						}
-					})
-				}
-				if len(grp.Codes) > 40 {
-					ui.Scroll(c.Key("chips-scroll-" + grp.ID)).FillWidth().MaxHeight(340).Children(renderChips)
-				} else {
-					renderChips()
+func (s *State) renderManAddRow(c *ui.Context, p *palette, g desktop.ManCodeGroup, busy bool) {
+	draft := s.manPasteDrafts[g.ID]
+	_, added, skipped := mergeNewManCodes(g.Codes, splitManCodes(draft))
+	ui.Column(c).FillWidth().Gap(6).Children(func() {
+		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+			input := ui.TextInput(c.Key("ic-paste"), &draft).Label(s.tr("要加入的貨號", "Item codes to add")).
+				Placeholder(s.tr("輸入或貼上貨號", "Type or paste item codes")).
+				Grow(1).MinWidth(0).Height(38).Disabled(busy)
+			if input.Changed() {
+				s.manPasteDrafts[g.ID] = draft
+				s.manGroupDuplicate[g.ID] = ""
+			}
+			label := s.tr("加入", "Add")
+			if len(added) > 1 {
+				label = fmt.Sprintf(s.tr("加入 %d 個", "Add %d"), len(added))
+			}
+			add := primaryButton(c.Key("ic-add"), p, label, iconPlus, busy || len(added)+skipped == 0).Height(38).Clicked()
+			if (add || input.Submitted()) && !busy && len(added)+skipped > 0 {
+				s.addCodesToGroup(g.ID, draft)
+				input.Focus()
+			}
+		})
+		hint := s.tr("可以從 Excel 複製一整欄，一次貼上。", "You can copy a whole column from Excel and paste it here.")
+		if msg := s.manGroupDuplicate[g.ID]; msg != "" {
+			hint = msg
+		} else if skipped > 0 {
+			hint = fmt.Sprintf(s.tr("其中 %d 個已經在這一組，會自動略過。", "%d already in this group will be skipped."), skipped)
+		}
+		ui.Text(c, hint).FontSize(13).TextColor(p.muted)
+	})
+}
+
+func (s *State) renderManProducts(c *ui.Context, p *palette, g desktop.ManCodeGroup, busy bool) {
+	if len(g.Codes) == 0 {
+		ui.Column(c).FillWidth().Grow(1).Center().Gap(6).Padding(24).Children(func() {
+			ui.Text(c, s.tr("這一組還沒有商品", "No products in this group yet")).FontSize(15).FontWeight(600).TextColor(p.ink)
+			ui.Text(c, s.tr("在上面輸入貨號就能加入。", "Add item codes above.")).FontSize(13).TextColor(p.muted)
+		})
+		return
+	}
+	codes := g.Codes
+	if len(g.Codes) > 8 {
+		searchBox(c, p, "ic-code-search", &s.manCodeSearch, s.tr("在這一組裡找商品", "Find a product in this group"), 0)
+		if q := strings.ToLower(strings.TrimSpace(s.manCodeSearch)); q != "" {
+			codes = nil
+			for _, code := range g.Codes {
+				if s.manCodeMatches(code, q) {
+					codes = append(codes, code)
 				}
 			}
-
-			ui.Box(c).FillWidth().Height(1).Background(p.subtleLine)
-
-			// Inline quick add/paste bar
-			draft := s.manPasteDrafts[grp.ID]
-			parsedPaste := splitManCodes(draft)
-			ui.Column(c).FillWidth().Gap(6).Children(func() {
-				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-					pasteIn := ui.TextInput(c.Key("ic-paste-"+grp.ID), &draft).
-						Placeholder(s.tr("輸入或貼上代碼（空白或逗號分隔）", "Enter or paste codes (spaces or commas)")).
-						Grow(1).MinWidth(220).Height(34).Disabled(pageBusy)
-					if pasteIn.Changed() {
-						s.manPasteDrafts[grp.ID] = draft
-						s.manGroupDuplicate[grp.ID] = ""
-						s.manMsg = ""
-						s.manTransferNotice = ""
-					}
-					if pasteIn.Submitted() && !pageBusy && len(parsedPaste) > 0 {
-						s.addCodesToGroup(grp.ID, draft)
-					}
-					addLabel := s.tr("加入代碼", "Add codes")
-					if len(parsedPaste) > 0 {
-						addLabel = fmt.Sprintf("%s (%d)", addLabel, len(parsedPaste))
-					}
-					if primaryButton(c.Key("ic-add-"+grp.ID), p, addLabel, iconPlus, pageBusy || len(parsedPaste) == 0).Height(34).Clicked() {
-						s.addCodesToGroup(grp.ID, draft)
-					}
-					if softButton(c.Key("ic-bulk-"+grp.ID), p, s.tr("批次編輯代碼", "Bulk edit"), iconFileText, pageBusy).Height(34).Clicked() {
-						s.openManBulkDialog(grp)
-					}
-				})
-				if dupMsg := s.manGroupDuplicate[grp.ID]; dupMsg != "" {
-					ui.Text(c, dupMsg).FontSize(12.5).TextColor(p.warn.ink)
+		}
+	}
+	unnamed := 0
+	for _, code := range g.Codes {
+		if s.latestArticleNames[code] == "" {
+			unnamed++
+		}
+	}
+	if len(codes) == 0 {
+		ui.Column(c).FillWidth().Grow(1).Center().Children(func() {
+			ui.Text(c, s.tr("這一組裡沒有符合的商品。", "No product in this group matches.")).FontSize(13).TextColor(p.muted)
+		})
+		return
+	}
+	s.manCodeList.Key = func(row int) any { return codes[row] }
+	ui.List(c.Key("ic-products"), &s.manCodeList, len(codes), func(row int) {
+		code := codes[row]
+		name := s.latestArticleNames[code]
+		ui.Row(c).FillWidth().Height(50).Padding(0, 4, 0, 4).Gap(12).AlignItems(ui.Center).
+			BorderWidth(1, 0, 0, 0).BorderColor(p.subtleLine).Children(func() {
+			ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
+				if name == "" {
+					ui.Text(c, code).FontSize(14).FontWeight(500).TextColor(p.ink).SingleLine().FontFeatures("tnum")
+					return
 				}
+				ui.Text(c, name).FontSize(14).FontWeight(500).TextColor(p.ink).SingleLine()
+				ui.Text(c, code).FontSize(12.5).TextColor(p.muted).SingleLine().FontFeatures("tnum")
 			})
+			if iconActionButton(c.Key("rm"), p, fmt.Sprintf(s.tr("移除 %s", "Remove %s"), s.manProductLabel(code)), iconX, busy).Clicked() {
+				s.removeCodeFromGroup(g.ID, code)
+			}
+		})
+	}).FillWidth().Grow(1).Basis(0).MinHeight(0)
+	if unnamed > 0 {
+		ui.Text(c, fmt.Sprintf(s.tr("%d 個貨號還沒有商品名稱；報表裡出現過就會自動補上。", "%d codes have no product name yet; it appears once they show up in a report."), unnamed)).
+			FontSize(12.5).TextColor(p.muted).Margin(0, 0, 8, 0)
+	}
+}
+
+// showGroupSales opens the analysis page filtered to one group.
+func (s *State) showGroupSales(groupID string) {
+	s.analysisGroupID = groupID
+	s.navigateTo(pageAnalysis)
+	s.refreshFilteredViews()
+}
+
+func (s *State) isManEditorDirty() bool {
+	if s.manBulkDialogOpen {
+		return s.isManBulkDirty()
+	}
+	for _, draft := range s.manPasteDrafts {
+		if strings.TrimSpace(draft) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// replaceGroupCodes saves codes as the whole list of a group, then runs done.
+func (s *State) replaceGroupCodes(groupID string, codes []string, done func()) {
+	s.manBusy = true
+	s.manErr = ""
+	s.manDialogErr = ""
+	s.runAsync(func() {
+		updated, err := s.app.ReplaceManCodeGroupCodes(desktop.ReplaceManCodeGroupCodesRequest{ID: groupID, Codes: codes})
+		s.update(func() {
+			s.manBusy = false
+			if err != nil {
+				s.manErr = formatBackendError(s.settings.Locale, err)
+				return
+			}
+			for i := range s.manGroups {
+				if s.manGroups[i].ID == updated.ID {
+					s.manGroups[i] = updated
+					break
+				}
+			}
+			if s.manSelectedID == updated.ID {
+				s.manEditRaw = strings.Join(updated.Codes, "\n")
+			}
+			s.manUndo = manUndoState{}
+			s.bumpCatalogEpoch()
+			done()
 		})
 	})
+}
+
+func (s *State) addCodesToGroup(groupID, raw string) {
+	if s.manBusy || s.manTransferKind != "" {
+		return
+	}
+	saved, ok := findManCodeGroup(s.manGroups, groupID)
+	if !ok {
+		return
+	}
+	s.ensureManMaps()
+	merged, added, skipped := mergeNewManCodes(saved.Codes, splitManCodes(raw))
+	if len(added) == 0 {
+		if skipped > 0 {
+			s.manPasteDrafts[groupID] = ""
+			s.manGroupDuplicate[groupID] = s.tr("這些貨號已經在這一組了。", "Those codes are already in this group.")
+		}
+		return
+	}
+	s.replaceGroupCodes(groupID, merged, func() {
+		s.manPasteDrafts[groupID] = ""
+		note := fmt.Sprintf(s.tr("已加入 %d 個商品。", "Added %d products."), len(added))
+		if skipped > 0 {
+			note += fmt.Sprintf(s.tr("略過 %d 個重複的。", " Skipped %d duplicates."), skipped)
+		}
+		s.manGroupDuplicate[groupID] = note
+	})
+}
+
+func (s *State) removeCodeFromGroup(groupID, code string) {
+	if s.manBusy || s.manTransferKind != "" {
+		return
+	}
+	saved, ok := findManCodeGroup(s.manGroups, groupID)
+	if !ok {
+		return
+	}
+	before := append([]string(nil), saved.Codes...)
+	s.replaceGroupCodes(groupID, removeManCode(saved.Codes, code), func() {
+		s.manUndo = manUndoState{groupID: groupID, label: s.manProductLabel(code), codes: before}
+	})
+}
+
+// undoManRemoval puts the last removed item code back where it was.
+func (s *State) undoManRemoval() {
+	if s.manBusy || s.manTransferKind != "" || s.manUndo.groupID == "" {
+		return
+	}
+	s.replaceGroupCodes(s.manUndo.groupID, s.manUndo.codes, func() {})
 }
 
 func (s *State) openManCreateDialog() {
@@ -334,7 +406,6 @@ func (s *State) openManCreateDialog() {
 		return
 	}
 	s.manErr = ""
-	s.manMsg = ""
 	s.manDialogErr = ""
 	s.manNameErr = ""
 	s.manNameDialogID = ""
@@ -347,7 +418,6 @@ func (s *State) openManRenameDialog(grp desktop.ManCodeGroup) {
 		return
 	}
 	s.manErr = ""
-	s.manMsg = ""
 	s.manDialogErr = ""
 	s.manNameErr = ""
 	s.manNameDialogID = grp.ID
@@ -360,7 +430,6 @@ func (s *State) openManBulkDialog(grp desktop.ManCodeGroup) {
 		return
 	}
 	s.manErr = ""
-	s.manMsg = ""
 	s.manDialogErr = ""
 	s.manBulkDialogID = grp.ID
 	s.selectManGroup(grp)
@@ -374,18 +443,18 @@ func (s *State) renderManNameDialog(c *ui.Context, p *palette) {
 	isRename := s.manNameDialogID != ""
 	modal := ui.Modal(c, &s.manNameDialogOpen, func() {
 		ui.Column(c).Width(420).Gap(14).Padding(6).Children(func() {
-			title := s.tr("新增組別", "New group")
+			title := s.tr("新增群組", "New group")
 			if isRename {
-				title = s.tr("重新命名組別", "Rename group")
+				title = s.tr("重新命名群組", "Rename group")
 			}
 			ui.Text(c, title).FontSize(17).Bold().TextColor(p.ink)
 			if s.manDialogErr != "" {
 				noticeBannerTone(c, p, p.bad, iconAlert, s.manDialogErr)
 			}
 			ui.Column(c).FillWidth().Gap(5).Children(func() {
-				ui.Text(c, s.tr("組別名稱", "Group name")).FontSize(13).FontWeight(500).TextColor(p.body)
+				ui.Text(c, s.tr("群組名稱", "Group name")).FontSize(13).FontWeight(500).TextColor(p.body)
 				in := ui.TextInput(c.Key("ic-name-dlg-in"), &s.manNameDialogValue).
-					Placeholder(s.tr("例如：主力商品", "e.g. Core items")).
+					Placeholder(s.tr("例如：這個月的主推", "e.g. Core items")).
 					FillWidth().AutoFocus().Disabled(s.manBusy)
 				if in.Changed() {
 					s.manNameErr = ""
@@ -444,7 +513,6 @@ func (s *State) saveManGroupNameDialog() {
 	}
 	s.manBusy = true
 	s.manErr = ""
-	s.manMsg = ""
 	s.manTransferNotice = ""
 	s.runAsync(func() {
 		saved, err := s.app.SaveManCodeGroup(req)
@@ -462,18 +530,15 @@ func (s *State) saveManGroupNameDialog() {
 				s.manGroups = groups
 			}
 			s.ensureManMaps()
-			if !isRename {
-				s.manExpanded[saved.ID] = true
-			}
 			s.selectManGroup(saved)
 			s.manNameDialogOpen = false
 			s.manNameErr = ""
 			s.manDialogErr = ""
 			s.bumpCatalogEpoch()
 			if isRename {
-				s.manMsg = s.tr("已更新組別名稱", "Group renamed")
+				s.toast(s.tr("已更新群組名稱", "Group renamed"))
 			} else {
-				s.manMsg = s.tr("已建立組別", "Group created")
+				s.toast(s.tr("已建立群組", "Group created"))
 			}
 		})
 	})
@@ -494,11 +559,11 @@ func (s *State) renderManBulkDialog(c *ui.Context, p *palette) {
 		ui.Column(c).Width(560).Gap(12).Padding(6).Children(func() {
 			ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
 				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-					ui.Text(c, fmt.Sprintf("%s — %s", s.tr("批次編輯代碼", "Bulk edit codes"), groupName)).FontSize(16.5).Bold().TextColor(p.ink).SingleLine()
-					ui.Text(c, s.tr("每行一筆，也支援空白、逗號或全形逗號分隔；重複代碼會自動略過。", "One per line, or separated by spaces/commas. Duplicates are removed automatically.")).
+					ui.Text(c, fmt.Sprintf("%s — %s", s.tr("編輯貨號清單", "Edit item codes"), groupName)).FontSize(16.5).Bold().TextColor(p.ink).SingleLine()
+					ui.Text(c, s.tr("每行一個貨號。重複的會自動略過。", "One item code per line. Duplicates are skipped.")).
 						FontSize(12.5).TextColor(p.muted)
 				})
-				ui.Text(c, fmt.Sprintf("%d %s", uniqueCount, s.tr("筆不重複", "unique"))).FontSize(12.5).FontWeight(600).TextColor(p.muted).NoWrap().FontFeatures("tnum")
+				ui.Text(c, fmt.Sprintf("%d %s", uniqueCount, s.tr("個貨號", "codes"))).FontSize(12.5).FontWeight(600).TextColor(p.muted).NoWrap().FontFeatures("tnum")
 			})
 			if s.manDialogErr != "" {
 				noticeBannerTone(c, p, p.bad, iconAlert, s.manDialogErr)
@@ -512,7 +577,7 @@ func (s *State) renderManBulkDialog(c *ui.Context, p *palette) {
 					s.manBulkDialogOpen = false
 					s.resetManEditorToSaved()
 				}
-				saveLbl := s.tr("儲存代碼", "Save codes")
+				saveLbl := s.tr("儲存", "Save")
 				if s.manBusy {
 					saveLbl = s.tr("儲存中…", "Saving…")
 				}
@@ -566,7 +631,7 @@ func (s *State) saveManBulkDialog() {
 			s.selectManGroup(updated)
 			s.manBulkDialogOpen = false
 			s.bumpCatalogEpoch()
-			s.manMsg = fmt.Sprintf(s.tr("已更新 %d 個代碼。", "Saved %d code(s)."), len(updated.Codes))
+			s.toast(fmt.Sprintf(s.tr("已儲存，共 %d 個貨號。", "Saved %d code(s)."), len(updated.Codes)))
 		})
 	})
 }
@@ -578,14 +643,14 @@ func (s *State) renderManImportDialog(c *ui.Context, p *palette) {
 	pageBusy := s.manBusy || s.manTransferKind != ""
 	modal := ui.Modal(c, &s.manImportConfirm, func() {
 		ui.Column(c).Width(440).Gap(14).Padding(6).Children(func() {
-			ui.Text(c, s.tr("取代全部組別？", "Replace all groups?")).FontSize(17).Bold().TextColor(p.ink)
-			ui.Text(c, s.tr("匯入會取代現有全部商品代碼組別。這個動作無法復原。", "Importing replaces every existing item-code group. This cannot be undone.")).
+			ui.Text(c, s.tr("用備份取代所有群組？", "Replace all groups?")).FontSize(17).Bold().TextColor(p.ink)
+			ui.Text(c, s.tr("目前的群組會全部換成備份檔裡的內容，無法復原。", "Importing replaces every existing item-code group. This cannot be undone.")).
 				FontSize(13.5).TextColor(p.body)
 			ui.Row(c).FillWidth().Justify(ui.End).Gap(8).Children(func() {
 				if softButton(c.Key("ic-imp-cancel"), p, s.tr("取消", "Cancel"), nil, pageBusy).Clicked() {
 					s.manImportConfirm = false
 				}
-				if dangerButton(c.Key("ic-imp-confirm"), p, s.tr("選擇檔案並匯入", "Choose a file and import"), iconUpload, pageBusy).Clicked() {
+				if dangerButton(c.Key("ic-imp-confirm"), p, s.tr("選擇備份檔", "Choose a backup"), iconUpload, pageBusy).Clicked() {
 					s.manImportConfirm = false
 					s.importManCodes()
 				}
@@ -608,9 +673,9 @@ func (s *State) renderManDeleteDialog(c *ui.Context, p *palette) {
 	}
 	modal := ui.Modal(c, &s.manDeleteConfirm, func() {
 		ui.Column(c).Width(420).Gap(14).Padding(6).Children(func() {
-			ui.Text(c, s.tr("刪除組別？", "Delete group?")).FontSize(17).Bold().TextColor(p.ink)
+			ui.Text(c, s.tr("刪除群組？", "Delete group?")).FontSize(17).Bold().TextColor(p.ink)
 			ui.Text(c, fmt.Sprintf(
-				s.tr("將刪除「%s」及其全部商品代碼。這個動作無法復原。", "This deletes “%s” and all of its item codes. This action cannot be undone."),
+				s.tr("「%s」和裡面的貨號清單會一起刪除，無法復原。", "This deletes “%s” and all of its item codes. This action cannot be undone."),
 				name,
 			)).FontSize(13.5).TextColor(p.body)
 			if s.manDialogErr != "" {
@@ -646,15 +711,15 @@ func (s *State) renderManUnsavedDialog(c *ui.Context, p *palette) {
 	}
 	modal := ui.Modal(c, &s.manUnsavedOpen, func() {
 		ui.Column(c).Width(420).Gap(14).Padding(6).Children(func() {
-			ui.Text(c, s.tr("放棄未儲存的變更？", "Discard unsaved changes?")).FontSize(17).Bold().TextColor(p.ink)
-			ui.Text(c, s.tr("商品代碼組別有尚未儲存的變更。如果現在離開，這些修改將會遺失。", "This item code group has unsaved changes. Leaving now will discard them.")).
+			ui.Text(c, s.tr("還有沒加入的貨號", "Some item codes are not added yet")).FontSize(17).Bold().TextColor(p.ink)
+			ui.Text(c, s.tr("輸入框裡的貨號還沒按「加入」，離開就會清掉。", "The codes in the box have not been added. Leaving now clears them.")).
 				FontSize(13.5).TextColor(p.body)
 			ui.Row(c).FillWidth().Justify(ui.End).Gap(8).Children(func() {
 				if softButton(c.Key("ic-unsaved-keep"), p, s.tr("繼續編輯", "Keep editing"), nil, false).Clicked() {
 					s.manUnsavedOpen = false
 					s.manPendingAction = nil
 				}
-				if dangerButton(c.Key("ic-unsaved-discard"), p, s.tr("放棄變更", "Discard"), nil, false).Clicked() {
+				if dangerButton(c.Key("ic-unsaved-discard"), p, s.tr("不要了，離開", "Discard"), nil, false).Clicked() {
 					act := s.manPendingAction
 					s.manUnsavedOpen = false
 					s.manPendingAction = nil
@@ -671,18 +736,6 @@ func (s *State) renderManUnsavedDialog(c *ui.Context, p *palette) {
 	}
 }
 
-func (s *State) isManEditorDirty() bool {
-	if s.manBulkDialogOpen {
-		return manEditorDirty(s.manGroups, s.manBulkDialogID, s.manEditName, s.manEditRaw, "")
-	}
-	for _, draft := range s.manPasteDrafts {
-		if strings.TrimSpace(draft) != "" {
-			return true
-		}
-	}
-	return manEditorDirty(s.manGroups, s.manSelectedID, s.manEditName, s.manEditRaw, s.manPasteDraft)
-}
-
 func (s *State) requestManAction(action func()) {
 	if s.isManEditorDirty() {
 		s.manPendingAction = action
@@ -693,7 +746,6 @@ func (s *State) requestManAction(action func()) {
 }
 
 func (s *State) resetManEditorToSaved() {
-	s.manPasteDraft = ""
 	if s.manPasteDrafts != nil {
 		clear(s.manPasteDrafts)
 	}
@@ -708,30 +760,13 @@ func (s *State) resetManEditorToSaved() {
 	}
 }
 
-func (s *State) startNewManGroup() {
-	s.manSelectedID = ""
-	s.manEditName = ""
-	s.manEditRaw = ""
-	s.manPasteDraft = ""
-	s.manNameErr = ""
-	s.manDialogErr = ""
-	s.manErr = ""
-	s.manMsg = ""
-	s.manDuplicateNotice = ""
-	s.manTransferNotice = ""
-	s.manFocusName = true
-}
-
 func (s *State) selectManGroup(g desktop.ManCodeGroup) {
 	s.manSelectedID = g.ID
 	s.manEditName = g.Name
 	s.manEditRaw = strings.Join(g.Codes, "\n")
-	s.manPasteDraft = ""
 	s.manNameErr = ""
 	s.manDialogErr = ""
 	s.manErr = ""
-	s.manMsg = ""
-	s.manDuplicateNotice = ""
 }
 
 func (s *State) openManImportConfirm() {
@@ -739,7 +774,6 @@ func (s *State) openManImportConfirm() {
 		return
 	}
 	s.manErr = ""
-	s.manMsg = ""
 	s.manTransferNotice = ""
 	s.manImportConfirm = true
 }
@@ -774,146 +808,10 @@ func (s *State) refreshManGroups() {
 					s.manSelectedID = ""
 					s.manEditName = ""
 					s.manEditRaw = ""
-					s.manPasteDraft = ""
 				}
 			} else if len(groups) > 0 && !s.isManEditorDirty() {
 				s.selectManGroup(groups[0])
 			}
-		})
-	})
-}
-
-func (s *State) saveManGroup() {
-	if s.manBusy || s.manTransferKind != "" {
-		return
-	}
-	s.manNameErr = validateManCodeGroupName(s.settings.Locale, s.manGroups, s.manSelectedID, s.manEditName)
-	s.manDialogErr = ""
-	if s.manNameErr != "" {
-		return
-	}
-	uniqueCodes, _ := uniqueManCodes(splitManCodes(s.manEditRaw))
-	req := desktop.SaveManCodeGroupRequest{
-		ID:    s.manSelectedID,
-		Name:  strings.TrimSpace(s.manEditName),
-		Codes: uniqueCodes,
-	}
-	s.manBusy = true
-	s.manErr = ""
-	s.manMsg = ""
-	s.manTransferNotice = ""
-	s.runAsync(func() {
-		saved, err := s.app.SaveManCodeGroup(req)
-		var groups []desktop.ManCodeGroup
-		if err == nil {
-			groups, _ = s.app.ListManCodeGroups()
-		}
-		s.update(func() {
-			s.manBusy = false
-			if err != nil {
-				s.manDialogErr = formatBackendError(s.settings.Locale, err)
-				return
-			}
-			if groups != nil {
-				s.manGroups = groups
-			}
-			s.selectManGroup(saved)
-			s.bumpCatalogEpoch()
-			s.manMsg = s.tr("組別已儲存", "Group saved")
-		})
-	})
-}
-
-func (s *State) addCodesToGroup(groupID, raw string) {
-	if s.manBusy || s.manTransferKind != "" || groupID == "" {
-		return
-	}
-	saved, ok := findManCodeGroup(s.manGroups, groupID)
-	if !ok {
-		return
-	}
-	incoming := splitManCodes(raw)
-	if len(incoming) == 0 {
-		return
-	}
-	s.ensureManMaps()
-	merged, added, skipped := mergeNewManCodes(saved.Codes, incoming)
-	if skipped > 0 {
-		s.manGroupDuplicate[groupID] = fmt.Sprintf(s.tr("已略過 %d 個重複代碼。", "Skipped %d duplicate code(s)."), skipped)
-	} else {
-		s.manGroupDuplicate[groupID] = ""
-	}
-	if len(added) == 0 {
-		s.manPasteDrafts[groupID] = ""
-		return
-	}
-	s.manBusy = true
-	s.manErr = ""
-	s.manDialogErr = ""
-	s.runAsync(func() {
-		updated, err := s.app.ReplaceManCodeGroupCodes(desktop.ReplaceManCodeGroupCodesRequest{
-			ID:    saved.ID,
-			Codes: merged,
-		})
-		s.update(func() {
-			s.manBusy = false
-			if err != nil {
-				s.manErr = formatBackendError(s.settings.Locale, err)
-				return
-			}
-			for i := range s.manGroups {
-				if s.manGroups[i].ID == updated.ID {
-					s.manGroups[i] = updated
-					break
-				}
-			}
-			s.manPasteDrafts[groupID] = ""
-			if s.manSelectedID == updated.ID {
-				s.manEditRaw = strings.Join(updated.Codes, "\n")
-			}
-			s.bumpCatalogEpoch()
-			s.manMsg = fmt.Sprintf(s.tr("已加入 %d 個代碼。", "Added %d code(s)."), len(added))
-		})
-	})
-}
-
-func (s *State) addCodesToSelectedGroup() {
-	s.addCodesToGroup(s.manSelectedID, s.manPasteDraft)
-}
-
-func (s *State) removeCodeFromGroup(groupID, code string) {
-	if s.manBusy || s.manTransferKind != "" {
-		return
-	}
-	saved, ok := findManCodeGroup(s.manGroups, groupID)
-	if !ok {
-		return
-	}
-	nextCodes := removeManCode(saved.Codes, code)
-	s.manBusy = true
-	s.manErr = ""
-	s.manDialogErr = ""
-	s.runAsync(func() {
-		updated, err := s.app.ReplaceManCodeGroupCodes(desktop.ReplaceManCodeGroupCodesRequest{
-			ID:    groupID,
-			Codes: nextCodes,
-		})
-		s.update(func() {
-			s.manBusy = false
-			if err != nil {
-				s.manErr = formatBackendError(s.settings.Locale, err)
-				return
-			}
-			for i := range s.manGroups {
-				if s.manGroups[i].ID == updated.ID {
-					s.manGroups[i] = updated
-					break
-				}
-			}
-			if s.manSelectedID == updated.ID {
-				s.manEditRaw = strings.Join(updated.Codes, "\n")
-			}
-			s.bumpCatalogEpoch()
 		})
 	})
 }
@@ -939,22 +837,19 @@ func (s *State) deleteManGroup(id string) {
 			}
 			s.manDeleteConfirm = false
 			s.ensureManMaps()
-			delete(s.manExpanded, id)
 			delete(s.manPasteDrafts, id)
 			delete(s.manGroupDuplicate, id)
 			s.manGroups = groups
 			s.manSelectedID = ""
 			s.manEditName = ""
 			s.manEditRaw = ""
-			s.manPasteDraft = ""
 			s.manNameErr = ""
 			s.manDialogErr = ""
-			s.manDuplicateNotice = ""
 			if len(groups) > 0 {
 				s.selectManGroup(groups[0])
 			}
 			s.bumpCatalogEpoch()
-			s.manMsg = s.tr("組別已刪除", "Group deleted")
+			s.toast(s.tr("群組已刪除", "Group deleted"))
 		})
 	})
 }
@@ -965,9 +860,7 @@ func (s *State) importManCodes() {
 	}
 	s.manTransferKind = "import"
 	s.manErr = ""
-	s.manMsg = ""
 	s.manTransferNotice = ""
-	s.manDuplicateNotice = ""
 	s.runAsync(func() {
 		res, err := s.app.ImportManCodeCatalog()
 		var groups []desktop.ManCodeGroup
@@ -991,13 +884,11 @@ func (s *State) importManCodes() {
 				s.manLoadErr = ""
 			}
 			s.manGroups = groups
-			s.manExpanded = make(map[string]bool)
 			s.manPasteDrafts = make(map[string]string)
 			s.manGroupDuplicate = make(map[string]string)
 			s.manSelectedID = ""
 			s.manEditName = ""
 			s.manEditRaw = ""
-			s.manPasteDraft = ""
 			s.manNameErr = ""
 			s.manDialogErr = ""
 			s.manSearch = ""
@@ -1005,7 +896,7 @@ func (s *State) importManCodes() {
 				s.selectManGroup(groups[0])
 			}
 			s.bumpCatalogEpoch()
-			s.manTransferNotice = fmt.Sprintf(s.tr("已匯入 %d 個組別。", "Imported %d group(s)."), len(groups))
+			s.manTransferNotice = fmt.Sprintf(s.tr("已還原 %d 個群組。", "Restored %d groups."), len(groups))
 		})
 	})
 }
@@ -1016,7 +907,6 @@ func (s *State) exportManCodes() {
 	}
 	s.manTransferKind = "export"
 	s.manErr = ""
-	s.manMsg = ""
 	s.manTransferNotice = ""
 	s.runAsync(func() {
 		res, err := s.app.ExportManCodeCatalog()
@@ -1029,7 +919,7 @@ func (s *State) exportManCodes() {
 			if res.Cancelled {
 				return
 			}
-			s.manTransferNotice = s.tr("已匯出商品代碼目錄：", "Exported item code catalog: ") + res.Path
+			s.manTransferNotice = s.tr("群組已備份到：", "Groups backed up to ") + res.Path
 		})
 	})
 }

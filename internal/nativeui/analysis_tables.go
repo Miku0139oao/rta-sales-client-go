@@ -404,7 +404,7 @@ func (s *State) currentDataContext(viewID string) []string {
 		ctx = append(ctx, fmt.Sprintf("%s: %s", s.tr("搜尋", "Search"), q))
 	}
 	if gn := s.currentGroupDisplayName(); gn != "" {
-		ctx = append(ctx, fmt.Sprintf("%s: %s", s.tr("推廣群組", "Promoter group"), gn))
+		ctx = append(ctx, fmt.Sprintf("%s: %s", s.tr("貨號群組", "Promoter group"), gn))
 	}
 	if !res.Complete || res.Pending || s.hasHydrationFailures() {
 		ctx = append(ctx, s.tr("部分資料", "Partial data"))
@@ -669,7 +669,7 @@ func (s *State) buildViewTables(viewID string) []analysisTable {
 		if len(focusGroups) == 0 {
 			return nil
 		}
-		focusCols := append(append([]analysisTableCol{{ID: "group", Label: pick("推廣群組", "Promoter group"), Format: colFmtText}}, rankCols...),
+		focusCols := append(append([]analysisTableCol{{ID: "group", Label: pick("貨號群組", "Promoter group"), Format: colFmtText}}, rankCols...),
 			analysisTableCol{ID: "curAmt", Label: pick("本期金額", "Current amt"), Format: colFmtMoney},
 			analysisTableCol{ID: "curQty", Label: pick("本期數量", "Current qty"), Format: colFmtNumber},
 		)

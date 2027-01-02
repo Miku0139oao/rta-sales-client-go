@@ -255,7 +255,6 @@ func TestTargetsMeetMinimumHitSizeAndThemeSettles(t *testing.T) {
 			"125336": "愛完全兒童藻油DHA 60粒",
 		}
 		st.ensureManMaps()
-		st.manExpanded["g1"] = true
 		st.settings.MCPTunnelID = "eypzpthib22bwt44"
 		st.settings.MCPTunnelSecret = "yg_4wVdIGSxM4TnsmBwtFwBU71iwrOXG-m9nsZQC540"
 		secondID, secondSecret, _ := mcptunnel.GenerateTunnelCredentials()
@@ -414,6 +413,62 @@ func TestTargetsMeetMinimumHitSizeAndThemeSettles(t *testing.T) {
 	st.productDetailOpen = false
 	tt.Frame()
 	tt.Advance(time.Second)
+	if snapDir != "" {
+		// Every dialog and the busier views, in both themes.
+		st.analysisSelected = map[string]bool{"S01": true, "S03": true}
+		st.analysisStores = []desktop.SalesAnalysisStore{{BusinessID: "S01", Label: "台北信義店"}, {BusinessID: "S02", Label: "台北中山店"}, {BusinessID: "S03", Label: "新北板橋店"}}
+		st.analysisPresets = []AnalysisPreset{
+			{ID: "pr1", Name: "北區月報", Pinned: true, PeriodMode: analysisModeMonth, MonthMode: "previous", Month: "2026-08", StoreIDs: []string{"S01", "S02"}, GroupID: "g1"},
+			{ID: "pr2", Name: "中秋檔期", PeriodMode: analysisModeRange, MonthMode: "fixed", From: "2026-09-10", To: "2026-09-25", StoreIDs: []string{"S01", "S02", "S03"}},
+		}
+		hist := func(id, name, from, to string, total float64) desktop.HistoryReport {
+			return desktop.HistoryReport{ID: id, Name: name, From: from, To: to, ScopeLabel: "3 間門店", SavedAt: "2026-12-01T09:00:00Z", Scope: "all", Complete: true,
+				Totals: analysiscore.SalesAnalysisTotals{NetSalesAmount: total}, Stores: st.analysisResult.Stores}
+		}
+		st.analysisHistory = []desktop.HistoryReport{hist("h1", "12 月全店", "2026-12-01", "2026-12-31", 1418000), hist("h2", "11 月全店", "2026-11-01", "2026-11-30", 1280000)}
+		st.historyLeftID, st.historyRightID = "h1", "h2"
+		for _, theme := range []string{"dark", "light"} {
+			st.settings.Theme = theme
+			shot := func(name string, set func(on bool)) {
+				set(true)
+				tt.Frame()
+				tt.Advance(time.Second)
+				saveSnap("20_" + name + "_" + theme)
+				set(false)
+				tt.Frame()
+				tt.Advance(time.Second)
+			}
+			shot("stores_modal", func(on bool) { st.analysisStoreModal = on })
+			shot("presets", func(on bool) {
+				st.presetsModalOpen = on
+				st.presetAction = map[bool]string{true: "rename"}[on]
+				st.presetSelectedID = "pr2"
+			})
+			shot("history", func(on bool) { st.historyModalOpen = on })
+			shot("columns", func(on bool) { st.columnPickerTable = map[bool]string{true: "stores"}[on] })
+			shot("insights", func(on bool) { st.analysisInsightsBasis = on })
+			if theme == "dark" {
+				shot("export", func(on bool) { st.exportModalOpen = on })
+				shot("filter", func(on bool) { st.analysisOpenFacet = map[bool]int{true: 1}[on] })
+				shot("query", func(on bool) { st.analysisQueryOpen = on })
+				shot("bulk", func(on bool) {
+					st.activePage = map[bool]string{true: pageItemCodes, false: pageAnalysis}[on]
+					st.openManBulkDialog(st.manGroups[0])
+					st.manBulkDialogOpen = on
+				})
+				for i, name := range []string{"overview", "stores", "categories", "focus", "products", "weekly"} {
+					shot("tab_"+name, func(on bool) { st.analysisTab = map[bool]int{true: i}[on] })
+				}
+				saved := st.analysisResult
+				shot("setup", func(on bool) {
+					st.analysisResult = map[bool]*desktop.SalesAnalysisResult{false: saved}[on]
+				})
+			}
+		}
+		st.settings.Theme = "dark"
+		tt.Frame()
+		tt.Advance(time.Second)
+	}
 
 	// Minimum window size smoke check (1024x680) across Excel, Settings/MCP & Analysis pages.
 	ttMin := ui.NewTester(st.View, 1024, 680)
@@ -462,6 +517,12 @@ func TestTargetsMeetMinimumHitSizeAndThemeSettles(t *testing.T) {
 	ttMin.Frame()
 	ttMin.Advance(time.Second)
 	saveMinSnap("13b_itemcodes_min_dark")
+	st.activePage = pageAnalysis
+	st.openProductDetails("238741", "瑞一寶關節4D羊奶粉")
+	ttMin.Frame()
+	ttMin.Advance(time.Second)
+	saveMinSnap("13c_product_min_dark")
+	st.productDetailOpen = false
 	st.settings.Theme = "light"
 	st.activePage = pageAnalysis
 	st.analysisTab = 0

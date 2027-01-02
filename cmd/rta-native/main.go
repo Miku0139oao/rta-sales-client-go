@@ -134,7 +134,17 @@ func main() {
 
 	uiState = nativeui.New(desktopApp, nativeui.Options{
 		SystemDarkFn: mygo.Theme.IsDark,
-		MCPServer:    mcpSrv,
+		SetThemeFn: func(theme string) {
+			source := mygo.ThemeSystem
+			switch theme {
+			case "light":
+				source = mygo.ThemeLight
+			case "dark":
+				source = mygo.ThemeDark
+			}
+			mygo.Theme.SetSource(source)
+		},
+		MCPServer: mcpSrv,
 	})
 
 	mygo.App.SetName("RTA 銷售分析")
@@ -148,6 +158,7 @@ func main() {
 	appCtx, cancelApp := context.WithCancel(context.Background())
 	desktop.Start(desktopApp, appCtx)
 
+	uiState.SyncNativeTheme() // before the window shows, so its title bar matches
 	mygo.App.WhenReady(func() {
 		mainWin = mygo.NewWindow(mygo.WindowOptions{
 			Title:           "RTA 銷售分析",
@@ -156,7 +167,7 @@ func main() {
 			MinWidth:        1024,
 			MinHeight:       680,
 			StateKey:        "main",
-			BackgroundColor: "light-dark(#F4F6F8, #0F1217)",
+			BackgroundColor: "light-dark(#F2F5F8, #14181D)",
 			Content:         ui.View(uiState.View),
 		})
 		uiState.SetWindow(mainWin)

@@ -87,7 +87,7 @@ func (s *State) renderAccountsPage(c *ui.Context, p *palette) {
 					cardBg := p.card
 					cardBorder := p.line
 					if !pr.Enabled {
-						cardBg = p.panelInset.Mix(p.card, 0.45)
+						cardBg = p.pageBottom.Mix(p.card, 0.35) // sinks toward the page in both themes
 						cardBorder = p.subtleLine
 					}
 

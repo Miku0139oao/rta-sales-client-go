@@ -71,7 +71,7 @@ func (s *State) renderInsightsCard(c *ui.Context, p *palette) {
 		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Wrap().Children(func() {
 			ui.Text(c, s.tr("分析重點", "Key insights")).FontSize(16).Bold().TextColor(p.ink).Role(ui.RoleHeading)
 			ui.Spacer(c)
-			ui.Text(c, s.tr("本機計算，不外傳資料", "Local calculation, no data leaves device")).FontSize(12.5).TextColor(p.muted)
+			ui.Text(c, s.tr("點商品看詳情", "Click a product for details")).FontSize(12.5).TextColor(p.muted)
 		})
 
 		if rep.Reason != reasonReady {
@@ -143,9 +143,9 @@ func (s *State) renderInsightsCard(c *ui.Context, p *palette) {
 									s.tr("上期", "Prev"), formatHKDMoney(ins.Previous, false),
 									s.tr("本期", "Cur"), formatHKDMoney(ins.Current, false), rateStr)
 							} else if ins.Kind == "returns" {
-								basis = s.tr("退款金額的絕對值；不推定退貨原因。", "Absolute refund amount; does not infer return cause.")
+								basis = s.tr("本期退款合計", "Refunds this period")
 							} else {
-								basis = s.tr("依本期淨銷售額排序。", "Ranked by current-period net sales.")
+								basis = s.tr("本期淨銷售額最高", "Highest net sales this period")
 							}
 							ui.Box(c).FillWidth().Height(1).Background(p.subtleLine.Alpha(0.8)).Margin(2, 0, 1, 0)
 							ui.Text(c, basis).FontSize(12.5).TextColor(p.body.Mix(p.muted, 0.55)).FontFeatures("tnum")
@@ -159,7 +159,7 @@ func (s *State) renderInsightsCard(c *ui.Context, p *palette) {
 
 		// Collapsible methodology & sales contributions disclosure
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-			lbl := s.tr("計算依據與範圍（門店／分類差額拆解）", "Calculation basis & contributions")
+			lbl := s.tr("增減來自哪些門店和分類", "Which stores and categories changed")
 			ic := iconChevronRight
 			if s.analysisInsightsBasis {
 				ic = iconChevronDown
@@ -170,21 +170,13 @@ func (s *State) renderInsightsCard(c *ui.Context, p *palette) {
 		})
 
 		if s.analysisInsightsBasis {
-			ui.Column(c).FillWidth().Padding(12, 14, 12, 14).Gap(8).Radius(10).Background(p.panelInset).Border(1, p.subtleLine).Children(func() {
-				if rep.Current != nil {
-					ui.Text(c, fmt.Sprintf("%s · %s — %s", periodDisplayLabel(*rep.Current, s.settings.Locale), rep.Current.From, rep.Current.To)).
-						FontSize(12.5).TextColor(p.body)
+			ui.Column(c).FillWidth().Gap(10).Children(func() {
+				if rep.Current != nil && rep.Previous != nil {
+					ui.Text(c, fmt.Sprintf(s.tr("%s 和 %s 相比。兩邊各自加總都等於總差額，只列出數字，不代表原因。", "%s compared with %s. Each list adds up to the overall change; it does not explain why."),
+						formatHumanRange(s.settings.Locale, rep.Current.From, rep.Current.To),
+						formatHumanRange(s.settings.Locale, rep.Previous.From, rep.Previous.To))).
+						FontSize(13).TextColor(p.muted)
 				}
-				if rep.Previous != nil {
-					ui.Text(c, fmt.Sprintf("%s · %s — %s", periodDisplayLabel(*rep.Previous, s.settings.Locale), rep.Previous.From, rep.Previous.To)).
-						FontSize(12.5).TextColor(p.body)
-				}
-				ui.Text(c, s.tr("成長與下滑以完整、相同門店範圍的期間總額差排序；未按期間天數調整，也不推測成因。",
-					"Growth and decline rank total net sales differences across complete, identical store sets without day-count adjustment or causal claims.")).
-					FontSize(12.5).TextColor(p.muted)
-				ui.Text(c, s.tr("重點依目前畫面篩選計算；點商品可追查該編碼在報表內的完整門店與期間資料，詳情不套用分類篩選。",
-					"Insights follow the current screen filter; click a product to inspect its full store and period details without category filters.")).
-					FontSize(12.5).TextColor(p.muted)
 				s.renderContributionsSection(c, p, rep.Contributions)
 			})
 		}
@@ -194,37 +186,23 @@ func (s *State) renderInsightsCard(c *ui.Context, p *palette) {
 func (s *State) renderContributionsSection(c *ui.Context, p *palette, data salesContributions) {
 	if !data.Ready || data.Store == nil || data.Category == nil {
 		if reason := insightReasonMessage(data.Reason, s.settings.Locale); reason != "" {
-			ui.Text(c, s.tr("差額拆解已停用：", "Contributions suppressed: ")+reason).FontSize(12.5).TextColor(p.warn.ink)
+			ui.Text(c, s.tr("目前算不出來：", "Not available: ")+reason).FontSize(12.5).TextColor(p.warn.ink)
 		}
 		return
 	}
 	uncat := s.tr("未分類", "Uncategorized")
-	ui.Column(c).FillWidth().Gap(8).Margin(6, 0, 0, 0).Children(func() {
-		ui.Box(c).FillWidth().Height(1).Background(p.line)
-		ui.Text(c, s.tr("下面把同一篩選後的港元淨銷售差額，分別按門店與最上層分類加總。兩個拆解各自對回總差額，不可相加，也不表示因果。",
-			"Below, the same filtered HKD net sales change is summed by store and by top-level category. Both reconcile to the overall delta; do not add them together.")).
-			FontSize(12.5).TextColor(p.muted)
-		ui.Text(c, s.tr("只在兩期明細完整、門店集合相同時拆解；可比範圍內沒有列才當零。金額是加總後的淨銷售額，不是占比。總差額為負或接近零時，不以百分比解讀貢獻。",
-			"Computed only when both periods are complete across the exact same stores. Amounts are HKD net sales deltas, not shares; percentages are omitted.")).
-			FontSize(12.5).TextColor(p.muted)
-
+	ui.Row(c).FillWidth().Gap(28).AlignItems(ui.Start).Children(func() {
 		views := []*contributionDimensionView{data.Store, data.Category}
 		for _, view := range views {
-			title := s.tr("依門店拆解", "By store")
+			title := s.tr("門店", "Stores")
 			if view.Dimension == "category" {
-				title = s.tr("依最上層分類拆解", "By top-level category")
+				title = s.tr("大類", "Departments")
 			}
-			ui.Column(c.Key("contrib-dim-"+view.Dimension)).FillWidth().Gap(5).Padding(10, 12, 10, 12).Radius(8).Background(p.cardInner).Border(1, p.subtleLine).Children(func() {
-				ui.Text(c, title).FontSize(12.5).Bold().TextColor(p.ink)
-				if view.Dimension == "category" {
-					ui.Text(c, s.tr("以最上層的「大類」統計。",
-						"Grouped by top-level department.")).
-						FontSize(12.5).TextColor(p.muted)
-					if len(view.Transfers) > 0 {
-						ui.Text(c, s.tr("同一分類代碼在兩期名稱不同時會標示，不當成新分類。",
-							"Renamed category codes are flagged below instead of treated as new categories.")).
-							FontSize(12.5).TextColor(p.warn.ink)
-					}
+			ui.Column(c.Key("contrib-dim-" + view.Dimension)).Grow(1).Basis(0).MinWidth(0).Gap(6).Children(func() {
+				ui.Text(c, title).FontSize(14).Bold().TextColor(p.ink)
+				if view.Dimension == "category" && len(view.Transfers) > 0 {
+					ui.Text(c, s.tr("有些分類改過名稱，列在下面。", "Some categories were renamed; they are listed below.")).
+						FontSize(12.5).TextColor(p.warn.ink)
 				}
 				if len(view.Gains) == 0 && len(view.Losses) == 0 && view.Remainder == nil {
 					ui.Text(c, s.tr("此篩選目前沒有可列出的增減項目。", "No store or category gains or losses to list for this filter.")).
@@ -244,12 +222,12 @@ func (s *State) renderContributionsSection(c *ui.Context, p *palette, data sales
 					}
 				}
 				if view.Remainder != nil {
-					ui.Text(c, fmt.Sprintf(s.tr("其餘 %d 組合計 %s，與上列一併對回總差額。", "Remaining %d groups total %s and complete the overall delta."),
+					ui.Text(c, fmt.Sprintf(s.tr("其他 %d 項合計 %s", "%d others, %s in total"),
 						view.Remainder.Count, formatHKDMoney(view.Remainder.Delta, true))).
 						FontSize(12.5).TextColor(p.muted).FontFeatures("tnum")
 				}
 				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Padding(4, 0, 0, 0).BorderWidth(1, 0, 0, 0).BorderColor(p.line).Children(func() {
-					ui.Text(c, s.tr("篩選後總差額", "Filtered overall change")).FontSize(12.5).FontWeight(600).TextColor(p.ink).Grow(1)
+					ui.Text(c, s.tr("總差額", "Overall change")).FontSize(12.5).FontWeight(600).TextColor(p.ink).Grow(1)
 					ui.Text(c, formatHKDMoney(view.TotalDelta, true)).FontSize(12.5).Bold().TextColor(deltaColor(p, view.TotalDelta, true)).NoWrap().FontFeatures("tnum")
 				})
 				if view.Dimension == "category" && len(view.Transfers) > 0 {

@@ -416,7 +416,7 @@ func (s *State) renderMonthPicker(c *ui.Context, p *palette) {
 					}
 				})
 			})
-			pop.Background(p.card)
+			pop.Background(p.overlay)
 			if pop.Dismissed() {
 				s.monthPickerOpen = false
 			}
@@ -618,7 +618,7 @@ func (s *State) renderReportHeader(c *ui.Context, p *palette, busy bool) {
 func attachMenu(p *palette, button ui.Element, build func(m *ui.Menu)) {
 	button.PopoverMenuButton(build, ui.PopoverMenuButtonOptions{
 		At: ui.AnchorBottomEnd, Self: ui.AnchorTopEnd,
-		Panel: func(panel ui.Element) { panel.Radius(12).Background(p.card) },
+		Panel: func(panel ui.Element) { panel.Radius(12).Background(p.overlay) },
 	})
 }
 
@@ -845,7 +845,7 @@ func (s *State) renderGlobalFilterBar(c *ui.Context, p *palette) {
 			if s.analysisOpenFacet > 0 {
 				open := true
 				pop := ui.Popover(c.Key("filter-pop"), button, &open, func() { s.renderFilterPanel(c, p) })
-				pop.Background(p.card)
+				pop.Background(p.overlay)
 				if pop.Dismissed() || !open {
 					s.analysisOpenFacet = 0
 				}

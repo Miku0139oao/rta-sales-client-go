@@ -111,16 +111,16 @@ func validateManCodeGroupName(locale string, groups []desktop.ManCodeGroup, edit
 	en := locale == "en"
 	if name == "" {
 		if en {
-			return "This field is required"
+			return "Enter a name"
 		}
-		return "此欄位為必填"
+		return "請輸入名稱"
 	}
 	for _, g := range groups {
 		if g.ID != editingID && g.Name == name {
 			if en {
 				return "A group with this name already exists"
 			}
-			return "組別名稱已存在"
+			return "已存在同名的群組"
 		}
 	}
 	return ""
