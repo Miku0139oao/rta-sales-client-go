@@ -76,7 +76,7 @@ func truncateRunes(s string, max int) string {
 
 func buildHistoryReportFromLive(
 	res *desktop.SalesAnalysisResult,
-	curItems []analysiscore.SalesAnalysisItem,
+	current *rowSums, // nil when the rows are not loaded
 	profileID, accountName, savedAt string,
 	f itemFilterSpec,
 	locale string,
@@ -101,20 +101,21 @@ func buildHistoryReportFromLive(
 	for _, st := range res.Stores {
 		tot := st.Totals
 		if scoped {
-			var filtered []analysiscore.SalesAnalysisItem
-			for _, it := range curItems {
-				if it.StoreID == st.BusinessID && itemMatchesFilter(it, f) {
-					filtered = append(filtered, it)
+			var agg rowSum
+			if current != nil {
+				for i := range current.store {
+					if current.store[i].hit && current.rows.stores[i].id == st.BusinessID {
+						agg.merge(&current.store[i])
+					}
 				}
 			}
-			agg := aggregateItems(filtered)
 			tot = analysiscore.SalesAnalysisTotals{
-				SaleQuantity:   agg.SaleQuantity,
-				SaleAmount:     agg.SaleAmount,
-				ReturnQuantity: agg.ReturnQuantity,
-				ReturnAmount:   agg.ReturnAmount,
-				NetQuantity:    agg.NetQuantity,
-				NetSalesAmount: agg.NetSalesAmount,
+				SaleQuantity:   agg.saleQty,
+				SaleAmount:     agg.sale,
+				ReturnQuantity: agg.returnQty,
+				ReturnAmount:   agg.returned,
+				NetQuantity:    agg.netQty,
+				NetSalesAmount: agg.net,
 			}
 		}
 		cp := st
@@ -306,8 +307,8 @@ func (s *State) buildCurrentHistoryReport() *desktop.HistoryReport {
 	}
 	f := s.currentFilterSpec()
 	scoped := f.hasProductScope() || f.ExcludeZeroGifts || f.ExcludeStamps
-	curItems := s.analysisPeriodItems["current"]
-	if scoped && s.analysisExpired && len(curItems) == 0 {
+	current := s.periodSums("current")
+	if scoped && s.analysisExpired && (current == nil || len(current.rows.rows) == 0) {
 		return nil
 	}
 	curTotals := s.analysisResult.Totals
@@ -325,7 +326,7 @@ func (s *State) buildCurrentHistoryReport() *desktop.HistoryReport {
 	}
 	rec := buildHistoryReportFromLive(
 		s.analysisResult,
-		curItems,
+		current,
 		s.analysisProfileID,
 		s.currentAccountDisplayName(),
 		s.analysisSavedAt,

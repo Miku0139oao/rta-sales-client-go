@@ -191,10 +191,10 @@ func TestProductDetailsPutSellingStoresFirst(t *testing.T) {
 	st.analysisResult = &desktop.SalesAnalysisResult{From: "2026-08-01", To: "2026-08-31", Complete: true, Periods: []analysiscore.SalesAnalysisPeriodResult{
 		period("current", "2026-08-01", "2026-08-31"), period("previous", "2026-07-01", "2026-07-31"),
 	}}
-	st.analysisPeriodItems = map[string][]analysiscore.SalesAnalysisItem{
+	st.analysisPeriodItems = packPeriods(map[string][]analysiscore.SalesAnalysisItem{
 		"current":  {sale("S01", 100, 1), sale("S03", 300, 3)},
 		"previous": {sale("S02", 500, 5)},
-	}
+	})
 	tt := ui.NewTester(st.View, 1024, 680)
 	tt.Frame()
 	st.openProductDetails("A1", "托特包")

@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/Miku0139oao/rta-sales-client-go/desktop"
-	"github.com/Miku0139oao/rta-sales-client-go/internal/analysiscore"
 	"github.com/Miku0139oao/rta-sales-client-go/internal/reportexport"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -620,6 +619,7 @@ func (s *State) resetAllInMemoryStateAfterClear() {
 	s.manUnsavedOpen = false
 	s.manPendingAction = nil
 	s.latestArticleNames = make(map[string]string)
+	s.manMatches = nil
 
 	// Sales analysis & history & filters
 	s.analysisProfileID = ""
@@ -654,7 +654,7 @@ func (s *State) resetAllInMemoryStateAfterClear() {
 	s.analysisTotal = 0
 	s.analysisScope = ""
 	s.clearAnalysisDerived()
-	s.analysisPeriodItems = make(map[string][]analysiscore.SalesAnalysisItem)
+	s.analysisPeriodItems = make(map[string]*periodRows)
 	s.analysisItemsEpoch++
 	s.analysisHydrationGen++
 	s.analysisPeriodItemsOp = ""

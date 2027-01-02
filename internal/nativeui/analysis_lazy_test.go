@@ -199,7 +199,7 @@ func TestLazyHydrationLoadsOnlyActiveViewPeriods(t *testing.T) {
 	st.update(func() {
 		st.analysisTab = 4
 		st.analysisItemPeriod = "yearAgo"
-		st.analysisItemResult = reportexport.UnpackedItemPage{Total: 99, Limit: 50, Items: st.analysisPeriodItems["current"]}
+		st.analysisItemResult = reportexport.UnpackedItemPage{Total: 99, Limit: 50, Items: make([]analysiscore.SalesAnalysisItem, 3)}
 		st.analysisHydrationFailures["yearAgo"] = "boom"
 		st.syncHydrationErrSummary()
 		st.refreshItemsPage()
@@ -258,11 +258,11 @@ func TestDerivedAnalysisCacheInvalidatesOnStateChanges(t *testing.T) {
 	}
 	st.analysisOpID = "op-cache"
 	st.analysisPeriodItemsOp = "op-cache"
-	st.analysisPeriodItems = map[string][]analysiscore.SalesAnalysisItem{
+	st.analysisPeriodItems = packPeriods(map[string][]analysiscore.SalesAnalysisItem{
 		"current":  current.Items,
 		"previous": previous.Items,
 		"yearAgo":  yearAgo.Items,
-	}
+	})
 	st.analysisItemsEpoch++
 
 	firstTotals := st.computePeriodTotals("current")
@@ -301,8 +301,8 @@ func TestDerivedAnalysisCacheInvalidatesOnStateChanges(t *testing.T) {
 	if beforeEpoch.NetSalesAmount != 335 {
 		t.Fatalf("scoped totals = %v, want 335", beforeEpoch.NetSalesAmount)
 	}
-	st.analysisPeriodItems["current"] = append([]analysiscore.SalesAnalysisItem(nil), st.analysisPeriodItems["current"]...)
-	st.analysisPeriodItems["current"][0].NetSalesAmount = 1000
+	current.Items[0].NetSalesAmount = 1000
+	st.analysisPeriodItems["current"] = packItems(current.Items)
 	st.analysisItemsEpoch++
 	afterEpoch := st.computePeriodTotals("current")
 	if afterEpoch == beforeEpoch || afterEpoch.NetSalesAmount != 1225 {
@@ -381,7 +381,7 @@ func TestIncompleteWorkflowResultLoadsItsRowsAndMemo(t *testing.T) {
 		st.analysisExpired = true
 		st.analysisMemo = stale
 		st.analysisPeriodItemsOp = "op-previous"
-		st.analysisPeriodItems = map[string][]analysiscore.SalesAnalysisItem{"current": {{ArticleCode: "OLD"}}}
+		st.analysisPeriodItems = packPeriods(map[string][]analysiscore.SalesAnalysisItem{"current": {{ArticleCode: "OLD"}}})
 		st.adoptIncompleteWorkflowResult(result)
 		if st.analysisMemo == stale {
 			t.Error("previous report's memo is still shown")

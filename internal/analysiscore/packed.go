@@ -153,12 +153,12 @@ func appendJSONFloat(out []byte, value float64) []byte {
 
 func (p *SalesAnalysisPackedItems) UnmarshalJSON(data []byte) error {
 	var compact struct {
-		K         string            `json:"k"`
-		D         []string          `json:"d"`
-		R         []json.RawMessage `json:"r"`
-		PeriodKey string            `json:"periodKey"`
-		Dict      []string          `json:"dict"`
-		Rows      []json.RawMessage `json:"rows"`
+		K         string     `json:"k"`
+		D         []string   `json:"d"`
+		R         packedRows `json:"r"`
+		PeriodKey string     `json:"periodKey"`
+		Dict      []string   `json:"dict"`
+		Rows      packedRows `json:"rows"`
 	}
 	if err := json.Unmarshal(data, &compact); err != nil {
 		return err
@@ -168,19 +168,112 @@ func (p *SalesAnalysisPackedItems) UnmarshalJSON(data []byte) error {
 	if len(p.Dict) == 0 {
 		p.Dict = compact.Dict
 	}
-	rawRows := compact.R
-	if len(rawRows) == 0 {
-		rawRows = compact.Rows
+	p.Rows = compact.R
+	if len(p.Rows) == 0 {
+		p.Rows = compact.Rows
 	}
-	p.Rows = make([]SalesAnalysisPackedRow, 0, len(rawRows))
-	for _, raw := range rawRows {
-		row, err := unmarshalPackedRow(raw)
+	if p.Rows == nil {
+		p.Rows = []SalesAnalysisPackedRow{}
+	}
+	return nil
+}
+
+// packedRows decodes the rows of a saved report. They are plain arrays of
+// numbers, which encoding/json would take one allocation and one pass each for.
+type packedRows []SalesAnalysisPackedRow
+
+func (r *packedRows) UnmarshalJSON(data []byte) error {
+	if rows, ok := scanPackedRows(data); ok {
+		*r = rows
+		return nil
+	}
+	// Older reports saved rows as objects.
+	var raw []json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	rows := make([]SalesAnalysisPackedRow, 0, len(raw))
+	for _, value := range raw {
+		row, err := unmarshalPackedRow(value)
 		if err != nil {
 			return err
 		}
-		p.Rows = append(p.Rows, row)
+		rows = append(rows, row)
 	}
+	*r = rows
 	return nil
+}
+
+// scanPackedRows reads [[1,2.5],[3]] and reports false for anything else. data
+// is a JSON value encoding/json has already checked.
+func scanPackedRows(data []byte) ([]SalesAnalysisPackedRow, bool) {
+	data = bytes.TrimSpace(data)
+	if len(data) < 2 || data[0] != '[' {
+		return nil, false
+	}
+	rows := make([]SalesAnalysisPackedRow, 0, bytes.Count(data, []byte{'['})-1)
+	data = data[1:]
+	for {
+		data = bytes.TrimLeft(data, " \t\r\n,")
+		if len(data) == 1 && data[0] == ']' {
+			return rows, true
+		}
+		if len(data) == 0 || data[0] != '[' {
+			return nil, false
+		}
+		end := bytes.IndexByte(data, ']')
+		if end < 0 {
+			return nil, false
+		}
+		var values [22]float64
+		rest, count := data[1:end], 0
+		for len(rest) > 0 {
+			var token []byte
+			if comma := bytes.IndexByte(rest, ','); comma >= 0 {
+				token, rest = rest[:comma], rest[comma+1:]
+			} else {
+				token, rest = rest, nil
+			}
+			value, ok := parsePackedNumber(bytes.TrimSpace(token))
+			if !ok {
+				return nil, false
+			}
+			if count < len(values) {
+				values[count] = value
+			}
+			count++
+		}
+		rows = append(rows, packedRowFromValues(&values))
+		data = data[end+1:]
+	}
+}
+
+func parsePackedNumber(token []byte) (float64, bool) {
+	if len(token) > 0 && len(token) <= 15 {
+		whole := 0
+		for _, c := range token {
+			if c < '0' || c > '9' {
+				whole = -1
+				break
+			}
+			whole = whole*10 + int(c-'0')
+		}
+		if whole >= 0 {
+			return float64(whole), true
+		}
+	}
+	value, err := strconv.ParseFloat(string(token), 64)
+	return value, err == nil
+}
+
+func packedRowFromValues(v *[22]float64) SalesAnalysisPackedRow {
+	return SalesAnalysisPackedRow{
+		S: int(v[0]), Ac: int(v[1]), An: int(v[2]), Br: int(v[3]),
+		C1: int(v[4]), K1: int(v[5]), C2: int(v[6]), K2: int(v[7]),
+		C3: int(v[8]), K3: int(v[9]), C4: int(v[10]), K4: int(v[11]),
+		C5: int(v[12]), K5: int(v[13]),
+		T: v[14], Sq: v[15], Sa: v[16], Rq: v[17], Rt: v[18], Ra: v[19], Nq: v[20], Ns: v[21],
+	}
 }
 
 func unmarshalPackedRow(raw json.RawMessage) (SalesAnalysisPackedRow, error) {
@@ -190,19 +283,9 @@ func unmarshalPackedRow(raw json.RawMessage) (SalesAnalysisPackedRow, error) {
 		if err := json.Unmarshal(trim, &values); err != nil {
 			return SalesAnalysisPackedRow{}, err
 		}
-		at := func(i int) float64 {
-			if i >= 0 && i < len(values) {
-				return values[i]
-			}
-			return 0
-		}
-		return SalesAnalysisPackedRow{
-			S: int(at(0)), Ac: int(at(1)), An: int(at(2)), Br: int(at(3)),
-			C1: int(at(4)), K1: int(at(5)), C2: int(at(6)), K2: int(at(7)),
-			C3: int(at(8)), K3: int(at(9)), C4: int(at(10)), K4: int(at(11)),
-			C5: int(at(12)), K5: int(at(13)),
-			T: at(14), Sq: at(15), Sa: at(16), Rq: at(17), Rt: at(18), Ra: at(19), Nq: at(20), Ns: at(21),
-		}, nil
+		var all [22]float64
+		copy(all[:], values)
+		return packedRowFromValues(&all), nil
 	}
 	var row SalesAnalysisPackedRow
 	if err := json.Unmarshal(trim, &row); err != nil {

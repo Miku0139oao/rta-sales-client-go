@@ -168,7 +168,7 @@ func TestTargetsMeetMinimumHitSizeAndThemeSettles(t *testing.T) {
 		st.analysisResult.Periods[1].Stores = st.analysisResult.Stores
 		st.analysisResult.Periods[2].Stores = st.analysisResult.Stores
 		st.analysisPeriodItemsOp = st.analysisResult.OperationID
-		st.analysisPeriodItems = map[string][]analysiscore.SalesAnalysisItem{
+		st.analysisPeriodItems = packPeriods(map[string][]analysiscore.SalesAnalysisItem{
 			"current": {
 				{StoreID: "S01", Category1: "保健食品", ArticleCode: "929828", ArticleName: "樂道三七金裝植物膠囊60粒", NetSalesAmount: 1958.32, SaleAmount: 1958.32, NetQuantity: 12},
 				{StoreID: "S01", Category1: "營養奶品", ArticleCode: "238741", ArticleName: "瑞一寶關節4D羊奶粉", NetSalesAmount: 75628.53, SaleAmount: 81067.53, ReturnAmount: 5439, ReturnQuantity: 18, NetQuantity: 210},
@@ -184,7 +184,7 @@ func TestTargetsMeetMinimumHitSizeAndThemeSettles(t *testing.T) {
 				{StoreID: "S01", Category1: "營養奶品", ArticleCode: "238741", ArticleName: "瑞一寶關節4D羊奶粉", NetSalesAmount: 48000, SaleAmount: 48000, NetQuantity: 120},
 				{StoreID: "S01", Category1: "包袋配件", ArticleCode: "A1001", ArticleName: "經典極簡托特包", NetSalesAmount: 150000, SaleAmount: 150000, NetQuantity: 205},
 			},
-		}
+		})
 		_ = snapDir
 	}
 

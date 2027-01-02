@@ -696,10 +696,16 @@ func (s *State) buildViewTables(viewID string) []analysisTable {
 		}
 
 	case tabProducts:
-		items := s.allFilteredSortedProductRows()
-		pRows := make([]analysisTableRow, 0, len(items))
+		period := s.analysisPeriodItems[s.effectiveItemPeriodKey()]
+		count, itemAt := len(s.analysisItemResult.Items), func(i int) analysiscore.SalesAnalysisItem { return s.analysisItemResult.Items[i] }
+		if period != nil {
+			order := s.productRowOrder(s.effectiveItemPeriodKey(), period)
+			count, itemAt = len(order), func(i int) analysiscore.SalesAnalysisItem { return period.item(order[i]) }
+		}
+		pRows := make([]analysisTableRow, 0, count)
 		uncat := pick("未分類", "Uncategorized")
-		for _, it := range items {
+		for i := range count {
+			it := itemAt(i)
 			cat := it.Category4
 			if cat == "" {
 				cat = it.Category5

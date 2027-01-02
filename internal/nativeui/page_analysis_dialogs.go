@@ -2,6 +2,7 @@ package nativeui
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -124,14 +125,17 @@ func (s *State) renderProductDetailsModal(c *ui.Context, p *palette) {
 		return
 	}
 	guardedModal(c, &s.productDetailOpen, s.tableActionBusy, func() {
-		data := buildProductDetailData(
-			s.productDetailCode,
-			s.productDetailName,
-			s.analysisResult.Periods,
-			s.analysisPeriodItems,
-			s.productDetailPeriod,
-			s.settings.Locale,
-		)
+		data := rowsValue(s, "product-detail:"+strings.Join([]string{s.productDetailCode, s.productDetailName, s.productDetailPeriod}, "\x00"), func() productDetailData {
+			return buildProductDetailData(
+				s.productDetailCode,
+				s.productDetailName,
+				s.analysisResult.Periods,
+				s.analysisPeriodItems,
+				s.productDetailPeriod,
+				s.settings.Locale,
+			)
+		})
+		data.PeriodRows = slices.Clone(data.PeriodRows) // changed below
 		// Reflect per-period hydration failures in status labels (matching Wails ProductDetailsDialog).
 		failedStatus := s.tr("載入失敗", "Failed")
 		for i := range data.PeriodRows {

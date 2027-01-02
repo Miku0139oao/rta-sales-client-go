@@ -645,11 +645,24 @@ func (s *State) buildExportMenu(m *ui.Menu) {
 	if view == tabHistory {
 		return
 	}
+	ready := s.activeViewItemsReady()
+	if view == tabProducts {
+		// This table has a line per store and product, so it is only built
+		// once it is asked for, and not kept.
+		disabled := !ready || s.analysisItemResult.Total == 0
+		m.Separator()
+		if m.Item(s.tr("只匯出這一頁（Excel）", "This page only (Excel)")).Disabled(disabled).Chosen() {
+			s.exportViewTablesExcel(view, s.buildViewTables(view))
+		}
+		if m.Item(s.tr("複製這一頁的表格", "Copy this page's table")).Disabled(disabled).Chosen() {
+			s.copyTableTSV(s.buildViewTables(view)[0])
+		}
+		return
+	}
 	tables := s.viewTablesFor(view)
 	if len(tables) == 0 {
 		return
 	}
-	ready := s.activeViewItemsReady()
 	anyRows := false
 	for _, t := range tables {
 		anyRows = anyRows || len(t.Rows) > 0
@@ -899,10 +912,8 @@ func (s *State) renderFilterPanel(c *ui.Context, p *palette) {
 			s.analysisOpenFacet = level + 1
 			s.analysisFacetSearch = ""
 		}
-		filter := s.currentFilterSpec()
-		items := s.analysisPeriodItems["current"]
-		options := derivedValue(s, "facet-options:"+strconv.Itoa(level), func() []string {
-			return facetOptionsForLevel(items, filter, level)
+		options := rowsValue(s, "facet-options:"+strconv.Itoa(level), func() []string {
+			return s.analysisPeriodItems["current"].facetOptions(s.currentFilterSpec(), level)
 		})
 		query := strings.ToLower(strings.TrimSpace(s.analysisFacetSearch))
 		var matches []string

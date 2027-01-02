@@ -21,38 +21,58 @@ type derivedSignatureCache struct {
 	entries   map[string]any
 }
 
-func derivedValue[T any](s *State, key string, build func() T) T {
-	signature := s.analysisDerivedSignature()
-	cache := &s.analysisDerived
-	if cache.signature != signature {
+func (cache *derivedSignatureCache) sync(signature string) {
+	if cache.signature != signature || cache.entries == nil {
 		cache.signature = signature
 		cache.entries = make(map[string]any, 16)
 	}
+}
+
+func cachedValue[T any](cache *derivedSignatureCache, key string, build func() T) T {
 	if cached, ok := cache.entries[key]; ok {
 		if typed, ok := cached.(T); ok {
 			return typed
 		}
 	}
 	value := build()
-	if cache.entries == nil {
-		cache.entries = make(map[string]any, 16)
-	}
 	cache.entries[key] = value
 	return value
+}
+
+// derivedValue memoizes what depends on anything the analysis page shows.
+func derivedValue[T any](s *State, key string, build func() T) T {
+	s.analysisDerived.sync(s.analysisDerivedSignature())
+	return cachedValue(&s.analysisDerived, key, build)
+}
+
+// rowsValue memoizes what depends only on the item rows and the filter, so
+// sorting, searching a table or a late report memo never adds the rows up again.
+func rowsValue[T any](s *State, key string, build func() T) T {
+	s.analysisRowsDerived.sync(s.analysisRowsSignature())
+	return cachedValue(&s.analysisRowsDerived, key, build)
+}
+
+func (s *State) analysisRowsSignature() string {
+	var b strings.Builder
+	b.Grow(160)
+	b.WriteString(s.settings.Locale)
+	fmt.Fprintf(&b, "|%p|", s.analysisResult)
+	b.WriteString(s.analysisPeriodItemsOp)
+	b.WriteByte('|')
+	b.WriteString(strconv.Itoa(s.analysisItemsEpoch))
+	b.WriteByte('|')
+	appendFilterSignature(&b, s.currentFilterSpec())
+	return b.String()
 }
 
 func (s *State) analysisDerivedSignature() string {
 	var b strings.Builder
 	b.Grow(256)
-	b.WriteString(s.settings.Locale)
+	b.WriteString(s.analysisRowsSignature())
 	b.WriteByte('|')
 	b.WriteString(s.activeAnalysisTabID())
 	b.WriteByte('|')
-	fmt.Fprintf(&b, "%p|%p|", s.analysisResult, s.analysisMemo)
-	b.WriteString(s.analysisPeriodItemsOp)
-	b.WriteByte('|')
-	b.WriteString(strconv.Itoa(s.analysisItemsEpoch))
-	b.WriteByte('|')
+	fmt.Fprintf(&b, "%p|", s.analysisMemo)
 	if s.analysisExpired {
 		b.WriteByte('1')
 	} else {
@@ -98,8 +118,6 @@ func (s *State) analysisDerivedSignature() string {
 			b.WriteByte(';')
 		}
 	}
-	b.WriteByte('|')
-	appendFilterSignature(&b, s.currentFilterSpec())
 	return b.String()
 }
 
@@ -107,6 +125,7 @@ func (s *State) analysisDerivedSignature() string {
 // export tables that are only needed while the analysis view is on screen.
 func (s *State) clearAnalysisDerived() {
 	s.analysisDerived = derivedSignatureCache{}
+	s.analysisRowsDerived = derivedSignatureCache{}
 }
 
 func sortOrderSignature(column string, descending bool) string {
@@ -154,20 +173,20 @@ func appendFilterSignature(b *strings.Builder, f itemFilterSpec) {
 		b.WriteByte(';')
 	}
 	if f.GroupCodes != nil {
-		// Order-independent fingerprint of the active promoter group's codes.
-		var sum, xor uint64
-		for code := range f.GroupCodes {
-			hash := fnv1a64(code)
-			sum += hash
-			xor ^= hash
-		}
 		b.WriteByte('g')
-		b.WriteString(strconv.Itoa(len(f.GroupCodes)))
-		b.WriteByte(':')
-		b.WriteString(strconv.FormatUint(sum, 16))
-		b.WriteByte(':')
-		b.WriteString(strconv.FormatUint(xor, 16))
+		b.WriteString(f.GroupSignature)
 	}
+}
+
+// groupCodesSignature is an order-independent fingerprint of a set of codes.
+func groupCodesSignature(codes map[string]struct{}) string {
+	var sum, xor uint64
+	for code := range codes {
+		hash := fnv1a64(code)
+		sum += hash
+		xor ^= hash
+	}
+	return strconv.Itoa(len(codes)) + ":" + strconv.FormatUint(sum, 16) + ":" + strconv.FormatUint(xor, 16)
 }
 
 func fnv1a64(value string) uint64 {

@@ -30,38 +30,29 @@ func (s *State) persistTableSort(tableID string, order ui.SortOrder) {
 }
 
 func (s *State) currentInsightsReport() salesInsightsReport {
-	return derivedValue(s, "insights-report", func() salesInsightsReport {
-		curP := s.periodByKey("current")
-		prevP := s.periodByKey("previous")
-		var curItems, prevItems []analysiscore.SalesAnalysisItem
-		var curLoaded, prevLoaded bool
-		if curP != nil {
-			curItems, curLoaded = s.analysisPeriodItems[curP.Key]
+	return rowsValue(s, "insights-report", func() salesInsightsReport {
+		sums := func(p *analysiscore.SalesAnalysisPeriodResult) *rowSums {
+			if p == nil {
+				return nil
+			}
+			return s.periodSums(p.Key)
 		}
-		if prevP != nil {
-			prevItems, prevLoaded = s.analysisPeriodItems[prevP.Key]
-		}
-		f := s.currentFilterSpec()
-		return buildSalesInsightsReport(
-			curP, prevP,
-			curItems, curLoaded,
-			prevItems, prevLoaded,
-			func(it analysiscore.SalesAnalysisItem) bool { return itemMatchesFilter(it, f) },
-		)
+		current, previous := s.periodByKey("current"), s.periodByKey("previous")
+		return buildSalesInsightsReport(current, previous, sums(current), sums(previous))
 	})
 }
 
 // storeComparisonRows memoizes the (optionally item-filtered) store comparison
 // base rows; the stores tab and its export table both read it every frame.
 func (s *State) storeComparisonRows() []storeCompRow {
-	return derivedValue(s, "store-comparison-rows", func() []storeCompRow {
-		return buildStoreComparisonRows(s.analysisResult, s.analysisPeriodItems, s.currentFilterSpec())
+	return rowsValue(s, "store-comparison-rows", func() []storeCompRow {
+		return buildStoreComparisonRows(s.analysisResult, s.periodSums, s.currentFilterSpec())
 	})
 }
 
 func (s *State) categoryComparisonRows(level int) []categoryCompRow {
-	return derivedValue(s, "category-comparison:"+strconv.Itoa(level), func() []categoryCompRow {
-		return buildCategoryComparison(s.analysisPeriodItems, level, s.currentFilterSpec())
+	return rowsValue(s, "category-comparison:"+strconv.Itoa(level), func() []categoryCompRow {
+		return buildCategoryComparison(s.periodSums, level, s.currentFilterSpec().Uncategorized)
 	})
 }
 
@@ -346,68 +337,4 @@ func (s *State) filteredSortedWeeklyRows(week analysiscore.SalesAnalysisWeek) []
 		s.tr("全店合計", "All stores total"),
 	)
 	return sortWeeklySegmentRows(rows, s.analysisWeekSort)
-}
-
-func (s *State) allFilteredSortedProductRows() []analysiscore.SalesAnalysisItem {
-	return derivedValue(s, "product-rows", func() []analysiscore.SalesAnalysisItem {
-		return s.allFilteredSortedProductRowsUncached()
-	})
-}
-
-func (s *State) allFilteredSortedProductRowsUncached() []analysiscore.SalesAnalysisItem {
-	periodKey := s.analysisItemPeriod
-	if periodKey == "" {
-		periodKey = "current"
-	}
-	allItems, ok := s.analysisPeriodItems[periodKey]
-	if !ok {
-		return s.analysisItemResult.Items
-	}
-	f := s.currentFilterSpec()
-	combined := filterItems(allItems, f)
-	storeID := strings.TrimSpace(s.analysisItemStore)
-	localSearch := normalizeSearchText(s.analysisItemSearch)
-	filtered := make([]analysiscore.SalesAnalysisItem, 0, len(combined))
-	for _, it := range combined {
-		if storeID != "" && it.StoreID != storeID {
-			continue
-		}
-		if localSearch != "" && !itemMatchesSearch(it, localSearch) {
-			continue
-		}
-		filtered = append(filtered, it)
-	}
-	sortCol := s.analysisItemSortSt.Column
-	desc := s.analysisItemSortSt.Descending
-	if sortCol == "" {
-		sortCol = "amount"
-		desc = true
-	}
-	sort.SliceStable(filtered, func(i, j int) bool {
-		a, b := filtered[i], filtered[j]
-		var less bool
-		switch sortCol {
-		case "store":
-			less = a.StoreID < b.StoreID
-		case "code":
-			less = a.ArticleCode < b.ArticleCode
-		case "name":
-			less = a.ArticleName < b.ArticleName
-		case "tx":
-			less = a.TransactionCount < b.TransactionCount
-		case "gross":
-			less = a.SaleAmount < b.SaleAmount
-		case "ret":
-			less = a.ReturnAmount < b.ReturnAmount
-		case "qty":
-			less = a.NetQuantity < b.NetQuantity
-		default:
-			less = a.NetSalesAmount < b.NetSalesAmount
-		}
-		if desc {
-			return !less
-		}
-		return less
-	})
-	return filtered
 }

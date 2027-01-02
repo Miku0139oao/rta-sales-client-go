@@ -27,8 +27,23 @@ func (s *State) ensureManMaps() {
 // manCodeMatches reports whether an item code or its product name contains q,
 // which is lower case and trimmed.
 func (s *State) manCodeMatches(code, q string) bool {
-	return strings.Contains(strings.ToLower(code), q) ||
-		strings.Contains(strings.ToLower(s.latestArticleNames[code]), q)
+	// Every frame asks about every code again, so answers are kept per query;
+	// the page has two search fields.
+	known, ok := s.manMatches[q]
+	if !ok {
+		if s.manMatches == nil || len(s.manMatches) >= 2 {
+			s.manMatches = make(map[string]map[string]bool, 2)
+		}
+		known = make(map[string]bool)
+		s.manMatches[q] = known
+	}
+	match, ok := known[code]
+	if !ok {
+		match = strings.Contains(strings.ToLower(code), q) ||
+			strings.Contains(strings.ToLower(s.latestArticleNames[code]), q)
+		known[code] = match
+	}
+	return match
 }
 
 // manProductLabel names an item code the way people know it.

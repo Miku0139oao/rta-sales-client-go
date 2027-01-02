@@ -121,7 +121,7 @@ type State struct {
 	// Periods are hydrated lazily: always the base comparison periods plus
 	// whatever the active tab needs, so a finished query no longer holds all
 	// periods' full item rows in memory at once.
-	analysisPeriodItems       map[string][]analysiscore.SalesAnalysisItem
+	analysisPeriodItems       map[string]*periodRows
 	analysisPeriodItemsOp     string
 	analysisHydrationFailures map[string]string
 	analysisHydratingKeys     map[string]bool
@@ -131,6 +131,11 @@ type State struct {
 	analysisItemsErr          string
 	analysisItemsEpoch        int
 	analysisDerived           derivedSignatureCache
+	analysisRowsDerived       derivedSignatureCache
+	analysisGroupFilter       groupFilter
+	// Codes checked against a search on the item code page, by query.
+	// Dropped when product names change.
+	manMatches map[string]map[string]bool
 
 	// Products tab state
 	analysisItemSearch string
@@ -501,7 +506,7 @@ func New(app *desktop.App, opts Options) *State {
 		analysisExclGifts:          s.AnalysisExclGifts,
 		analysisExclStamps:         s.AnalysisExclStamps,
 		analysisRankingInput:       fmt.Sprint(normalizeRankingLimit(s.RankingLimit)),
-		analysisPeriodItems:        make(map[string][]analysiscore.SalesAnalysisItem),
+		analysisPeriodItems:        make(map[string]*periodRows),
 		analysisHydrationFailures:  make(map[string]string),
 		analysisHydratingKeys:      make(map[string]bool),
 		analysisTableSearch:        make(map[string]string),
@@ -1057,11 +1062,24 @@ func (s *State) rememberArticleNames(items []analysiscore.SalesAnalysisItem) {
 	if s.latestArticleNames == nil {
 		s.latestArticleNames = make(map[string]string, len(items))
 	}
+	s.manMatches = nil
 	for _, it := range items {
 		code := strings.TrimSpace(it.ArticleCode)
 		name := strings.TrimSpace(it.ArticleName)
 		if code != "" && name != "" {
 			s.latestArticleNames[code] = name
+		}
+	}
+}
+
+func (s *State) rememberRowNames(rows *periodRows) {
+	if s.latestArticleNames == nil {
+		s.latestArticleNames = make(map[string]string, len(rows.groups))
+	}
+	s.manMatches = nil
+	for _, g := range rows.groups {
+		if g.code != "" && g.name != "" {
+			s.latestArticleNames[g.code] = g.name
 		}
 	}
 }
@@ -1078,8 +1096,8 @@ func (s *State) rememberArticleNamesFromResult(res *desktop.SalesAnalysisResult)
 
 func (s *State) refreshArticleNamesFromState() {
 	s.rememberArticleNamesFromResult(s.analysisResult)
-	for _, items := range s.analysisPeriodItems {
-		s.rememberArticleNames(items)
+	for _, rows := range s.analysisPeriodItems {
+		s.rememberRowNames(rows)
 	}
 }
 

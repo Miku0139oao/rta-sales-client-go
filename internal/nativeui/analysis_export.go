@@ -139,9 +139,9 @@ func computeExportFileCount(
 func (s *State) exportCategoryOptions() []exportCategoryOption {
 	uncat := s.tr("未分類", "Uncategorized")
 	grouped := make(map[string]exportCategoryOption)
-	if items := s.analysisPeriodItems["current"]; len(items) > 0 {
-		for _, it := range items {
-			code, name := itemCatCodeName(it, s.analysisCatLevel)
+	if rows := s.analysisPeriodItems["current"]; rows != nil && len(rows.products) > 0 {
+		for _, product := range rows.products {
+			code, name := itemCatCodeName(product.item, s.analysisCatLevel)
 			id := code
 			if id == "" {
 				id = name

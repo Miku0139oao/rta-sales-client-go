@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -66,7 +67,7 @@ func (s *State) activeViewPeriodKeys() []string {
 	}
 	needs := map[string]bool{"current": true, "previous": true}
 	f := s.currentFilterSpec()
-	scoped := f.hasProductScope() || f.ExcludeZeroGifts || f.ExcludeStamps
+	scoped := f.scoped()
 	switch s.activeAnalysisTabID() {
 	case tabOverview:
 		if scoped {
@@ -161,7 +162,7 @@ func (s *State) activeViewItemsReady() bool {
 // resetHydrationForOperation discards hydrated rows, in-flight requests and
 // failures for the report operation so the active view fetches fresh rows.
 func (s *State) resetHydrationForOperation(opID string) {
-	s.analysisPeriodItems = make(map[string][]analysiscore.SalesAnalysisItem)
+	s.analysisPeriodItems = make(map[string]*periodRows)
 	s.analysisPeriodItemsOp = opID
 	s.analysisHydrationFailures = make(map[string]string)
 	s.analysisHydratingKeys = make(map[string]bool)
@@ -274,6 +275,7 @@ func (s *State) loadArticleNamesForCurrent() {
 			if s.latestArticleNames == nil {
 				s.latestArticleNames = make(map[string]string, len(names))
 			}
+			s.manMatches = nil
 			for code, name := range names {
 				s.latestArticleNames[code] = name
 			}
@@ -290,20 +292,39 @@ func (s *State) currentFilterSpec() itemFilterSpec {
 		Uncategorized:    s.tr("未分類", "Uncategorized"),
 	}
 	if gid := strings.TrimSpace(s.analysisGroupID); gid != "" {
-		codes := make(map[string]struct{})
-		for _, g := range s.manGroups {
-			if g.ID == gid {
-				for _, code := range g.Codes {
-					if c := strings.TrimSpace(code); c != "" {
-						codes[c] = struct{}{}
-					}
-				}
-				break
-			}
-		}
-		f.GroupCodes = codes
+		f.GroupCodes, f.GroupSignature = s.groupFilterCodes(gid)
 	}
 	return f
+}
+
+// groupFilter remembers the code set of the group in the filter: a frame asks
+// for it many times and a group can hold thousands of codes.
+type groupFilter struct {
+	id        string
+	source    []string
+	codes     map[string]struct{}
+	signature string
+}
+
+func (s *State) groupFilterCodes(id string) (map[string]struct{}, string) {
+	var source []string
+	for i := range s.manGroups {
+		if s.manGroups[i].ID == id {
+			source = s.manGroups[i].Codes
+			break
+		}
+	}
+	last := &s.analysisGroupFilter
+	if last.codes == nil || last.id != id || !slices.Equal(last.source, source) {
+		codes := make(map[string]struct{}, len(source))
+		for _, code := range source {
+			if c := strings.TrimSpace(code); c != "" {
+				codes[c] = struct{}{}
+			}
+		}
+		*last = groupFilter{id: id, source: slices.Clone(source), codes: codes, signature: groupCodesSignature(codes)}
+	}
+	return last.codes, last.signature
 }
 
 func (s *State) periodByKey(key string) *analysiscore.SalesAnalysisPeriodResult {
@@ -482,7 +503,7 @@ func (s *State) canRunAnalysis() bool {
 }
 
 func (s *State) computePeriodTotals(key string) *filteredTotals {
-	return derivedValue(s, "period-totals:"+key, func() *filteredTotals {
+	return rowsValue(s, "period-totals:"+key, func() *filteredTotals {
 		return s.computePeriodTotalsUncached(key)
 	})
 }
@@ -493,10 +514,10 @@ func (s *State) computePeriodTotalsUncached(key string) *filteredTotals {
 		return nil
 	}
 	f := s.currentFilterSpec()
-	scoped := f.hasProductScope() || f.ExcludeZeroGifts || f.ExcludeStamps
+	scoped := f.scoped()
 	if scoped {
-		if items, ok := s.analysisPeriodItems[p.Key]; ok {
-			t := aggregateItems(filterItems(items, f))
+		if sums := s.periodSums(p.Key); sums != nil {
+			t := sums.totals()
 			t.TransactionCount = p.Totals.TransactionCount
 			t.TrendNetSales = p.Totals.TrendNetSalesAmount
 			return &t
@@ -515,14 +536,8 @@ func (s *State) computePeriodTotalsUncached(key string) *filteredTotals {
 		}
 	}
 	skuCount := 0
-	if items, ok := s.analysisPeriodItems[p.Key]; ok {
-		seen := make(map[string]struct{}, 64)
-		for _, it := range items {
-			if c := strings.TrimSpace(it.ArticleCode); c != "" {
-				seen[c] = struct{}{}
-			}
-		}
-		skuCount = len(seen)
+	if sums := s.periodSums(p.Key); sums != nil {
+		skuCount = sums.totals().SKUCount
 	} else {
 		skuCount = p.ItemCount
 	}
@@ -548,7 +563,7 @@ func (s *State) computePeriodTotalsUncached(key string) *filteredTotals {
 func (s *State) renderAnalysisOverviewTab(c *ui.Context, p *palette) {
 	res := s.analysisResult
 	f := s.currentFilterSpec()
-	scoped := f.hasProductScope() || f.ExcludeZeroGifts || f.ExcludeStamps
+	scoped := f.scoped()
 	curT := s.computePeriodTotals("current")
 	prevT := s.computePeriodTotals("previous")
 	yoyT := s.computePeriodTotals("yearAgo")
@@ -826,9 +841,8 @@ func (s *State) topRankedForCurrent(metric string, limit int) []analysiscore.Sal
 }
 
 func (s *State) topRankedForCurrentUncached(metric string, limit int) []analysiscore.SalesAnalysisRankedItem {
-	f := s.currentFilterSpec()
-	if items, ok := s.analysisPeriodItems["current"]; ok && len(items) > 0 {
-		return buildTopRankedItems(filterItems(items, f), metric, limit)
+	if sums := s.periodSums("current"); sums != nil && len(sums.rows.rows) > 0 {
+		return sums.topRanked(metric, limit)
 	}
 	var src []analysiscore.SalesAnalysisRankedItem
 	if m := s.periodMemoByKey("current"); m != nil {
@@ -1902,7 +1916,7 @@ func (s *State) runSalesAnalysis() {
 	s.analysisOpID = ""
 	s.analysisSavedAt = ""
 	s.clearAnalysisDerived()
-	s.analysisPeriodItems = make(map[string][]analysiscore.SalesAnalysisItem)
+	s.analysisPeriodItems = make(map[string]*periodRows)
 	s.analysisItemsEpoch++
 	s.analysisHydrationGen++
 	s.analysisPeriodItemsOp = ""
@@ -2130,7 +2144,7 @@ func (s *State) clearSalesAnalysis() {
 			s.syncHydrationLoading()
 			s.analysisProgress = 0
 			s.analysisProgressText = ""
-			s.analysisPeriodItems = make(map[string][]analysiscore.SalesAnalysisItem)
+			s.analysisPeriodItems = make(map[string]*periodRows)
 			s.analysisItemsEpoch++
 			s.analysisHydrationGen++
 			s.analysisPeriodItemsOp = ""
@@ -2238,7 +2252,7 @@ func (s *State) hydratePeriods(keys []string) {
 	}
 	opID := s.analysisResult.OperationID
 	if s.analysisPeriodItemsOp != opID {
-		s.analysisPeriodItems = make(map[string][]analysiscore.SalesAnalysisItem)
+		s.analysisPeriodItems = make(map[string]*periodRows)
 		s.analysisHydrationFailures = make(map[string]string)
 		s.analysisHydratingKeys = make(map[string]bool)
 		s.analysisPeriodItemsOp = opID
@@ -2252,7 +2266,7 @@ func (s *State) hydratePeriods(keys []string) {
 		s.analysisHydratingKeys = make(map[string]bool)
 	}
 	if s.analysisPeriodItems == nil {
-		s.analysisPeriodItems = make(map[string][]analysiscore.SalesAnalysisItem)
+		s.analysisPeriodItems = make(map[string]*periodRows)
 	}
 	want := make(map[string]bool, len(keys))
 	for _, k := range keys {
@@ -2324,8 +2338,8 @@ func (s *State) hydratePeriods(keys []string) {
 				})
 				continue
 			}
-			items := unpackAllPeriodItems(packed, tg.stores)
-			if len(items) < tg.itemCount {
+			items := unpackPeriodRows(packed, tg.stores)
+			if len(items.rows) < tg.itemCount {
 				s.update(func() {
 					if s.analysisHydrationGen != gen || s.analysisResult == nil || s.analysisResult.OperationID != opID || !s.analysisHydratingKeys[tg.key] {
 						return
@@ -2345,7 +2359,7 @@ func (s *State) hydratePeriods(keys []string) {
 				delete(s.analysisHydrationFailures, tg.key)
 				s.analysisPeriodItems[tg.key] = items
 				s.analysisItemsEpoch++
-				s.rememberArticleNames(items)
+				s.rememberRowNames(items)
 				s.syncHydrationErrSummary()
 				s.syncHydrationLoading()
 				if s.activeAnalysisTabID() == tabProducts && s.effectiveItemPeriodKey() == tg.key {
@@ -2417,53 +2431,8 @@ func (s *State) refreshItemsPage() {
 	periodKey := s.effectiveItemPeriodKey()
 	// If hydrated in memory, filter + sort + paginate locally with full global filter parity!
 	if allItems, ok := s.analysisPeriodItems[periodKey]; ok {
-		f := s.currentFilterSpec()
-		combined := filterItems(allItems, f)
-		storeID := strings.TrimSpace(s.analysisItemStore)
-		localSearch := strings.ToLower(strings.TrimSpace(s.analysisItemSearch))
-		filtered := make([]analysiscore.SalesAnalysisItem, 0, len(combined))
-		for _, it := range combined {
-			if storeID != "" && it.StoreID != storeID {
-				continue
-			}
-			if localSearch != "" && !itemMatchesSearch(it, localSearch) {
-				continue
-			}
-			filtered = append(filtered, it)
-		}
-		sortCol := s.analysisItemSortSt.Column
-		desc := s.analysisItemSortSt.Descending
-		if sortCol == "" {
-			sortCol = "amount"
-			desc = true
-		}
-		sort.SliceStable(filtered, func(i, j int) bool {
-			a, b := filtered[i], filtered[j]
-			var less bool
-			switch sortCol {
-			case "store":
-				less = a.StoreID < b.StoreID
-			case "code":
-				less = a.ArticleCode < b.ArticleCode
-			case "name":
-				less = a.ArticleName < b.ArticleName
-			case "tx":
-				less = a.TransactionCount < b.TransactionCount
-			case "gross":
-				less = a.SaleAmount < b.SaleAmount
-			case "ret":
-				less = a.ReturnAmount < b.ReturnAmount
-			case "qty":
-				less = a.NetQuantity < b.NetQuantity
-			default:
-				less = a.NetSalesAmount < b.NetSalesAmount
-			}
-			if desc {
-				return !less
-			}
-			return less
-		})
-		total := len(filtered)
+		order := s.productRowOrder(periodKey, allItems)
+		total := len(order)
 		limit := 50
 		offset := s.analysisItemPage * limit
 		if offset < 0 {
@@ -2476,9 +2445,11 @@ func (s *State) refreshItemsPage() {
 		if end > total {
 			end = total
 		}
-		s.analysisItemResult = reportexport.UnpackedItemPage{
-			Total: total, Offset: offset, Limit: limit, Items: filtered[offset:end],
+		page := make([]analysiscore.SalesAnalysisItem, 0, end-offset)
+		for _, row := range order[offset:end] {
+			page = append(page, allItems.item(row))
 		}
+		s.analysisItemResult = reportexport.UnpackedItemPage{Total: total, Offset: offset, Limit: limit, Items: page}
 		return
 	}
 
@@ -2782,7 +2753,7 @@ func (s *State) restoreHistoryReport(h desktop.HistoryReport) {
 	s.analysisQueryDurMS = 0
 	s.analysisExpired = true
 	s.clearAnalysisDerived()
-	s.analysisPeriodItems = make(map[string][]analysiscore.SalesAnalysisItem)
+	s.analysisPeriodItems = make(map[string]*periodRows)
 	s.analysisItemsEpoch++
 	s.analysisHydrationGen++
 	s.analysisHydrationFailures = make(map[string]string)

@@ -8,6 +8,7 @@ import (
 
 	"github.com/Miku0139oao/rta-sales-client-go/desktop"
 	"github.com/Miku0139oao/rta-sales-client-go/internal/analysiscore"
+	"github.com/egoist/mygo/ui"
 )
 
 func TestBuildPeriodRequestsMonthRangeAndWeek(t *testing.T) {
@@ -141,25 +142,19 @@ func TestFiltersAggregatesInsightsAndProductDetails(t *testing.T) {
 		ExcludeStamps:    true,
 		Uncategorized:    "Uncategorized",
 	}
-	got := filterItems(cur, f)
-	if len(got) != 2 {
+	rows := packItems(cur)
+	if got := rows.order(f, "", "", ui.SortOrder{}); len(got) != 2 {
 		t.Fatalf("expected 2 filtered items, got %d", len(got))
 	}
-	tot := aggregateItems(got)
+	tot := rows.sums(f).totals()
 	if tot.NetSalesAmount != 500 || tot.NetQuantity != 5 || tot.SKUCount != 1 {
 		t.Fatalf("unexpected totals: %+v", tot)
 	}
 
 	// Zero gift & stamp exclusion without search
 	fExcl := itemFilterSpec{ExcludeZeroGifts: true, ExcludeStamps: true}
-	if n := len(filterItems(cur, fExcl)); n != 2 {
+	if n := len(rows.order(fExcl, "", "", ui.SortOrder{})); n != 2 {
 		t.Fatalf("expected excludes to leave 2 items, got %d", n)
-	}
-
-	// Insights
-	ins := buildSalesInsights(cur, prev, true, fExcl)
-	if len(ins) == 0 || ins[0].Kind != "growth" || ins[0].Code != "A1" {
-		t.Fatalf("unexpected insights: %+v", ins)
 	}
 
 	// Product details
@@ -167,7 +162,12 @@ func TestFiltersAggregatesInsightsAndProductDetails(t *testing.T) {
 		{Key: "current", Label: "Current", From: "2026-08-01", To: "2026-08-31", Complete: true, ItemCount: len(cur), Stores: []analysiscore.SalesAnalysisStoreSummary{{BusinessID: "S1", Label: "One"}, {BusinessID: "S2", Label: "Two"}}},
 		{Key: "previous", Label: "Previous", From: "2026-07-01", To: "2026-07-31", Complete: true, ItemCount: len(prev), Stores: []analysiscore.SalesAnalysisStoreSummary{{BusinessID: "S1", Label: "One"}, {BusinessID: "S2", Label: "Two"}}},
 	}
-	pd := buildProductDetailData("A1", "", periods, map[string][]analysiscore.SalesAnalysisItem{"current": cur, "previous": prev}, "current", "en")
+	periods[0].SuccessfulStores, periods[1].SuccessfulStores = 2, 2
+	ins := buildSalesInsightsReport(&periods[0], &periods[1], rows.sums(fExcl), packItems(prev).sums(fExcl)).Entries
+	if len(ins) == 0 || ins[0].Kind != "growth" || ins[0].Code != "A1" {
+		t.Fatalf("unexpected insights: %+v", ins)
+	}
+	pd := buildProductDetailData("A1", "", periods, packPeriods(map[string][]analysiscore.SalesAnalysisItem{"current": cur, "previous": prev}), "current", "en")
 	if pd.CurrentAmount == nil || *pd.CurrentAmount != 500 {
 		t.Fatalf("expected product detail current amount 500, got %+v", pd.CurrentAmount)
 	}
