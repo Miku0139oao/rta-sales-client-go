@@ -37,7 +37,7 @@ func TestParseFlagsValidation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("minimal flags: %v", err)
 	}
-	if valid.Listen != defaultListen || valid.PublicScheme != "https" || valid.MaxTunnels != mcptunnel.DefaultMaxTunnels || valid.MaxInflight != mcptunnel.DefaultMaxInflight {
+	if valid.Listen != defaultListen || valid.PublicScheme != "https" || valid.MaxTunnels != mcptunnel.DefaultMaxTunnels || valid.MaxTunnelsPerIP != mcptunnel.DefaultMaxTunnelsPerIP || valid.MaxInflight != mcptunnel.DefaultMaxInflight {
 		t.Errorf("defaults not applied: %+v", valid)
 	}
 
@@ -68,20 +68,22 @@ func TestParseFlagsValidation(t *testing.T) {
 	}
 
 	fromEnv, err := parseFlags(nil, envMap(map[string]string{
-		"RTA_RELAY_PUBLIC_HOST":   "mcp.example.com",
-		"RTA_RELAY_TUNNEL_DOMAIN": "mcp.example.com",
-		"RTA_RELAY_LISTEN":        "0.0.0.0:9443",
-		"RTA_RELAY_TLS_CERT":      "cert.pem",
-		"RTA_RELAY_TLS_KEY":       "key.pem",
-		"RTA_RELAY_CDN":           "cloudflare",
-		"RTA_RELAY_CONNECT_KEY":   "connector-shared-key-123",
-		"RTA_RELAY_MAX_TUNNELS":   "12",
-		"RTA_RELAY_MAX_INFLIGHT":  "4",
+		"RTA_RELAY_PUBLIC_HOST":        "mcp.example.com",
+		"RTA_RELAY_TUNNEL_DOMAIN":      "mcp.example.com",
+		"RTA_RELAY_LISTEN":             "0.0.0.0:9443",
+		"RTA_RELAY_TLS_CERT":           "cert.pem",
+		"RTA_RELAY_TLS_KEY":            "key.pem",
+		"RTA_RELAY_CDN":                "cloudflare",
+		"RTA_RELAY_CONNECT_KEY":        "connector-shared-key-123",
+		"RTA_RELAY_ADMIN_TOKEN":        "admin-token-0123456789abcdef",
+		"RTA_RELAY_MAX_TUNNELS":        "12",
+		"RTA_RELAY_MAX_TUNNELS_PER_IP": "6",
+		"RTA_RELAY_MAX_INFLIGHT":       "4",
 	}), io.Discard)
 	if err != nil {
 		t.Fatalf("env flags: %v", err)
 	}
-	if fromEnv.Listen != "0.0.0.0:9443" || fromEnv.TLSCert != "cert.pem" || fromEnv.ConnectKey != "connector-shared-key-123" || fromEnv.MaxTunnels != 12 || fromEnv.MaxInflight != 4 || fromEnv.PublicHost != "mcp.example.com" {
+	if fromEnv.Listen != "0.0.0.0:9443" || fromEnv.TLSCert != "cert.pem" || fromEnv.ConnectKey != "connector-shared-key-123" || fromEnv.AdminToken != "admin-token-0123456789abcdef" || fromEnv.MaxTunnels != 12 || fromEnv.MaxTunnelsPerIP != 6 || fromEnv.MaxInflight != 4 || fromEnv.PublicHost != "mcp.example.com" {
 		t.Errorf("env values not applied: %+v", fromEnv)
 	}
 
@@ -101,9 +103,12 @@ func TestParseFlagsValidation(t *testing.T) {
 		{"--tunnel-domain", "mcp.example.com", "--tls-key", "k"},  // key without cert
 		{"--tunnel-domain", "mcp.example.com", "--cdn", "akamai"}, // unknown cdn
 		{"--tunnel-domain", "mcp.example.com", "--connect-key", "short"},
+		{"--tunnel-domain", "mcp.example.com", "--admin-token", "too-short"},
+		{"--tunnel-domain", "mcp.example.com", "--admin-token", "admin token with spaces 0123456789"},
 		{"--tunnel-domain", "mcp.example.com", "--trusted-proxies", "bogus"},
 		{"--tunnel-domain", "mcp.example.com", "--listen", "nope"},
 		{"--tunnel-domain", "mcp.example.com", "--max-tunnels", "0"},
+		{"--tunnel-domain", "mcp.example.com", "--max-tunnels-per-ip", "0"},
 		{"--tunnel-domain", "mcp.example.com", "extra"},
 		// Plain HTTP on a non-loopback address needs TLS or explicit opt-in.
 		{"--tunnel-domain", "mcp.example.com", "--listen", "0.0.0.0:8790"},

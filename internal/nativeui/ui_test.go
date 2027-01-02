@@ -168,7 +168,7 @@ func TestTargetsMeetMinimumHitSizeAndThemeSettles(t *testing.T) {
 		st.analysisResult.Periods[1].Stores = st.analysisResult.Stores
 		st.analysisResult.Periods[2].Stores = st.analysisResult.Stores
 		st.analysisPeriodItemsOp = st.analysisResult.OperationID
-		st.analysisPeriodItems = map[string][]analysiscore.SalesAnalysisItem{
+		st.analysisPeriodItems = packPeriods(map[string][]analysiscore.SalesAnalysisItem{
 			"current": {
 				{StoreID: "S01", Category1: "保健食品", ArticleCode: "929828", ArticleName: "樂道三七金裝植物膠囊60粒", NetSalesAmount: 1958.32, SaleAmount: 1958.32, NetQuantity: 12},
 				{StoreID: "S01", Category1: "營養奶品", ArticleCode: "238741", ArticleName: "瑞一寶關節4D羊奶粉", NetSalesAmount: 75628.53, SaleAmount: 81067.53, ReturnAmount: 5439, ReturnQuantity: 18, NetQuantity: 210},
@@ -184,7 +184,7 @@ func TestTargetsMeetMinimumHitSizeAndThemeSettles(t *testing.T) {
 				{StoreID: "S01", Category1: "營養奶品", ArticleCode: "238741", ArticleName: "瑞一寶關節4D羊奶粉", NetSalesAmount: 48000, SaleAmount: 48000, NetQuantity: 120},
 				{StoreID: "S01", Category1: "包袋配件", ArticleCode: "A1001", ArticleName: "經典極簡托特包", NetSalesAmount: 150000, SaleAmount: 150000, NetQuantity: 205},
 			},
-		}
+		})
 		_ = snapDir
 	}
 
@@ -195,7 +195,7 @@ func TestTargetsMeetMinimumHitSizeAndThemeSettles(t *testing.T) {
 	// and that Relay is no longer a top-level sidebar item.
 	if small := smallTargets(tt, 28,
 		"銷售分析", "Excel 填表", "帳號管理", "貨號群組", "設定",
-		"EN", "深色", "執行分析", "選擇門店",
+		"更改查詢", "匯出", "更多", "篩選",
 	); len(small) > 0 {
 		t.Fatalf("targets smaller than 28x28: %v", small)
 	}
@@ -255,7 +255,6 @@ func TestTargetsMeetMinimumHitSizeAndThemeSettles(t *testing.T) {
 			"125336": "愛完全兒童藻油DHA 60粒",
 		}
 		st.ensureManMaps()
-		st.manExpanded["g1"] = true
 		st.settings.MCPTunnelID = "eypzpthib22bwt44"
 		st.settings.MCPTunnelSecret = "yg_4wVdIGSxM4TnsmBwtFwBU71iwrOXG-m9nsZQC540"
 		secondID, secondSecret, _ := mcptunnel.GenerateTunnelCredentials()
@@ -275,6 +274,36 @@ func TestTargetsMeetMinimumHitSizeAndThemeSettles(t *testing.T) {
 	}
 
 	saveSnap("01_analysis_overview_light")
+	if snapDir != "" {
+		saved := st.analysisResult
+		st.analysisResult = nil
+		tt.Frame()
+		tt.Advance(time.Second)
+		saveSnap("00_setup_light")
+		st.monthPickerOpen, st.monthPickerYear = true, 2026
+		st.analysisMode = analysisModeMonth
+		tt.Frame()
+		tt.Advance(time.Second)
+		saveSnap("00b_setup_month_light")
+		st.monthPickerOpen = false
+		st.analysisResult = saved
+		st.analysisQueryOpen = true
+		tt.Frame()
+		tt.Advance(time.Second)
+		saveSnap("01d_query_panel_light")
+		st.analysisQueryOpen = false
+		tt.Frame()
+		_ = tt.Click("篩選")
+		tt.Advance(time.Second)
+		saveSnap("01e_filter_light")
+		st.analysisOpenFacet = 0
+		tt.Frame()
+		_ = tt.Click("匯出")
+		tt.Advance(time.Second)
+		saveSnap("01f_export_menu_light")
+		tt.Key(0, ui.KeyEscape)
+		tt.Advance(time.Second)
+	}
 	st.analysisTab = 1
 	tt.Frame()
 	tt.Advance(time.Second)
@@ -384,6 +413,62 @@ func TestTargetsMeetMinimumHitSizeAndThemeSettles(t *testing.T) {
 	st.productDetailOpen = false
 	tt.Frame()
 	tt.Advance(time.Second)
+	if snapDir != "" {
+		// Every dialog and the busier views, in both themes.
+		st.analysisSelected = map[string]bool{"S01": true, "S03": true}
+		st.analysisStores = []desktop.SalesAnalysisStore{{BusinessID: "S01", Label: "台北信義店"}, {BusinessID: "S02", Label: "台北中山店"}, {BusinessID: "S03", Label: "新北板橋店"}}
+		st.analysisPresets = []AnalysisPreset{
+			{ID: "pr1", Name: "北區月報", Pinned: true, PeriodMode: analysisModeMonth, MonthMode: "previous", Month: "2026-08", StoreIDs: []string{"S01", "S02"}, GroupID: "g1"},
+			{ID: "pr2", Name: "中秋檔期", PeriodMode: analysisModeRange, MonthMode: "fixed", From: "2026-09-10", To: "2026-09-25", StoreIDs: []string{"S01", "S02", "S03"}},
+		}
+		hist := func(id, name, from, to string, total float64) desktop.HistoryReport {
+			return desktop.HistoryReport{ID: id, Name: name, From: from, To: to, ScopeLabel: "3 間門店", SavedAt: "2026-12-01T09:00:00Z", Scope: "all", Complete: true,
+				Totals: analysiscore.SalesAnalysisTotals{NetSalesAmount: total}, Stores: st.analysisResult.Stores}
+		}
+		st.analysisHistory = []desktop.HistoryReport{hist("h1", "12 月全店", "2026-12-01", "2026-12-31", 1418000), hist("h2", "11 月全店", "2026-11-01", "2026-11-30", 1280000)}
+		st.historyLeftID, st.historyRightID = "h1", "h2"
+		for _, theme := range []string{"dark", "light"} {
+			st.settings.Theme = theme
+			shot := func(name string, set func(on bool)) {
+				set(true)
+				tt.Frame()
+				tt.Advance(time.Second)
+				saveSnap("20_" + name + "_" + theme)
+				set(false)
+				tt.Frame()
+				tt.Advance(time.Second)
+			}
+			shot("stores_modal", func(on bool) { st.analysisStoreModal = on })
+			shot("presets", func(on bool) {
+				st.presetsModalOpen = on
+				st.presetAction = map[bool]string{true: "rename"}[on]
+				st.presetSelectedID = "pr2"
+			})
+			shot("history", func(on bool) { st.historyModalOpen = on })
+			shot("columns", func(on bool) { st.columnPickerTable = map[bool]string{true: "stores"}[on] })
+			shot("insights", func(on bool) { st.analysisInsightsBasis = on })
+			if theme == "dark" {
+				shot("export", func(on bool) { st.exportModalOpen = on })
+				shot("filter", func(on bool) { st.analysisOpenFacet = map[bool]int{true: 1}[on] })
+				shot("query", func(on bool) { st.analysisQueryOpen = on })
+				shot("bulk", func(on bool) {
+					st.activePage = map[bool]string{true: pageItemCodes, false: pageAnalysis}[on]
+					st.openManBulkDialog(st.manGroups[0])
+					st.manBulkDialogOpen = on
+				})
+				for i, name := range []string{"overview", "stores", "categories", "focus", "products", "weekly"} {
+					shot("tab_"+name, func(on bool) { st.analysisTab = map[bool]int{true: i}[on] })
+				}
+				saved := st.analysisResult
+				shot("setup", func(on bool) {
+					st.analysisResult = map[bool]*desktop.SalesAnalysisResult{false: saved}[on]
+				})
+			}
+		}
+		st.settings.Theme = "dark"
+		tt.Frame()
+		tt.Advance(time.Second)
+	}
 
 	// Minimum window size smoke check (1024x680) across Excel, Settings/MCP & Analysis pages.
 	ttMin := ui.NewTester(st.View, 1024, 680)
@@ -417,6 +502,12 @@ func TestTargetsMeetMinimumHitSizeAndThemeSettles(t *testing.T) {
 		t.Fatalf("expected FramePending=false on Analysis page at min size")
 	}
 	saveMinSnap("12_analysis_min_dark")
+	st.analysisQueryOpen = true
+	st.analysisMode = analysisModeRange
+	ttMin.Frame()
+	ttMin.Advance(time.Second)
+	saveMinSnap("12b_query_min_dark")
+	st.analysisQueryOpen = false
 	st.activePage = pageSettings
 	st.settingsTab = settingsTabMCP
 	ttMin.Frame()
@@ -426,6 +517,12 @@ func TestTargetsMeetMinimumHitSizeAndThemeSettles(t *testing.T) {
 	ttMin.Frame()
 	ttMin.Advance(time.Second)
 	saveMinSnap("13b_itemcodes_min_dark")
+	st.activePage = pageAnalysis
+	st.openProductDetails("238741", "瑞一寶關節4D羊奶粉")
+	ttMin.Frame()
+	ttMin.Advance(time.Second)
+	saveMinSnap("13c_product_min_dark")
+	st.productDetailOpen = false
 	st.settings.Theme = "light"
 	st.activePage = pageAnalysis
 	st.analysisTab = 0
@@ -507,7 +604,7 @@ func TestAllNativePagesRenderAndNavigate(t *testing.T) {
 	}
 
 	// Verify Settings sub-tabs contain MCP & Relay and Advanced Relay controls.
-	if err := tt.Click("MCP 與 Relay"); err != nil {
+	if err := tt.Click("AI 助理"); err != nil {
 		t.Fatalf("click MCP & Relay tab: %v", err)
 	}
 	if st.settingsTab != settingsTabMCP {
@@ -516,7 +613,7 @@ func TestAllNativePagesRenderAndNavigate(t *testing.T) {
 	if _, found := tt.Find("啟動連線"); !found {
 		t.Fatalf("expected Start button for MCP Relay in Settings > MCP & Relay")
 	}
-	if err := tt.Click("進階與開發者"); err != nil {
+	if err := tt.Click("進階"); err != nil {
 		t.Fatalf("click Advanced tab: %v", err)
 	}
 	if st.settingsTab != settingsTabAdvanced {
@@ -526,8 +623,11 @@ func TestAllNativePagesRenderAndNavigate(t *testing.T) {
 		t.Fatalf("expected Start Relay button in Settings > Advanced")
 	}
 
-	// Toggle locale zh-TW -> en -> zh-TW.
-	if err := tt.Click("EN"); err != nil {
+	// Language and theme live in Settings > General.
+	if err := tt.Click("一般"); err != nil {
+		t.Fatalf("click General tab: %v", err)
+	}
+	if err := tt.Click("English"); err != nil {
 		t.Fatalf("click EN toggle: %v", err)
 	}
 	if st.settings.Locale != "en" {

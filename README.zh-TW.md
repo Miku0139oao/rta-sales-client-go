@@ -26,7 +26,7 @@
 - **Excel 填表** — 掃描、預覽、重試失敗列，並另存新的 `.xlsx` 副本寫入銷售金額（L 欄）與交易次數（AB 欄）。
 - **帳號管理** — 新增、編輯、測試登入、啟用／停用、調整優先順序（**上移 / 下移**）及刪除存放於 Windows 認證管理員的 RTA 帳號。
 - **貨號群組** — 管理商品貨號群組（`man-code`），支援匯入／匯出 JSON。
-- **Relay** — 啟動／停止 **MCP Relay（本機 MCP 對外通道）**，透過 outbound WebSocket 將本機 HTTP MCP 伺服器發佈為 `https://<tunnel-id>.<domain>/mcp`（含即時連線狀態、通道 ID、重設與公開 MCP URL）；下方亦保留次要的**本機內建 RTA 中繼伺服器（網頁版用）**（`desktop.NewWebServer()`，預設 `127.0.0.1:8787`）、遠端 Relay 健康檢查與客戶端 RTA 路由開關。
+- **Relay** — 啟動／停止 **MCP Relay（本機 MCP 對外通道）**，透過 outbound WebSocket 將本機 HTTP MCP 伺服器發佈於共用公開網址 `https://mcp.rtasales.com/mcp`（公開 Relay 免 Connect Key；最多可同時綁定 8 個 Session，各自有獨立配對碼，含即時連線狀態、重新產生／移除與公開 MCP URL）；下方亦保留次要的**本機內建 RTA 中繼伺服器（網頁版用）**（`desktop.NewWebServer()`，預設 `127.0.0.1:8787`）、遠端 Relay 健康檢查與客戶端 RTA 路由開關。
 - **設定** — 切換語言（**繁體中文 / English**）與主題（**跟隨系統 / 淺色 / 深色**）、調整查詢上限與本機對應檔、設定並啟停 HTTP MCP 伺服器（含 **對外 URL（選填）** 與啟動自動開啟）、檢視資料夾與版本，以及確認後清除本機資料。
 
 上方標題列會顯示 Relay 連線狀態標籤、即時切換本機 HTTP MCP 的 **MCP 開關**，以及快速語言／主題切換鈕。同時僅允許執行一個視窗（重複啟動會自動切回並聚焦既有視窗）。
@@ -271,8 +271,8 @@ HTTP 模式現已實作 **MCP 授權規格（OAuth 2.1）**，可直接連線至
 | **原生執行檔 stdio 模式** | `RTA-Excel-Filler-portable.exe --mcp`（或 `rta-native --mcp`） | stdin / stdout |
 | **原生執行檔＋HTTP 側掛模式** | `RTA-Excel-Filler-portable.exe --mcp-http --mcp-addr 127.0.0.1:8788` | `http://127.0.0.1:8788/mcp` |
 | **MyGo 介面即時開關** | 切換標題列右側的 **MCP 開關**，或於 **「設定 → MCP 伺服器」** 啟停（含 **對外 URL（選填）** 與啟動自動開啟） | 預設 `127.0.0.1:8788/mcp` |
-| **MyGo 介面 MCP Relay** | 開啟 **「Relay → MCP Relay（本機 MCP 對外通道）」**，填入 Relay Server URL 並按 **「啟動 MCP Relay」**（會自動開啟本機 HTTP MCP 伺服器） | `https://<tunnel-id>.<tunnel-domain>/mcp` |
-| **CLI MCP Relay 通道** | 啟動 `rta-mcp --transport http` 搭配 `rta-tunnel --relay https://mcp.rtasales.com`（詳見 [docs/public-mcp-relay.md](docs/public-mcp-relay.md)） | `https://<tunnel-id>.<tunnel-domain>/mcp` |
+| **MyGo 介面 MCP Relay** | 開啟 **「Relay → MCP Relay（本機 MCP 對外通道）」**，保留預設的公開 Relay URL 並按 **「啟動 MCP Relay」**（會自動開啟本機 HTTP MCP 伺服器） | `https://mcp.rtasales.com/mcp`（共用；登入輸入 Session 配對碼） |
+| **CLI MCP Relay 通道** | 啟動 `rta-mcp --transport http` 搭配 `rta-tunnel --relay https://mcp.rtasales.com`（詳見 [docs/public-mcp-relay.md](docs/public-mcp-relay.md)） | `https://mcp.rtasales.com/mcp`（共用；會印出 Session 配對碼） |
 
 `rta-mcp` 常用參數：
 
@@ -298,7 +298,7 @@ HTTP 模式下，`rta-mcp` 與 MyGo 原生介面內建的 HTTP MCP 伺服器皆�
 - **Token 效期**：Access Token 有效 **1 小時**；Refresh Token 有效 **30 天**。
 - **靜態 Token 兼作 PIN 與 API Key**：設定靜態 Token（`--auth-token`、`RTA_MCP_TOKEN` 或設定頁）後，OAuth 同意頁會要求輸入該 Token 作為 **PIN**；同時該靜態 Token 仍可直接作為 API Key（`Authorization: Bearer <token>`）供需要手動標頭或 API Key 的用戶端使用。
 
-> **遠端連線需 HTTPS 對外 URL：** 遠端 AI 服務（Microsoft Copilot Studio、ChatGPT、Claude 網頁／連接器等）需要 **HTTPS 對外 URL**。**建議方式**是使用內建的 **MCP Relay 通道**（`rta-relay` + `rta-tunnel`，或 MyGo 桌面版的 **Relay** 頁面），可直接取得 `https://<tunnel-id>.<domain>/mcp`，**無需開埠或架設反向代理**。若已有自架 HTTPS 反向代理（如 Caddy／nginx）或 Cloudflare Tunnel，仍可將 `--public-url` / `RTA_MCP_PUBLIC_URL`（或設定頁的 **「對外 URL（選填）」**）設為該對外 origin。本機 **stdio** 用戶端（Claude Desktop、Claude Code 等）**不需要** HTTPS 或 OAuth，維持使用 `rta-mcp` 或 `RTA-Excel-Filler-portable.exe --mcp` 即可。
+> **遠端連線需 HTTPS 對外 URL：** 遠端 AI 服務（Microsoft Copilot Studio、ChatGPT、Claude 網頁／連接器等）需要 **HTTPS 對外 URL**。**建議方式**是使用內建的 **MCP Relay 通道**（`rta-relay` + `rta-tunnel`，或 MyGo 桌面版的 **Relay** 頁面），可直接發佈於共用的 `https://mcp.rtasales.com/mcp`，**無需開埠或架設反向代理**。若已有自架 HTTPS 反向代理（如 Caddy／nginx）或 Cloudflare Tunnel，仍可將 `--public-url` / `RTA_MCP_PUBLIC_URL`（或設定頁的 **「對外 URL（選填）」**）設為該對外 origin。本機 **stdio** 用戶端（Claude Desktop、Claude Code 等）**不需要** HTTPS 或 OAuth，維持使用 `rta-mcp` 或 `RTA-Excel-Filler-portable.exe --mcp` 即可。
 
 ### 客戶端設定範例
 
@@ -336,8 +336,8 @@ HTTP 模式下，`rta-mcp` 與 MyGo 原生介面內建的 HTTP MCP 伺服器皆�
 - **(A) MyGo 原生介面（最簡單，內建連線器）：**
   1. *(選填)* 於 **「設定 → MCP 伺服器」** 確認本機 HTTP 監聽位址（預設 `127.0.0.1:8788`），並設定靜態 Bearer Token（兼作 OAuth 同意頁 PIN 與 API Key）。
   2. 切換至左側 **「Relay → MCP Relay（本機 MCP 對外通道）」**。
-  3. 填入 **Relay Server URL**（例如 `https://mcp.rtasales.com`）與選填的 **Connect Key**（僅在 Relay 設定 `--connect-key` 時需要）。
-  4. 點擊 **「啟動 MCP Relay」**（會自動開啟本機 HTTP MCP 伺服器）。狀態顯示為 **「已連線」** 後，複製顯示的 **公開 MCP URL**（`https://<tunnel-id>.<domain>/mcp`）。
+  3. **Relay Server URL** 已預設填入公開 Relay `https://mcp.rtasales.com`，不需要 **Connect Key**（只有自架且設定 `--connect-key` 的 Relay 才需要）。
+  4. 點擊 **「啟動 MCP Relay」**（會自動開啟本機 HTTP MCP 伺服器）。狀態顯示為 **「已連線」** 後，卡片會顯示共用的 **公開 MCP URL** `https://mcp.rtasales.com/mcp` 與每個 Session 各自的配對碼；在 AI 用戶端的 OAuth 登入頁輸入該配對碼即可授權（登入頁不會顯示裝置名稱或 Session 清單）。
 - **(B) CLI 指令（`rta-mcp` HTTP + `rta-tunnel`）：**
 
 ```powershell
@@ -350,25 +350,24 @@ $env:RTA_MCP_TOKEN = "replace-with-a-strong-random-token"
 於另一個終端機啟動 `rta-tunnel`（`rta-relay` 部署方式見 [docs/public-mcp-relay.md](docs/public-mcp-relay.md)）：
 
 ```powershell
-.\rta-tunnel.exe --relay https://mcp.rtasales.com `
-  --upstream http://127.0.0.1:8788 `
-  --connect-key "<relay-connect-key>" # 若 Relay 未設定則可省略
+.\rta-tunnel.exe --relay https://mcp.rtasales.com --upstream http://127.0.0.1:8788
+# 只有自架且設定 --connect-key 的 Relay 才需要加上 --connect-key
 ```
 
-`rta-tunnel` 會印出 `public MCP URL: https://<tunnel-id>.mcp.rtasales.com/mcp`。將該 URL 貼到雲端 AI 服務設定中：
+`rta-tunnel` 會印出 Session 配對碼與 `public MCP URL: https://mcp.rtasales.com/mcp`。將該 URL 貼到雲端 AI 服務設定中，並在其 OAuth 登入頁輸入配對碼：
 
 - **Microsoft Copilot Studio：**
-  1. 新增 MCP 連接器，傳輸方式選擇 **Streamable HTTP**，URL 填入通道網址 `https://<tunnel-id>.<domain>/mcp`。
+  1. 新增 MCP 連接器，傳輸方式選擇 **Streamable HTTP**，URL 填入通道網址 `https://mcp.rtasales.com/mcp`。
   2. 驗證方式選擇 **OAuth**（自動探索；若有設定靜態 Token，於授權同意頁輸入作為 PIN），或選擇 **API Key** 驗證並以 `Authorization` 標頭傳送靜態 Token（`Bearer <token>`）。
 - **ChatGPT（Connectors／自訂連接器）：**
-  1. 在 ChatGPT 設定中新增自訂 MCP 連接器，URL 填入 `https://<tunnel-id>.<domain>/mcp`。
+  1. 在 ChatGPT 設定中新增自訂 MCP 連接器，URL 填入 `https://mcp.rtasales.com/mcp`。
   2. 驗證方式維持 **OAuth**（透過 `/.well-known/oauth-protected-resource/mcp` 與 `POST /register` 自動探索）。
   3. 依瀏覽器指引完成授權同意頁；若有設定靜態 Token，請輸入該 Token 作為 PIN。
 - **Claude（自訂連接器與 Claude Desktop / Claude Code）：**
-  - *遠端自訂連接器（Claude 網頁／桌面版）：* 新增自訂連接器，URL 填入 `https://<tunnel-id>.<domain>/mcp` 並使用 OAuth 自動探索，於同意頁完成授權（有設定靜態 Token 時需輸入 PIN）。
+  - *遠端自訂連接器（Claude 網頁／桌面版）：* 新增自訂連接器，URL 填入 `https://mcp.rtasales.com/mcp` 並使用 OAuth 自動探索，於同意頁完成授權（有設定靜態 Token 時需輸入 PIN）。
   - *本機 stdio（Claude Desktop / Claude Code）：* 直接使用上方 `stdio` JSON 設定（`rta-mcp` 或 `RTA-Excel-Filler-portable.exe --mcp`），不需 OAuth 或對外 URL。
 
-*（替代方案：若改由自架 HTTPS 反向代理轉發 `http://127.0.0.1:8788` 而非使用 MCP Relay，請加上 `--public-url https://rta.example.com` 或設定 `RTA_MCP_PUBLIC_URL`，並將 `https://<tunnel-id>.<domain>/mcp` 改為 `https://<host>/mcp`。）*
+*（替代方案：若改由自架 HTTPS 反向代理轉發 `http://127.0.0.1:8788` 而非使用 MCP Relay，請加上 `--public-url https://rta.example.com` 或設定 `RTA_MCP_PUBLIC_URL`，並將 `https://mcp.rtasales.com/mcp` 改為 `https://<host>/mcp`。）*
 
 - **GitHub Copilot（VS Code，`.vscode/mcp.json`）：**
 
@@ -430,7 +429,7 @@ $env:RTA_MCP_TOKEN = "replace-with-a-strong-random-token"
 - **不提供清除全部資料工具**：`ClearLocalData` 刻意不開放給 MCP。
 - **輸出路徑絕不覆蓋來源或既有檔案**：`apply_workbook` 必須指定與來源檔不同的 `.xlsx` 輸出路徑；`export_sales_report` 寫檔時自動避免同名覆蓋。
 - **HTTP OAuth 2.1 與 Token 驗證**：`/mcp` 接受 OAuth 2.1 Access Token（1 小時效期，由 Authorization Code + PKCE `S256` 核發，搭配 30 天輪替式 Refresh Token）；若已設定靜態 Token（`--auth-token`、`RTA_MCP_TOKEN` 或設定頁），亦可直接以 `Authorization: Bearer <token>` 驗證（常數時間比對），且 `/authorize` 同意頁會要求輸入該 Token 作為 PIN。`rta-mcp` **在未提供 Token 時會拒絕綁定非 loopback 位址**；對外開放時務必置於 HTTPS 反向代理後方並設定 `--public-url` / `RTA_MCP_PUBLIC_URL`（使用 MCP Relay 時為選填）。
-- **MCP Relay 通道安全性**：通道本身不會驗證 MCP 用戶端，請妥善保管通道 ID、在 `rta-mcp` 設定靜態 Token／OAuth，若網址外洩可透過 **「重設通道 ID」**（或 `rta-tunnel --reset`）更換。公開部署的 `rta-relay` 必須啟用 TLS，並強烈建議設定 `--connect-key`；詳見 [docs/public-mcp-relay.md](docs/public-mcp-relay.md)。
+- **MCP Relay 通道安全性**：公開 Relay 以 OAuth Token 驗證 MCP 用戶端，Token 綁定於由配對碼比對出的 Session；登入頁不會列出 Session 名稱或通道 ID。請妥善保管各 Session 的配對碼，外洩時可按 **「重新產生」**（或 `rta-tunnel --reset`）更換。`rta-relay` 必須啟用 TLS；私有／自架 Relay 建議設定 `--connect-key`（公開的 `mcp.rtasales.com` 不設定）；連線器與 OAuth 流量皆以客戶端 IP 做速率限制；詳見 [docs/public-mcp-relay.md](docs/public-mcp-relay.md)。
 
 ---
 
@@ -438,19 +437,19 @@ $env:RTA_MCP_TOKEN = "replace-with-a-strong-random-token"
 
 本專案包含**兩套用途不同的 Relay 功能**：
 
-1. **MCP Relay（本機 MCP 對外通道）** — `rta-relay`（`cmd/rta-relay`）＋ `rta-tunnel`（`cmd/rta-tunnel`），或 MyGo **Relay** 頁面內建的連線器。透過 outbound WebSocket 將本機 HTTP MCP 伺服器發佈為 `https://<tunnel-id>.<tunnel-domain>/mcp`，讓雲端 AI 用戶端無需開埠或架設反向代理即可連線。
+1. **MCP Relay（本機 MCP 對外通道）** — `rta-relay`（`cmd/rta-relay`）＋ `rta-tunnel`（`cmd/rta-tunnel`），或 MyGo **Relay** 頁面內建的連線器。透過 outbound WebSocket 將本機 HTTP MCP 伺服器發佈於共用的 `https://mcp.rtasales.com/mcp`（自架 Relay 則為 `https://<public-host>/mcp`），讓雲端 AI 用戶端無需開埠或架設反向代理即可連線。
 2. **RTA 網頁版中繼（RTA web relay）** — `rta-web`（`cmd/rta-web`）或內建 `desktop.NewWebServer()`（`/api/rta/*`）。僅轉發白名單內的 RTA 請求，並以短期記憶體 Session 與 Cookie 管理連線狀態，供網頁版（與選用的桌面版／MCP 客戶端路由）使用，**不會**儲存報表、帳號密碼或活頁簿。
 
 ---
 
 ### 1. MCP Relay（本機 MCP 對外通道）
 
-由於 MCP OAuth 端點使用相對於根目錄的路徑（`/mcp`、`/authorize`、`/token`、`/register`、`/.well-known/*`），每條通道都會取得獨立的公開 HTTPS origin：`https://<tunnel-id>.<tunnel-domain>/`（例如 `https://<id>.mcp.rtasales.com/mcp`）。Relay 會將公開 `Host`、`X-Forwarded-Proto: https`、`X-Forwarded-Host` 與 `X-Forwarded-For` 轉發給本機 MCP 伺服器，使 OAuth metadata、同意頁與 Token 端點自動推導通道網址（在通道後方時 `rta-mcp` 的 `--public-url` 為選填）。
+所有已連線的 Session 共用同一個公開 HTTPS MCP 網址 `https://<public-host>/mcp`（`mcp.rtasales.com` 即 `https://mcp.rtasales.com/mcp`）。Relay 在根目錄提供 MCP OAuth 端點（`/mcp`、`/authorize`、`/token`、`/register`、`/.well-known/*`）。登入時使用者只需輸入 Session 的配對碼（`XXXX-XXXX`），Relay 會自動比對到線上的 Session，並把核發的 Token 綁定到該 Session；登入頁不會列出任何 Session 名稱或 ID。連線器以 `--upstream-token` 或自動取得的本機 OAuth Token 向本機 MCP 伺服器驗證，Relay Token 不會傳到本機伺服器。
 
 ```text
 雲端 AI 用戶端 ──HTTPS──▶ CDN（TLS 終止） ──HTTPS/HTTP──▶ rta-relay
-   https://<id>.mcp.rtasales.com/mcp                          │  outbound WebSocket (wss)
-                                                              ▼
+   https://mcp.rtasales.com/mcp                               │  outbound WebSocket (wss)
+                                                               ▼
                                    rta-tunnel / MyGo UI ──HTTP──▶ rta-mcp (127.0.0.1:8788)
 ```
 
@@ -458,10 +457,10 @@ $env:RTA_MCP_TOKEN = "replace-with-a-strong-random-token"
 
 **「Relay」** 頁面第一張卡片為 **「MCP Relay（本機 MCP 對外通道）」**：
 
-1. 填入 **Relay Server URL**（預設提示 `https://mcp.rtasales.com`）與選填的 **Connect Key**（僅在 Relay 設定 `--connect-key` 時需要）。
+1. **Relay Server URL** 預設為公開 Relay `https://mcp.rtasales.com`（免 Connect Key；只有自架且設定 `--connect-key` 的 Relay 才需要）。
 2. 點擊 **「啟動 MCP Relay」**；啟動時會自動以 **「設定」** 頁的位址與 Token 開啟本機 HTTP MCP 伺服器。
-3. 狀態標籤與上方 KPI 卡片會即時顯示（**未啟動** → **連線中…** → **已連線**）。連線成功後會顯示 **公開 MCP URL**（`https://<tunnel-id>.<domain>/mcp`），並提示 Microsoft Copilot Studio／ChatGPT／Claude 的 OAuth 自動探索、PIN 與 API Key 用法。
-4. 可按 **「停止 MCP Relay」** 中斷連線，或在停止狀態按 **「重設通道 ID」** 產生新的通道 ID／密鑰組。
+3. 狀態標籤與上方 KPI 卡片會即時顯示（**未啟動** → **連線中…** → **已連線**）。連線成功後會顯示共用的 **公開 MCP URL** `https://mcp.rtasales.com/mcp`，以及每個已綁定 Session 的卡片（各自有配對碼、**重新產生**與**移除**按鈕；最多 8 個 Session，按 **「新增 Session」** 可再綁定一組新配對碼）。
+4. 在 AI 用戶端的 OAuth 登入頁輸入要連線之 Session 的配對碼後按核准（登入頁不顯示裝置名稱或 Session 清單）。
 
 #### 方式 B — 獨立 CLI（`rta-tunnel`）
 
@@ -470,16 +469,14 @@ $env:RTA_MCP_TOKEN = "replace-with-a-strong-random-token"
 .\rta-mcp.exe --transport http --addr 127.0.0.1:8788 --path /mcp
 
 # 於另一個終端機主動向外連線至公開 Relay（預設上游 http://127.0.0.1:8788）
-.\rta-tunnel.exe --relay https://mcp.rtasales.com `
-  --upstream http://127.0.0.1:8788 `
-  --connect-key "<relay-connect-key>"
+.\rta-tunnel.exe --relay https://mcp.rtasales.com --upstream http://127.0.0.1:8788
 ```
 
-首次執行時，`rta-tunnel` 會自動產生 DNS 安全的通道 ID 與 256 位元密鑰，寫入狀態檔（`mcp-tunnel.json`，權限 `0600`，預設位於 `<user config dir>/RTA Excel Filler/mcp-tunnel.json`），並印出 `public MCP URL: https://<id>.mcp.rtasales.com/mcp`。加上 `--reset` 可丟棄既有憑證並註冊新的通道 ID。
+首次執行時，`rta-tunnel` 會自動產生 DNS 安全的通道 ID 與 256 位元密鑰，寫入狀態檔（`mcp-tunnel.json`，權限 `0600`，預設位於 `<user config dir>/RTA Excel Filler/mcp-tunnel.json`），並印出 Session 配對碼與 `public MCP URL: https://mcp.rtasales.com/mcp`。加上 `--reset` 可丟棄既有憑證並註冊新 Session（產生新配對碼；共用 MCP URL 不變）。
 
 #### 架設 `rta-relay`
 
-`rta-relay`（`cmd/rta-relay`）支援 **Cloudflare 萬用字元 DNS ＋ `--cdn cloudflare`**（建議，SSL/TLS 設為 Full (strict)），或使用**萬用字元憑證直接終止 TLS**（`--tls-cert`／`--tls-key`）。公開服務強烈建議設定 `--connect-key`（16 字元以上，透過 `X-Relay-Key` 驗證）。
+`rta-relay`（`cmd/rta-relay`）支援 **Cloudflare 代理 DNS ＋ `--cdn cloudflare`**（建議；Relay 主機只需一筆代理的 `A`／`AAAA` 記錄，不需要萬用字元），或使用**憑證直接終止 TLS**（`--tls-cert`／`--tls-key`）。`mcp.rtasales.com` 是開放給所有使用者的公開 Relay（不設 `--connect-key`）；私有／自架 Relay 才建議設定 `--connect-key`（16 字元以上，透過 `X-Relay-Key` 驗證）。連線器與 OAuth 端點皆以客戶端 IP 做速率限制，並以 `--max-tunnels-per-ip`（預設 32）限制單一 IP 的通道數。
 
 Relay 主機（例如 `https://mcp.rtasales.com`）的控制端點：
 

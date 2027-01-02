@@ -272,8 +272,8 @@ func TestSnapshotsExportColumnPickerAndPresetWorkflow(t *testing.T) {
 	st.presetsModalOpen = true
 	tt.Frame()
 	tt.Advance(time.Second)
-	if _, found := tt.Find("執行流程 ZIP"); !found {
-		t.Fatalf("expected Run ZIP button in presets modal")
+	if _, found := tt.Find("匯出檔案"); !found {
+		t.Fatalf("expected Export files button in presets modal")
 	}
 	saveSnap("13_presets_workflow")
 	st.presetsModalOpen = false

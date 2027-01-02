@@ -1,7 +1,6 @@
 package desktop
 
 import (
-	"bytes"
 	"compress/gzip"
 	"encoding/json"
 	"errors"
@@ -9,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -177,17 +177,78 @@ func (s *reportCacheStore) workbookSessionPath() string {
 
 func (s *reportCacheStore) saveSalesReport(document salesReportDocument) error {
 	document.Version = salesReportCacheVersion
-	var buffer bytes.Buffer
-	compressor := gzip.NewWriter(&buffer)
-	if err := json.NewEncoder(compressor).Encode(document); err != nil {
-		return fmt.Errorf("encode sales report cache: %w", err)
-	}
-	if err := compressor.Close(); err != nil {
-		return fmt.Errorf("compress sales report cache: %w", err)
-	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	return writeReplaceFile(s.salesReportPath(), buffer.Bytes(), ".sales-report-*.tmp", "sales report cache")
+	return writeReplaceFileWith(s.salesReportPath(), ".sales-report-*.tmp", "sales report cache", func(writer io.Writer) error {
+		compressor := gzip.NewWriter(writer)
+		if err := encodeSalesReportDocument(compressor, document); err != nil {
+			return fmt.Errorf("encode sales report cache: %w", err)
+		}
+		if err := compressor.Close(); err != nil {
+			return fmt.Errorf("compress sales report cache: %w", err)
+		}
+		return nil
+	})
+}
+
+// encodeSalesReportDocument streams the cache document into writer so packed
+// article rows are compressed straight to disk instead of passing through an
+// in-memory JSON document and compressed buffer first.
+func encodeSalesReportDocument(writer io.Writer, document salesReportDocument) error {
+	header, err := json.Marshal(struct {
+		Version   int                 `json:"version"`
+		SavedAt   time.Time           `json:"savedAt"`
+		ProfileID string              `json:"profileId,omitempty"`
+		Result    SalesAnalysisResult `json:"result"`
+	}{
+		Version:   document.Version,
+		SavedAt:   document.SavedAt,
+		ProfileID: document.ProfileID,
+		Result:    document.Result,
+	})
+	if err != nil {
+		return err
+	}
+	if len(header) == 0 || header[len(header)-1] != '}' {
+		return errors.New("sales report header did not encode as an object")
+	}
+	if _, err := writer.Write(header[:len(header)-1]); err != nil {
+		return err
+	}
+	if document.Packed == nil {
+		_, err = io.WriteString(writer, `,"packed":null}`+"\n")
+		return err
+	}
+	if _, err := io.WriteString(writer, `,"packed":{`); err != nil {
+		return err
+	}
+	keys := make([]string, 0, len(document.Packed))
+	for key := range document.Packed {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for index, key := range keys {
+		if index > 0 {
+			if _, err := writer.Write([]byte{','}); err != nil {
+				return err
+			}
+		}
+		encodedKey, err := json.Marshal(key)
+		if err != nil {
+			return err
+		}
+		if _, err := writer.Write(encodedKey); err != nil {
+			return err
+		}
+		if _, err := writer.Write([]byte{':'}); err != nil {
+			return err
+		}
+		if err := document.Packed[key].WriteJSON(writer); err != nil {
+			return err
+		}
+	}
+	_, err = io.WriteString(writer, "}}\n")
+	return err
 }
 
 // loadSalesReport returns ok=false when no usable cache exists. Corrupt or

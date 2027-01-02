@@ -202,7 +202,7 @@ go build -o rta-xlsx-fill.exe ./cmd/rta-xlsx-fill
 
 產品版本要同步改 `cmd/rta-excel-filler/wails.json`、`cmd/rta-excel-filler/build/windows/info.json` 與 `mygo.json`（`cmd/rta-excel-filler/installer_meta_test.go` 會檢查）。更改產品名稱要同步改 `wails.json`、`info.json` 與 `mygo.json` 的 `windows.displayName`。
 
-CI 在 Ubuntu 跑測試跟 frontend，在 Windows 再跑一次 Windows 專用測試並呼叫同一個 `build-desktop.ps1`。本機 verify 不含打包跟漏洞掃描。
+CI 在 Ubuntu 只跑 Go 測試（含 race）與 `go vet`（桌面版已改用 MyGo 原生介面，CI 不再驗 Svelte frontend），在 Windows 再跑一次 Windows 專用測試並呼叫同一個 `build-desktop.ps1`。本機 verify 不含打包跟漏洞掃描。
 
 ## 別提交出去的東西
 

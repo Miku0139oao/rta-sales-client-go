@@ -1,6 +1,7 @@
 package nativeui
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 	"sort"
@@ -110,14 +111,11 @@ func periodStoreIDSet(p *analysiscore.SalesAnalysisPeriodResult) map[string]bool
 	return ids
 }
 
-func periodNeedsHydration(p *analysiscore.SalesAnalysisPeriodResult, items []analysiscore.SalesAnalysisItem, loaded bool) bool {
+func periodNeedsHydration(p *analysiscore.SalesAnalysisPeriodResult, loaded bool) bool {
 	if p == nil {
 		return true
 	}
 	if loaded {
-		return false
-	}
-	if len(items) > 0 {
 		return false
 	}
 	if p.ItemCount == 0 && p.Complete {
@@ -126,7 +124,7 @@ func periodNeedsHydration(p *analysiscore.SalesAnalysisPeriodResult, items []ana
 	return true
 }
 
-func periodCoverageReady(p *analysiscore.SalesAnalysisPeriodResult, items []analysiscore.SalesAnalysisItem) bool {
+func periodCoverageReady(p *analysiscore.SalesAnalysisPeriodResult, sums *rowSums) bool {
 	if p == nil {
 		return false
 	}
@@ -134,9 +132,11 @@ func periodCoverageReady(p *analysiscore.SalesAnalysisPeriodResult, items []anal
 	if !p.Complete || len(p.Issues) > 0 || len(ids) == 0 || len(ids) != p.SuccessfulStores {
 		return false
 	}
-	for _, it := range items {
-		if !ids[it.StoreID] {
-			return false
+	if sums != nil {
+		for _, st := range sums.rows.stores {
+			if st.used && !ids[st.id] {
+				return false
+			}
 		}
 	}
 	return true
@@ -274,8 +274,7 @@ func buildContributionPreview(groups []contributionGroup, dimension, categoryLev
 
 func aggregateContributionStores(
 	curPeriod, prevPeriod *analysiscore.SalesAnalysisPeriodResult,
-	curItems, prevItems []analysiscore.SalesAnalysisItem,
-	include func(analysiscore.SalesAnalysisItem) bool,
+	current, previous *rowSums,
 ) *contributionDimensionView {
 	rows := make(map[string]*contribAccum)
 	remember := func(p *analysiscore.SalesAnalysisPeriodResult, isCurrent bool) {
@@ -297,27 +296,27 @@ func aggregateContributionStores(
 	}
 	remember(curPeriod, true)
 	remember(prevPeriod, false)
-	consume := func(items []analysiscore.SalesAnalysisItem, isCurrent bool) bool {
-		for _, it := range items {
-			if !include(it) {
+	consume := func(sums *rowSums, isCurrent bool) bool {
+		if sums == nil {
+			return true
+		}
+		for i := range sums.store {
+			if !sums.store[i].hit {
 				continue
 			}
-			if !isFinite(it.NetSalesAmount) {
-				return false
-			}
-			key := it.StoreID
-			acc := rows[key]
+			st := sums.rows.stores[i]
+			acc := rows[st.id]
 			if acc == nil {
-				acc = &contribAccum{key: key, code: key}
-				rows[key] = acc
+				acc = &contribAccum{key: st.id, code: st.id}
+				rows[st.id] = acc
 			}
-			if !acc.add(isCurrent, it.NetSalesAmount, it.StoreLabel) {
+			if !acc.add(isCurrent, sums.store[i].net, st.label) {
 				return false
 			}
 		}
 		return true
 	}
-	if !consume(curItems, true) || !consume(prevItems, false) {
+	if !consume(current, true) || !consume(previous, false) {
 		return nil
 	}
 	groups := make([]contributionGroup, 0, len(rows))
@@ -333,32 +332,29 @@ func aggregateContributionStores(
 	return buildContributionPreview(groups, "store", "", nil)
 }
 
-func aggregateContributionCategories(
-	curItems, prevItems []analysiscore.SalesAnalysisItem,
-	include func(analysiscore.SalesAnalysisItem) bool,
-) *contributionDimensionView {
+func aggregateContributionCategories(current, previous *rowSums) *contributionDimensionView {
 	rows := make(map[string]*contribAccum)
-	consume := func(items []analysiscore.SalesAnalysisItem, isCurrent bool) bool {
-		for _, it := range items {
-			if !include(it) {
+	consume := func(sums *rowSums, isCurrent bool) bool {
+		if sums == nil {
+			return true
+		}
+		for i := range sums.product {
+			if !sums.product[i].hit {
 				continue
 			}
-			if !isFinite(it.NetSalesAmount) {
-				return false
-			}
-			key, code, name := category1Identity(it)
+			key, code, name := category1Identity(sums.rows.products[i].item)
 			acc := rows[key]
 			if acc == nil {
 				acc = &contribAccum{key: key, code: code}
 				rows[key] = acc
 			}
-			if !acc.add(isCurrent, it.NetSalesAmount, name) {
+			if !acc.add(isCurrent, sums.product[i].net, name) {
 				return false
 			}
 		}
 		return true
 	}
-	if !consume(curItems, true) || !consume(prevItems, false) {
+	if !consume(current, true) || !consume(previous, false) {
 		return nil
 	}
 	groups := make([]contributionGroup, 0, len(rows))
@@ -385,36 +381,18 @@ func aggregateContributionCategories(
 	return buildContributionPreview(groups, "category", "category1", transfers)
 }
 
-func filteredSharedTotals(
-	curItems, prevItems []analysiscore.SalesAnalysisItem,
-	include func(analysiscore.SalesAnalysisItem) bool,
-) (curTotal, prevTotal, delta float64, ok bool) {
-	sumSide := func(items []analysiscore.SalesAnalysisItem) (float64, bool) {
-		var tot float64
-		for _, it := range items {
-			if !include(it) {
-				continue
-			}
-			if !isFinite(it.NetSalesAmount) {
-				return 0, false
-			}
-			tot += it.NetSalesAmount
-			if !isFinite(tot) {
-				return 0, false
-			}
-		}
-		return tot, true
+func filteredSharedTotals(current, previous *rowSums) (curTotal, prevTotal, delta float64, ok bool) {
+	if current != nil {
+		curTotal = current.total.net
 	}
-	c, okC := sumSide(curItems)
-	p, okP := sumSide(prevItems)
-	if !okC || !okP {
+	if previous != nil {
+		prevTotal = previous.total.net
+	}
+	delta = curTotal - prevTotal
+	if !allFinite(curTotal, prevTotal, delta) {
 		return 0, 0, 0, false
 	}
-	d := c - p
-	if !allFinite(c, p, d) {
-		return 0, 0, 0, false
-	}
-	return c, p, d, true
+	return curTotal, prevTotal, delta, true
 }
 
 func dimensionReconciles(view *contributionDimensionView, sharedCur, sharedPrev, sharedDelta float64) bool {
@@ -464,25 +442,21 @@ func dimensionReconciles(view *contributionDimensionView, sharedCur, sharedPrev,
 // buildSalesContributions ports desktop/frontend/src/lib/salesContributions.ts.
 func buildSalesContributions(
 	curPeriod, prevPeriod *analysiscore.SalesAnalysisPeriodResult,
-	curItems, prevItems []analysiscore.SalesAnalysisItem,
-	include func(analysiscore.SalesAnalysisItem) bool,
+	current, previous *rowSums,
 	reason insightReason,
 ) salesContributions {
-	if include == nil {
-		include = func(analysiscore.SalesAnalysisItem) bool { return true }
-	}
 	if reason != reasonReady {
 		return salesContributions{Ready: false, Reason: reason}
 	}
 	if curPeriod == nil || prevPeriod == nil {
 		return salesContributions{Ready: false, Reason: reasonInvalidData}
 	}
-	sharedCur, sharedPrev, sharedDelta, ok := filteredSharedTotals(curItems, prevItems, include)
+	sharedCur, sharedPrev, sharedDelta, ok := filteredSharedTotals(current, previous)
 	if !ok {
 		return salesContributions{Ready: false, Reason: reasonInvalidData}
 	}
-	store := aggregateContributionStores(curPeriod, prevPeriod, curItems, prevItems, include)
-	category := aggregateContributionCategories(curItems, prevItems, include)
+	store := aggregateContributionStores(curPeriod, prevPeriod, current, previous)
+	category := aggregateContributionCategories(current, previous)
 	if store == nil || category == nil {
 		return salesContributions{Ready: false, Reason: reasonInvalidData}
 	}
@@ -508,27 +482,22 @@ func buildSalesContributions(
 // exact coverage/store-set/finite validation and reconciled contributions.
 func buildSalesInsightsReport(
 	curPeriod, prevPeriod *analysiscore.SalesAnalysisPeriodResult,
-	curItems []analysiscore.SalesAnalysisItem, curLoaded bool,
-	prevItems []analysiscore.SalesAnalysisItem, prevLoaded bool,
-	include func(analysiscore.SalesAnalysisItem) bool,
+	current, previous *rowSums, // nil when the rows are not loaded
 ) salesInsightsReport {
-	if include == nil {
-		include = func(analysiscore.SalesAnalysisItem) bool { return true }
-	}
 	out := salesInsightsReport{
 		Reason:   reasonReady,
 		Current:  curPeriod,
 		Previous: prevPeriod,
 	}
 	finish := func(r salesInsightsReport) salesInsightsReport {
-		r.Contributions = buildSalesContributions(r.Current, r.Previous, curItems, prevItems, include, r.Reason)
+		r.Contributions = buildSalesContributions(r.Current, r.Previous, current, previous, r.Reason)
 		return r
 	}
-	if periodNeedsHydration(curPeriod, curItems, curLoaded) {
+	if periodNeedsHydration(curPeriod, current != nil) {
 		out.Reason = reasonCurrentMissing
 		return finish(out)
 	}
-	if !periodCoverageReady(curPeriod, curItems) {
+	if !periodCoverageReady(curPeriod, current) {
 		out.Reason = reasonCurrentPartial
 		return finish(out)
 	}
@@ -537,48 +506,32 @@ func buildSalesInsightsReport(
 		code, name    string
 		amt, qty, ret float64
 	}
-	aggregate := func(items []analysiscore.SalesAnalysisItem) (map[string]*agg, bool) {
+	aggregate := func(sums *rowSums) (map[string]*agg, bool) {
 		m := make(map[string]*agg)
-		for _, it := range items {
-			if !include(it) {
-				continue
-			}
-			if !allFinite(it.NetSalesAmount, it.NetQuantity, it.ReturnAmount) {
-				return nil, false
-			}
-			code := strings.TrimSpace(it.ArticleCode)
-			if code == "" {
-				continue
-			}
-			a := m[code]
-			if a == nil {
-				nm := it.ArticleName
-				if nm == "" {
-					nm = code
-				}
-				a = &agg{code: code, name: nm}
-				m[code] = a
-			}
-			a.amt += it.NetSalesAmount
-			a.qty += it.NetQuantity
-			a.ret += it.ReturnAmount
-			if !allFinite(a.amt, a.qty, a.ret) {
-				return nil, false
+		if sums == nil {
+			return m, true
+		}
+		if !sums.total.finite() {
+			return nil, false
+		}
+		for i, sum := range sums.byGroup() {
+			if g := sums.rows.groups[i]; sum.hit && g.code != "" {
+				m[g.code] = &agg{code: g.code, name: cmp.Or(g.name, g.code), amt: sum.net, qty: sum.netQty, ret: sum.returned}
 			}
 		}
 		return m, true
 	}
 
-	nowMap, ok := aggregate(curItems)
+	nowMap, ok := aggregate(current)
 	if !ok {
 		out.Reason = reasonInvalidData
 		return finish(out)
 	}
 
 	var beforeMap map[string]*agg
-	if periodNeedsHydration(prevPeriod, prevItems, prevLoaded) {
+	if periodNeedsHydration(prevPeriod, previous != nil) {
 		out.Reason = reasonPreviousMissing
-	} else if !periodCoverageReady(prevPeriod, prevItems) {
+	} else if !periodCoverageReady(prevPeriod, previous) {
 		out.Reason = reasonPreviousPartial
 	} else {
 		a := periodStoreIDSet(curPeriod)
@@ -595,7 +548,7 @@ func buildSalesInsightsReport(
 		if differ {
 			out.Reason = reasonStoresDiffer
 		} else {
-			beforeMap, ok = aggregate(prevItems)
+			beforeMap, ok = aggregate(previous)
 			if !ok {
 				out.Reason = reasonInvalidData
 			}

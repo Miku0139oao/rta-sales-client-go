@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/Miku0139oao/rta-sales-client-go/desktop"
-	"github.com/Miku0139oao/rta-sales-client-go/internal/analysiscore"
 	"github.com/Miku0139oao/rta-sales-client-go/internal/reportexport"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -21,8 +20,8 @@ func (s *State) renderSettingsPage(c *ui.Context, p *palette) {
 	dirty := s.isSettingsDirty()
 	tabNames := []string{
 		s.tr("一般", "General"),
-		s.tr("MCP 與 Relay", "MCP & Relay"),
-		s.tr("進階與開發者", "Advanced"),
+		s.tr("AI 助理", "AI assistant"),
+		s.tr("進階", "Advanced"),
 	}
 
 	ui.Scroll(c).Fill().Padding(18, 28, 28, 28).Children(func() {
@@ -92,6 +91,7 @@ func (s *State) renderSettingsGeneralTab(c *ui.Context, p *palette, dirty bool) 
 						s.settings.Theme = "system"
 					}
 					s.persistSettings()
+					s.SyncNativeTheme()
 				}
 			})
 
@@ -129,7 +129,7 @@ func (s *State) renderSettingsGeneralTab(c *ui.Context, p *palette, dirty bool) 
 			if in.Submitted() && dirty {
 				s.saveGeneralSettings()
 			}
-			ui.Text(c, "1 – 2000").FontSize(12).TextColor(p.muted).FontFeatures("tnum")
+			ui.Text(c, "1 – 2000").FontSize(12.5).TextColor(p.muted).FontFeatures("tnum")
 		})
 
 		formRow(c, p, s.tr("查詢並行數", "Query concurrency"), 156, func() {
@@ -170,7 +170,7 @@ func (s *State) renderSettingsGeneralTab(c *ui.Context, p *palette, dirty bool) 
 				if rankIn.Submitted() && dirty {
 					s.saveGeneralSettings()
 				}
-				ui.Text(c, "5 – 100").FontSize(12).TextColor(p.muted).FontFeatures("tnum")
+				ui.Text(c, "5 – 100").FontSize(12.5).TextColor(p.muted).FontFeatures("tnum")
 			})
 		})
 	})
@@ -217,8 +217,8 @@ func (s *State) renderSettingsMCPTab(c *ui.Context, p *palette, dirty bool) {
 	mcpRunning, mcpListen, mcpErr := s.mcpHTTPStatus()
 	surfaceCard(c, p).FillWidth().Padding(18, 22, 18, 22).Gap(14).Children(func() {
 		sectionHeader(c, p,
-			s.tr("本機 MCP 伺服器（HTTP）", "Local MCP Server (HTTP)"),
-			s.tr("供本機或同網段 AI 工具直接連線，也可透過上方通道對外分享。", "Connect local AI tools directly, or expose it via the tunnel above."),
+			s.tr("只在這台電腦使用", "Use on this computer only"),
+			s.tr("給裝在這台電腦或同一個網路的 AI 工具用（本機 MCP 伺服器）。一般不用另外開，上面的連線會自動啟動它。", "For AI tools on this computer or network (local MCP server). The connection above starts it for you."),
 			func() {
 				if s.mcpSrv != nil {
 					if mcpRunning {
@@ -233,7 +233,7 @@ func (s *State) renderSettingsMCPTab(c *ui.Context, p *palette, dirty bool) {
 		if s.mcpSrv != nil {
 			ui.Box(c).FillWidth().Height(1).Background(p.subtleLine)
 
-			formRow(c, p, s.tr("監聽位址", "HTTP Address"), 156, func() {
+			formRow(c, p, s.tr("本機位址", "Local address"), 156, func() {
 				addrIn := ui.TextInput(c.Key("set-mcp-addr"), &s.settingsMCPAddr).Width(210).Disabled(mcpRunning)
 				if addrIn.Changed() {
 					s.settingsSavedNotice = false
@@ -248,7 +248,7 @@ func (s *State) renderSettingsMCPTab(c *ui.Context, p *palette, dirty bool) {
 						s.StopMCPHTTP()
 					}
 				} else {
-					if primaryButton(c.Key("set-mcp-start"), p, s.tr("啟動 HTTP MCP", "Start HTTP MCP"), iconPlay, false).Clicked() {
+					if primaryButton(c.Key("set-mcp-start"), p, s.tr("啟動", "Start"), iconPlay, false).Clicked() {
 						if urlErr := validateMCPPublicURL(s.settings.Locale, s.settingsMCPPublicURL); urlErr != "" {
 							s.settingsMCPURLErr = urlErr
 						} else {
@@ -278,11 +278,11 @@ func (s *State) renderSettingsMCPTab(c *ui.Context, p *palette, dirty bool) {
 					}
 				})
 				if s.settingsMCPURLErr != "" {
-					ui.Text(c, s.settingsMCPURLErr).FontSize(12).TextColor(p.bad.ink)
+					ui.Text(c, s.settingsMCPURLErr).FontSize(12.5).TextColor(p.bad.ink)
 				}
 			})
 
-			formRow(c, p, s.tr("存取 Token（選填）", "Bearer Token"), 156, func() {
+			formRow(c, p, s.tr("存取密碼（選填）", "Access token (optional)"), 156, func() {
 				tokIn := ui.TextInput(c.Key("set-mcp-token"), &s.settingsMCPToken).
 					Password().
 					Placeholder(s.tr("留空不驗證（僅建議本機使用）", "Optional (blank = no auth, loopback only)")).
@@ -315,7 +315,7 @@ func (s *State) renderSettingsMCPTab(c *ui.Context, p *palette, dirty bool) {
 							s.toast(s.tr("已複製 MCP 位址", "MCP URL copied"))
 						}
 					})
-					ui.Text(c, s.tr("OAuth 探索：/.well-known/oauth-protected-resource/mcp", "OAuth discovery: /.well-known/oauth-protected-resource/mcp")).FontSize(11.5).TextColor(p.muted)
+					ui.Text(c, s.tr("OAuth 探索：/.well-known/oauth-protected-resource/mcp", "OAuth discovery: /.well-known/oauth-protected-resource/mcp")).FontSize(12.5).TextColor(p.muted)
 				})
 			}
 
@@ -365,7 +365,7 @@ func (s *State) renderSettingsAdvancedTab(c *ui.Context, p *palette, dirty bool)
 				}
 			})
 			ui.Text(c, s.tr("複製已授權門店以測試多店並行，請求量與真實多店相同。", "Clones authorized stores to test multi-store load.")).
-				FontSize(12).TextColor(p.muted)
+				FontSize(12.5).TextColor(p.muted)
 		})
 
 		ui.Box(c).FillWidth().Height(1).Background(p.subtleLine)
@@ -392,7 +392,7 @@ func (s *State) renderSettingsAdvancedTab(c *ui.Context, p *palette, dirty bool)
 					}
 				})
 				if s.settingsMappingErr != "" {
-					ui.Text(c, s.settingsMappingErr).FontSize(12).TextColor(p.bad.ink)
+					ui.Text(c, s.settingsMappingErr).FontSize(12.5).TextColor(p.bad.ink)
 				}
 			})
 		}
@@ -597,14 +597,13 @@ func (s *State) resetAllInMemoryStateAfterClear() {
 	// Item codes
 	s.manGroups = nil
 	s.manSearch = ""
-	s.manLastSearchExpand = ""
-	s.manExpanded = make(map[string]bool)
+	s.manCodeSearch = ""
+	s.manUndo = manUndoState{}
 	s.manPasteDrafts = make(map[string]string)
 	s.manGroupDuplicate = make(map[string]string)
 	s.manSelectedID = ""
 	s.manEditName = ""
 	s.manEditRaw = ""
-	s.manPasteDraft = ""
 	s.manNameDialogOpen = false
 	s.manNameDialogID = ""
 	s.manNameDialogValue = ""
@@ -613,15 +612,14 @@ func (s *State) resetAllInMemoryStateAfterClear() {
 	s.manNameErr = ""
 	s.manDialogErr = ""
 	s.manErr = ""
-	s.manMsg = ""
 	s.manLoadErr = ""
-	s.manDuplicateNotice = ""
 	s.manTransferNotice = ""
 	s.manDeleteConfirm = false
 	s.manImportConfirm = false
 	s.manUnsavedOpen = false
 	s.manPendingAction = nil
 	s.latestArticleNames = make(map[string]string)
+	s.manMatches = nil
 
 	// Sales analysis & history & filters
 	s.analysisProfileID = ""
@@ -655,10 +653,14 @@ func (s *State) resetAllInMemoryStateAfterClear() {
 	s.analysisCurrent = 0
 	s.analysisTotal = 0
 	s.analysisScope = ""
-	s.analysisPeriodItems = make(map[string][]analysiscore.SalesAnalysisItem)
+	s.clearAnalysisDerived()
+	s.analysisPeriodItems = make(map[string]*periodRows)
+	s.analysisItemsEpoch++
+	s.analysisHydrationGen++
 	s.analysisPeriodItemsOp = ""
 	s.analysisHydrationFailures = make(map[string]string)
-	s.analysisHydratingPeriod = ""
+	s.analysisHydratingKeys = make(map[string]bool)
+	s.syncHydrationLoading()
 	s.analysisItemsErr = ""
 	s.analysisItemResult = reportexport.UnpackedItemPage{}
 	s.analysisItemSearch = ""

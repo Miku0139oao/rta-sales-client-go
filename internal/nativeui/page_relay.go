@@ -42,8 +42,8 @@ func (s *State) renderMCPRelaySection(c *ui.Context, p *palette) {
 
 	surfaceCard(c, p).FillWidth().Padding(18, 22, 18, 22).Gap(14).Children(func() {
 		sectionHeader(c, p,
-			s.tr("MCP 對外通道（Relay）", "MCP Public Tunnel (Relay)"),
-			s.tr("開啟後會產生公開網址，讓 Copilot Studio、ChatGPT 或 Claude 連到這台電腦。可同時綁定多個 Session，各自有獨立的配對碼。", "Creates a public URL so Copilot Studio, ChatGPT, or Claude can reach this computer. Bind multiple sessions at once, each with its own pairing code."),
+			s.tr("讓 AI 助理查詢你的銷售資料", "Let an AI assistant query your sales"),
+			s.tr("啟動後，在 ChatGPT、Claude 或 Copilot Studio 貼上網址並輸入配對碼就能使用。這台電腦要開著程式才查得到。", "Start it, then paste the address into ChatGPT, Claude, or Copilot Studio and enter the pairing code. This app must stay open."),
 			func() {
 				ui.Row(c).Gap(12).AlignItems(ui.Center).Shrink(0).Children(func() {
 					inlineStatusDot(c, statusDot, statusInk, statusLabel)
@@ -65,16 +65,16 @@ func (s *State) renderMCPRelaySection(c *ui.Context, p *palette) {
 			ui.Box(c).FillWidth().Height(1).Background(p.subtleLine)
 			ui.Column(c).FillWidth().Gap(8).Children(func() {
 				ui.Column(c).FillWidth().Gap(4).Children(func() {
-					ui.Text(c, s.tr("公開 MCP URL（所有 Session 共用）", "Public MCP URL (shared by all sessions)")).FontSize(12).FontWeight(600).TextColor(p.muted)
+					ui.Text(c, s.tr("1. 把這個網址貼到 AI 助理", "1. Paste this address into your AI assistant")).FontSize(12.5).FontWeight(600).TextColor(p.muted)
 					ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Padding(8, 10, 8, 12).Radius(8).Background(p.codeBg).Border(1, p.subtleLine).Children(func() {
 						ui.Text(c, mcp.PublicURL).FontSize(13).FontWeight(500).TextColor(p.ink).Grow(1).MinWidth(0).SingleLine()
-						if softButton(c.Key("mcp-relay-copy-url"), p, s.tr("複製 URL", "Copy URL"), nil, false).Height(28).PaddingX(11).Clicked() {
+						if softButton(c.Key("mcp-relay-copy-url"), p, s.tr("複製網址", "Copy address"), nil, false).Height(28).PaddingX(11).Clicked() {
 							mygo.Clipboard.WriteText(mcp.PublicURL)
-							s.toast(s.tr("已複製公開 MCP URL", "Public MCP URL copied"))
+							s.toast(s.tr("已複製網址", "Address copied"))
 						}
 					})
 				})
-				ui.Text(c, s.tr("在 AI 用戶端的登入頁選擇要連線的 Session，並輸入該 Session 的配對碼即可完成授權。", "On the AI client's login page, pick the session to connect and enter its pairing code to authorize.")).
+				ui.Text(c, s.tr("2. 瀏覽器會打開登入頁，輸入下面的配對碼就完成了。", "2. A login page opens in your browser. Enter the pairing code below to finish.")).
 					FontSize(12.5).TextColor(p.body)
 			})
 		}
@@ -84,11 +84,11 @@ func (s *State) renderMCPRelaySection(c *ui.Context, p *palette) {
 		// Bound sessions (each connects as its own relay tunnel)
 		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Text(c, s.tr("本機 Session", "Local sessions")).FontSize(13.5).Bold().TextColor(p.ink).Role(ui.RoleHeading)
-				ui.Text(c, s.tr("每個 Session 在登入頁各有一組配對碼，可分別授權給不同的 AI 連線。", "Each session appears separately on the login page with its own pairing code and can authorize a different AI connection.")).FontSize(12).TextColor(p.muted)
+				ui.Text(c, s.tr("配對碼", "Pairing codes")).FontSize(13.5).Bold().TextColor(p.ink).Role(ui.RoleHeading)
+				ui.Text(c, s.tr("通常一組就夠。想把不同的 AI 分開管理，可以再新增。", "One is usually enough. Add another to manage different AI assistants separately.")).FontSize(12.5).TextColor(p.muted)
 			})
 			if len(mcp.Sessions) < maxMCPTunnelSessions {
-				if softButton(c.Key("mcp-relay-add-session"), p, s.tr("新增 Session", "Add session"), iconPlus, false).Clicked() {
+				if softButton(c.Key("mcp-relay-add-session"), p, s.tr("新增配對碼", "Add pairing code"), iconPlus, false).Clicked() {
 					s.AddMCPTunnelSession()
 				}
 			}
@@ -96,8 +96,8 @@ func (s *State) renderMCPRelaySection(c *ui.Context, p *palette) {
 
 		if len(mcp.Sessions) == 0 {
 			ui.Column(c).FillWidth().Padding(14, 16, 14, 16).Radius(8).Background(p.cardInner).Border(1, p.subtleLine).Gap(4).Children(func() {
-				ui.Text(c, s.tr("尚未建立 Session", "No sessions yet")).FontSize(13).FontWeight(600).TextColor(p.ink)
-				ui.Text(c, s.tr("按「啟動連線」時會自動建立第一個 Session 與配對碼。", "Starting the connection creates the first session and pairing code automatically.")).FontSize(12).TextColor(p.muted)
+				ui.Text(c, s.tr("還沒有配對碼", "No pairing code yet")).FontSize(13).FontWeight(600).TextColor(p.ink)
+				ui.Text(c, s.tr("按「啟動連線」就會自動產生一組。", "Press Start and one is created for you.")).FontSize(12.5).TextColor(p.muted)
 			})
 		}
 		for _, sess := range mcp.Sessions {
@@ -112,32 +112,32 @@ func (s *State) renderMCPRelaySection(c *ui.Context, p *palette) {
 		ui.Box(c).FillWidth().Height(1).Background(p.subtleLine)
 
 		// Expandable quick guide for cloud AI clients
-		disclosureRow(c, p, "mcp-relay-guide", &s.mcpGuideExpanded, s.tr("如何加入 Copilot Studio / ChatGPT / Claude", "How to add to Copilot Studio / ChatGPT / Claude"), func() {
-			ui.Text(c, s.tr("1. 新增遠端 MCP 伺服器，貼上上方公開 MCP URL。", "1. Add a remote MCP server and paste the Public MCP URL above.")).FontSize(12.5).TextColor(p.body)
+		disclosureRow(c, p, "mcp-relay-guide", &s.mcpGuideExpanded, s.tr("在 ChatGPT、Claude、Copilot Studio 要怎麼設定？", "How do I set this up in ChatGPT, Claude, or Copilot Studio?"), func() {
+			ui.Text(c, s.tr("1. 在 AI 助理的連接器設定新增「遠端 MCP 伺服器」，貼上上面的網址。", "1. Add a remote MCP server and paste the Public MCP URL above.")).FontSize(12.5).TextColor(p.body)
 			ui.Text(c, s.tr("2. 傳輸方式選 Streamable HTTP，驗證選 OAuth（自動探索）。", "2. Select Streamable HTTP transport and OAuth (auto-discovery).")).FontSize(12.5).TextColor(p.body)
-			ui.Text(c, s.tr("3. 跳轉到登入頁時選擇要連線的 Session（電腦名稱＋通道 ID），輸入該 Session 的配對碼後按核准。", "3. On the login page choose the session to connect (computer name + tunnel ID), enter its pairing code, and approve.")).FontSize(12.5).TextColor(p.body)
-			ui.Text(c, s.tr("若下方有設定存取 Token，授權同意頁需輸入該 Token 作為 PIN；也可直接填在 Authorization: Bearer。", "If you set a Bearer Token below, enter it as the PIN on the consent page (or pass it as Authorization: Bearer).")).FontSize(12).TextColor(p.muted)
+			ui.Text(c, s.tr("3. 登入頁打開後輸入配對碼，再按核准。登入頁不會顯示你的電腦名稱。", "3. On the login page enter the pairing code from above and approve; the login page never lists device names.")).FontSize(12.5).TextColor(p.body)
+			ui.Text(c, s.tr("若下方有設定存取 Token，授權同意頁需輸入該 Token 作為 PIN；也可直接填在 Authorization: Bearer。", "If you set a Bearer Token below, enter it as the PIN on the consent page (or pass it as Authorization: Bearer).")).FontSize(12.5).TextColor(p.muted)
 		})
 
 		// Expandable advanced connection settings (Relay URL, Connect Key)
-		disclosureRow(c, p, "mcp-relay-adv", &s.mcpAdvancedExpanded, s.tr("進階設定（Relay URL、Connect Key）", "Advanced settings (Relay URL, Connect Key)"), func() {
+		disclosureRow(c, p, "mcp-relay-adv", &s.mcpAdvancedExpanded, s.tr("進階：使用自己的中繼伺服器", "Advanced: use your own relay server"), func() {
 			formRow(c, p, s.tr("Relay Server URL", "Relay Server URL"), 156, func() {
 				ui.TextInput(c.Key("mcp-relay-url"), &s.mcpRelayURLInput).Placeholder("https://mcp.rtasales.com").Height(36).Grow(1).Disabled(mcp.Running)
 			})
 			ui.Column(c).FillWidth().Gap(3).Children(func() {
 				formRow(c, p, s.tr("Connect Key（選填）", "Connect Key (optional)"), 156, func() {
-					ui.TextInput(c.Key("mcp-relay-key"), &s.mcpRelayKeyInput).Placeholder(s.tr("留空時自動從資料夾讀取", "Auto-loaded from data folder if blank")).Height(36).Grow(1).Disabled(mcp.Running)
+					ui.TextInput(c.Key("mcp-relay-key"), &s.mcpRelayKeyInput).Placeholder(s.tr("公開 Relay 免填", "Not needed for the public relay")).Height(36).Grow(1).Disabled(mcp.Running)
 				})
-				ui.Text(c, s.tr("會自動讀取應用程式資料夾中的 mcp-relay-connect-key 檔案。", "Automatically reads the mcp-relay-connect-key file from the app data folder.")).
-					FontSize(11.5).TextColor(p.muted)
+				ui.Text(c, s.tr("公開 Relay（mcp.rtasales.com）不需要 Connect Key；只有自架且設定 --connect-key 的 Relay 才需填寫，或放在應用程式資料夾的 mcp-relay-connect-key 檔案。", "The public relay (mcp.rtasales.com) needs no Connect Key; only self-hosted relays that set --connect-key require one, or put it in the mcp-relay-connect-key file in the app data folder.")).
+					FontSize(12.5).TextColor(p.muted)
 			})
 			ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Wrap().Children(func() {
-				ui.Text(c, fmt.Sprintf("%s %s", s.tr("上游：", "Upstream:"), strings.TrimSpace(s.settings.MCPHTTPAddr))).FontSize(12).TextColor(p.muted)
-				ui.Text(c, fmt.Sprintf("%s %d / %d", s.tr("Session 數：", "Sessions:"), len(mcp.Sessions), maxMCPTunnelSessions)).FontSize(12).TextColor(p.muted)
+				ui.Text(c, fmt.Sprintf("%s %s", s.tr("上游：", "Upstream:"), strings.TrimSpace(s.settings.MCPHTTPAddr))).FontSize(12.5).TextColor(p.muted)
+				ui.Text(c, fmt.Sprintf("%s %d / %d", s.tr("配對碼數：", "Pairing codes:"), len(mcp.Sessions), maxMCPTunnelSessions)).FontSize(12.5).TextColor(p.muted)
 				ui.Spacer(c)
 			})
-			ui.Text(c, s.tr("啟動通道時會自動開啟本機 HTTP MCP 伺服器。每個 Session 使用自己的通道 ID 與配對碼；重新產生或移除後，舊配對碼與已發出的 token 會失效。自架 Relay 細節請參考專案說明文件（docs/public-mcp-relay.md）。", "Starting the tunnel also starts the local HTTP MCP server. Each session uses its own tunnel ID and pairing code; regenerating or removing one invalidates its old code and issued tokens. Self-hosting details live in docs/public-mcp-relay.md.")).
-				FontSize(11.5).TextColor(p.muted)
+			ui.Text(c, s.tr("啟動通道時會自動開啟本機 HTTP MCP 伺服器。每組配對碼使用自己的通道 ID 與配對碼；重新產生或移除後，舊配對碼與已發出的 token 會失效。自架 Relay 細節請參考專案說明文件（docs/public-mcp-relay.md）。", "Starting the tunnel also starts the local HTTP MCP server. Each pairing code has its own tunnel ID; regenerating or removing one invalidates its old code and issued tokens. Self-hosting details live in docs/public-mcp-relay.md.")).
+				FontSize(12.5).TextColor(p.muted)
 		})
 	})
 }
@@ -152,32 +152,32 @@ func (s *State) renderMCPRelaySessionCard(c *ui.Context, p *palette, sess mcpRel
 		dotColor, dotInk, stateLabel = p.info.dot, p.info.ink, s.tr("連線中…", "Connecting…")
 	}
 	keyPrefix := "mcp-sess-" + sess.ID + "-"
-	ui.Column(c).FillWidth().Gap(8).Padding(12, 14, 12, 14).Radius(9).Background(p.cardInner).Border(1, p.subtleLine).Children(func() {
+	ui.Column(c.Key(keyPrefix+"row")).FillWidth().Gap(8).Padding(10, 10, 10, 16).Radius(10).Background(p.codeBg).Children(func() {
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-			inlineStatusDot(c, dotColor, dotInk, stateLabel)
-			ui.Text(c, sess.Name).FontSize(13).FontWeight(600).TextColor(p.ink).Grow(1).MinWidth(0).SingleLine()
-			if iconActionButton(c.Key(keyPrefix+"reset"), p, s.tr("重新產生配對碼（舊配對碼與 token 會失效）", "Regenerate pairing code (old code and tokens stop working)"), iconRefresh, false).Clicked() {
+			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+				if sess.PairingCode != "" {
+					ui.Text(c, sess.PairingCode).FontSize(20).Bold().TextColor(p.ink).SingleLine().FontFeatures("tnum").LetterSpacing(1.2)
+				}
+				ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+					inlineStatusDot(c, dotColor, dotInk, stateLabel)
+					ui.Text(c, sess.Name).FontSize(12.5).TextColor(p.muted).SingleLine()
+				})
+			})
+			if sess.PairingCode != "" {
+				if softButton(c.Key(keyPrefix+"copy"), p, s.tr("複製配對碼", "Copy code"), nil, false).Clicked() {
+					mygo.Clipboard.WriteText(sess.PairingCode)
+					s.toast(s.tr("已複製配對碼", "Pairing code copied"))
+				}
+			}
+			if iconActionButton(c.Key(keyPrefix+"reset"), p, s.tr("換一組新的配對碼（已連線的 AI 要重新登入）", "Get a new pairing code (connected AI must sign in again)"), iconRefresh, false).Clicked() {
 				s.ResetMCPTunnelSession(sess.ID)
 			}
 			if total > 1 {
-				if iconActionButton(c.Key(keyPrefix+"remove"), p, s.tr("移除此 Session", "Remove this session"), iconTrash, false).Clicked() {
+				if iconActionButton(c.Key(keyPrefix+"remove"), p, s.tr("移除這組配對碼", "Remove this pairing code"), iconTrash, false).Clicked() {
 					s.RemoveMCPTunnelSession(sess.ID)
 				}
 			}
 		})
-		if sess.PairingCode != "" {
-			ui.Column(c).FillWidth().Gap(4).Children(func() {
-				ui.Text(c, s.tr("Session 配對碼", "Session Pairing Code")).FontSize(11.5).FontWeight(600).TextColor(p.muted)
-				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Padding(8, 10, 8, 14).Radius(8).Background(p.codeBg).Border(1, p.subtleLine).Children(func() {
-					ui.Text(c, sess.PairingCode).FontSize(18).Bold().TextColor(p.ink).Grow(1).MinWidth(0).SingleLine().FontFeatures("tnum").LetterSpacing(1.2)
-					if softButton(c.Key(keyPrefix+"copy"), p, s.tr("複製配對碼", "Copy code"), nil, false).Height(28).PaddingX(11).Clicked() {
-						mygo.Clipboard.WriteText(sess.PairingCode)
-						s.toast(s.tr("已複製配對碼", "Pairing code copied"))
-					}
-				})
-			})
-		}
-		ui.Text(c, fmt.Sprintf("%s %s", s.tr("通道 ID：", "Tunnel ID:"), sess.ID)).FontSize(11.5).TextColor(p.muted).SingleLine()
 		if sess.Err != "" {
 			errTone := p.bad
 			if sess.Running && !sess.Connected {
@@ -250,7 +250,7 @@ func (s *State) renderAdvancedRelaySection(c *ui.Context, p *palette) {
 
 		if running {
 			ui.Column(c).FillWidth().Padding(10, 14, 10, 14).Radius(8).Background(p.codeBg).Border(1, p.subtleLine).Gap(6).Children(func() {
-				ui.Text(c, s.tr("可用端點", "Endpoints")).FontSize(12).FontWeight(600).TextColor(p.muted)
+				ui.Text(c, s.tr("可用端點", "Endpoints")).FontSize(12.5).FontWeight(600).TextColor(p.muted)
 				endpoints := []struct{ method, path string }{
 					{"GET", "/api/health"},
 					{"GET", "/api/rta/challenge"},
@@ -268,7 +268,7 @@ func (s *State) renderAdvancedRelaySection(c *ui.Context, p *palette) {
 		}
 
 		ui.Text(c, s.tr("技術說明：使用短期記憶體 Cookie 代理白名單端點，不儲存報表或密碼。", "Technical note: proxies allowlisted endpoints with in-memory cookies; never stores reports or passwords.")).
-			FontSize(11.5).TextColor(p.muted)
+			FontSize(12.5).TextColor(p.muted)
 	})
 
 	// Client routing through a Relay Server

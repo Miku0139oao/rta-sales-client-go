@@ -20,7 +20,7 @@ type palette struct {
 	railTop, railBottom, pageTop, pageBottom, bar, card ui.Color
 	line, subtleLine, activeLine, grid, axis            ui.Color
 	field, fieldLine, head, codeBg, primaryWash         ui.Color
-	cardInner, panelInset                               ui.Color
+	cardInner, panelInset, overlay, segment             ui.Color
 	ink, body, muted                                    ui.Color
 	accent, accentFill, accentHover, accentInk          ui.Color
 	brandStart, brandEnd                                ui.Color
@@ -53,6 +53,8 @@ var lightPalette = palette{
 	primaryWash: ui.Hex("#E5F4F1"),
 	cardInner:   ui.Hex("#F7F9FB"),
 	panelInset:  ui.Hex("#EEF2F5"),
+	overlay:     ui.Hex("#FFFFFF"),
+	segment:     ui.Hex("#FFFFFF"),
 	ink:         ui.Hex("#151E28"),
 	body:        ui.Hex("#394452"),
 	muted:       ui.Hex("#556374"),
@@ -86,57 +88,61 @@ var lightPalette = palette{
 	},
 }
 
-// darkPalette mirrors desktop/frontend/src/app.css :root[data-theme="dark"] tokens.
+// darkPalette raises surfaces by lightness, since shadows barely show on dark:
+// rail < page < card < inner panel < overlay. Fields are recessed below the
+// surface they sit on. TestPaletteContrast holds the text pairs to WCAG AA.
 var darkPalette = palette{
 	dark:        true,
-	railTop:     ui.Hex("#0B0E12"),
-	railBottom:  ui.Hex("#0A0D11"),
-	pageTop:     ui.Hex("#10141A"),
-	pageBottom:  ui.Hex("#0C0F14"),
-	bar:         ui.Hex("#12161C"),
-	card:        ui.Hex("#161B22"),
-	line:        ui.Hex("#2C3542"),
-	subtleLine:  ui.Hex("#212832"),
-	activeLine:  ui.Hex("#2E9086"),
-	grid:        ui.Hex("#232B36"),
-	axis:        ui.Hex("#495668"),
-	field:       ui.Hex("#11151B"),
-	fieldLine:   ui.Hex("#384352"),
-	head:        ui.Hex("#1E242E"),
-	codeBg:      ui.Hex("#10141A"),
-	primaryWash: ui.Hex("#133332"),
-	cardInner:   ui.Hex("#1C222B"),
-	panelInset:  ui.Hex("#10141A"),
-	ink:         ui.Hex("#F5F7FA"),
-	body:        ui.Hex("#CDD6E1"),
-	muted:       ui.Hex("#9AA6B5"),
-	accent:      ui.Hex("#66DAC9"),
-	accentFill:  ui.Hex("#0F766E"), // >= 5.4:1 contrast under white text
-	accentHover: ui.Hex("#148E84"),
-	accentInk:   ui.Hex("#78E0D1"),
+	railTop:     ui.Hex("#101418"),
+	railBottom:  ui.Hex("#101418"),
+	pageTop:     ui.Hex("#14181D"),
+	pageBottom:  ui.Hex("#14181D"),
+	bar:         ui.Hex("#14181D"),
+	card:        ui.Hex("#1D2329"),
+	overlay:     ui.Hex("#232A32"),
+	line:        ui.Hex("#38434F"),
+	subtleLine:  ui.Hex("#2D363F"),
+	activeLine:  ui.Hex("#3C9A8F"),
+	grid:        ui.Hex("#2D363F"),
+	axis:        ui.Hex("#6B7988"),
+	field:       ui.Hex("#171C21"),
+	fieldLine:   ui.Hex("#4B5865"),
+	head:        ui.Hex("#2A323B"),
+	codeBg:      ui.Hex("#171C21"),
+	primaryWash: ui.Hex("#1C3B3A"),
+	cardInner:   ui.Hex("#262D35"),
+	panelInset:  ui.Hex("#2A323B"),
+	segment:     ui.Hex("#3A4652"),
+	ink:         ui.Hex("#E9EDF1"),
+	body:        ui.Hex("#C5CED7"),
+	muted:       ui.Hex("#9FABB7"),
+	accent:      ui.Hex("#5CCBBC"),
+	accentFill:  ui.Hex("#137A71"), // >= 5:1 under white text
+	accentHover: ui.Hex("#178A80"),
+	accentInk:   ui.Hex("#7ADBCD"),
 	brandStart:  ui.Hex("#1AAA9B"),
-	brandEnd:    ui.Hex("#0F766E"),
+	brandEnd:    ui.Hex("#137A71"),
 	onAccent:    ui.Hex("#FFFFFF"),
-	navActive:   ui.Hex("#143533"),
-	hover:       ui.Hex("#212833"),
-	pressed:     ui.Hex("#293240"),
-	avatar:      ui.Hex("#124844"),
-	toggle:      ui.Hex("#242D39"),
-	knob:        ui.Hex("#5B6B7F"),
-	shadow:      ui.RGBA(0, 0, 0, 0.34),
-	tipShadow:   ui.RGBA(0, 0, 0, 0.50),
-	areaStrong:  ui.Hex("#66DAC9").Alpha(0.24),
-	areaFaint:   ui.Hex("#66DAC9").Alpha(0.03),
-	good:        tone{ui.Hex("#123526"), ui.Hex("#88EEB4"), ui.Hex("#3FCF82")},
-	info:        tone{ui.Hex("#162E48"), ui.Hex("#B8D9FA"), ui.Hex("#5C9CE0")},
-	warn:        tone{ui.Hex("#3B2E0E"), ui.Hex("#FFDF91"), ui.Hex("#E7B444")},
-	bad:         tone{ui.Hex("#3E191C"), ui.Hex("#FFB3AA"), ui.Hex("#F26F66")},
+	navActive:   ui.Hex("#1B403D"),
+	hover:       ui.Hex("#303A44"),
+	pressed:     ui.Hex("#3A4652"),
+	avatar:      ui.Hex("#1D4A46"),
+	toggle:      ui.Hex("#3A4652"),
+	knob:        ui.Hex("#C5CED7"),
+	shadow:      ui.RGBA(0, 0, 0, 0.30),
+	tipShadow:   ui.RGBA(0, 0, 0, 0.45),
+	areaStrong:  ui.Hex("#5CCBBC").Alpha(0.22),
+	areaFaint:   ui.Hex("#5CCBBC").Alpha(0.02),
+	good:        tone{ui.Hex("#1B3A2B"), ui.Hex("#85DDA9"), ui.Hex("#4BC384")},
+	info:        tone{ui.Hex("#1F3549"), ui.Hex("#B4D3F1"), ui.Hex("#6AA5E0")},
+	warn:        tone{ui.Hex("#3D3318"), ui.Hex("#F0CF85"), ui.Hex("#DDAE4B")},
+	bad:         tone{ui.Hex("#452629"), ui.Hex("#F7AFA8"), ui.Hex("#E9766E")},
 	slices: [5]ui.Color{
-		ui.Hex("#66DAC9"),
-		ui.Hex("#38A598"),
-		ui.Hex("#277871"),
-		ui.Hex("#3B6EA8"),
-		ui.Hex("#4B596B"),
+		ui.Hex("#5CCBBC"),
+		ui.Hex("#45A99D"),
+		ui.Hex("#378C82"),
+		ui.Hex("#6A93C4"),
+		ui.Hex("#748494"),
 	},
 }
 
@@ -145,7 +151,7 @@ func (p *palette) channels() []*ui.Color {
 		&p.railTop, &p.railBottom, &p.pageTop, &p.pageBottom, &p.bar, &p.card,
 		&p.line, &p.subtleLine, &p.activeLine, &p.grid, &p.axis,
 		&p.field, &p.fieldLine, &p.head, &p.codeBg, &p.primaryWash,
-		&p.cardInner, &p.panelInset,
+		&p.cardInner, &p.panelInset, &p.overlay, &p.segment,
 		&p.ink, &p.body, &p.muted,
 		&p.accent, &p.accentFill, &p.accentHover, &p.accentInk,
 		&p.brandStart, &p.brandEnd,
@@ -183,7 +189,7 @@ func (p *palette) theme(dark bool) *ui.Theme {
 		t = *ui.DarkTheme()
 	}
 	t.Dark = dark
-	t.Background = p.pageBottom
+	t.Background = p.overlay // dialogs and popovers; the root paints its own page
 	t.Surface = p.card
 	t.SurfaceHover = p.hover
 	t.SurfacePressed = p.pressed
@@ -285,4 +291,9 @@ func formatCompactMoney(v float64) string {
 	default:
 		return fmt.Sprintf("%s%.0f", sign, abs)
 	}
+}
+
+// fieldBackground matches ui.Select and ui.TextInput, which paint Theme.Surface.
+func (p *palette) fieldBackground() ui.Color {
+	return p.card
 }

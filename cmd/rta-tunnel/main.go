@@ -63,7 +63,7 @@ func parseFlags(args []string, getenv func(string) string, output io.Writer) (op
 	fs.StringVar(&opts.Relay, "relay", envOrDefault(getenv, "RTA_TUNNEL_RELAY", ""), "public relay origin, e.g. https://mcp.example.com (required)")
 	fs.StringVar(&opts.Upstream, "upstream", envOrDefault(getenv, "RTA_TUNNEL_UPSTREAM", defaultUpstream), "local MCP HTTP origin to expose, e.g. http://127.0.0.1:8788")
 	fs.StringVar(&opts.UpstreamToken, "upstream-token", envOrDefault(getenv, "RTA_TUNNEL_UPSTREAM_TOKEN", ""), "optional bearer token/PIN of the local MCP HTTP server (rta-mcp --auth-token); when empty the connector obtains a local OAuth token automatically")
-	fs.StringVar(&opts.SessionName, "session-name", envOrDefault(getenv, "RTA_TUNNEL_SESSION_NAME", ""), "label shown in the relay's session picker (default: local host name)")
+	fs.StringVar(&opts.SessionName, "session-name", envOrDefault(getenv, "RTA_TUNNEL_SESSION_NAME", ""), "connector label kept for diagnostics; the login page never displays it (default: local host name)")
 	fs.StringVar(&opts.TunnelID, "id", envOrDefault(getenv, "RTA_TUNNEL_ID", ""), "session id (DNS label); defaults to the saved state or a generated id")
 	fs.StringVar(&opts.Secret, "secret", envOrDefault(getenv, "RTA_TUNNEL_SECRET", ""), "tunnel secret; defaults to the saved state or a generated secret")
 	fs.StringVar(&opts.ConnectKey, "connect-key", envOrDefault(getenv, "RTA_TUNNEL_CONNECT_KEY", ""), "X-Relay-Key shared with the relay, if it requires one")

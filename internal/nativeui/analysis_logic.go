@@ -1,9 +1,12 @@
 package nativeui
 
 import (
+	"cmp"
 	"fmt"
+	"maps"
 	"math"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -211,51 +214,6 @@ func eligibleAnalysisProfiles(profiles []desktop.Profile) []desktop.Profile {
 	return out
 }
 
-// unpackAllPeriodItems decodes every row in a packed batch without the 500-row pagination limit.
-func unpackAllPeriodItems(packed analysiscore.SalesAnalysisPackedItems, stores []analysiscore.SalesAnalysisStoreSummary) []analysiscore.SalesAnalysisItem {
-	dictAt := func(idx int) string {
-		if idx <= 0 || idx >= len(packed.Dict) {
-			return ""
-		}
-		return packed.Dict[idx]
-	}
-	out := make([]analysiscore.SalesAnalysisItem, 0, len(packed.Rows))
-	for _, row := range packed.Rows {
-		storeID := ""
-		storeLabel := ""
-		if row.S >= 0 && row.S < len(stores) {
-			storeID = stores[row.S].BusinessID
-			storeLabel = stores[row.S].Label
-		}
-		out = append(out, analysiscore.SalesAnalysisItem{
-			StoreID:                storeID,
-			StoreLabel:             storeLabel,
-			Category1:              dictAt(row.C1),
-			Category1Code:          dictAt(row.K1),
-			Category2:              dictAt(row.C2),
-			Category2Code:          dictAt(row.K2),
-			Category3:              dictAt(row.C3),
-			Category3Code:          dictAt(row.K3),
-			Category4:              dictAt(row.C4),
-			Category4Code:          dictAt(row.K4),
-			Category5:              dictAt(row.C5),
-			Category5Code:          dictAt(row.K5),
-			ArticleCode:            dictAt(row.Ac),
-			ArticleName:            dictAt(row.An),
-			BrandName:              dictAt(row.Br),
-			TransactionCount:       row.T,
-			SaleQuantity:           row.Sq,
-			SaleAmount:             row.Sa,
-			ReturnQuantity:         row.Rq,
-			ReturnTransactionCount: row.Rt,
-			ReturnAmount:           row.Ra,
-			NetQuantity:            row.Nq,
-			NetSalesAmount:         row.Ns,
-		})
-	}
-	return out
-}
-
 func itemCatCodeName(it analysiscore.SalesAnalysisItem, level int) (code, name string) {
 	switch level {
 	case 0:
@@ -338,10 +296,14 @@ func isStampItem(it analysiscore.SalesAnalysisItem) bool {
 	return false
 }
 
+// zeroGiftAmount is the most a gift may have sold for and still count as free.
+const zeroGiftAmount = 0.01
+
 // itemFilterSpec encodes the global analysis screen filters.
 type itemFilterSpec struct {
 	Search           string
 	GroupCodes       map[string]struct{} // nil when no promoter group is active
+	GroupSignature   string              // identifies GroupCodes
 	Facets           [5]map[string]bool
 	ExcludeZeroGifts bool
 	ExcludeStamps    bool
@@ -358,6 +320,11 @@ func (f itemFilterSpec) hasProductScope() bool {
 		}
 	}
 	return false
+}
+
+// scoped reports whether the filter leaves any rows out.
+func (f itemFilterSpec) scoped() bool {
+	return f.hasProductScope() || f.ExcludeZeroGifts || f.ExcludeStamps
 }
 
 func (f itemFilterSpec) facetsMap() map[string][]string {
@@ -388,7 +355,7 @@ func itemMatchesFilter(it analysiscore.SalesAnalysisItem, f itemFilterSpec) bool
 	if f.ExcludeStamps && isStampItem(it) {
 		return false
 	}
-	if f.ExcludeZeroGifts && math.Abs(it.NetSalesAmount) <= 0.01 && isGiftCategoryFields(it) {
+	if f.ExcludeZeroGifts && math.Abs(it.NetSalesAmount) <= zeroGiftAmount && isGiftCategoryFields(it) {
 		text := it.ArticleName + " " + it.ArticleCode + " " + it.BrandName
 		if !cashCouponRe.MatchString(text) {
 			return false
@@ -419,19 +386,9 @@ func itemMatchesFilter(it analysiscore.SalesAnalysisItem, f itemFilterSpec) bool
 	return true
 }
 
-func filterItems(items []analysiscore.SalesAnalysisItem, f itemFilterSpec) []analysiscore.SalesAnalysisItem {
-	out := make([]analysiscore.SalesAnalysisItem, 0, len(items))
-	for _, it := range items {
-		if itemMatchesFilter(it, f) {
-			out = append(out, it)
-		}
-	}
-	return out
-}
-
-// facetOptionsForLevel returns sorted unique category labels for level (0..4)
-// considering all active filters EXCEPT the level itself.
-func facetOptionsForLevel(items []analysiscore.SalesAnalysisItem, f itemFilterSpec, level int) []string {
+// facetOptions returns the sorted category labels for level (0..4) among the
+// rows that pass every active filter except that level's own.
+func (r *periodRows) facetOptions(f itemFilterSpec, level int) []string {
 	uncat := f.Uncategorized
 	if uncat == "" {
 		uncat = "未分類"
@@ -439,24 +396,19 @@ func facetOptionsForLevel(items []analysiscore.SalesAnalysisItem, f itemFilterSp
 	other := f
 	other.Facets[level] = nil
 	seen := make(map[string]bool)
-	for _, it := range items {
-		if !itemMatchesFilter(it, other) {
-			continue
+	if r != nil {
+		for i, sum := range r.sums(other).product {
+			if sum.hit {
+				code, name := itemCatCodeName(r.products[i].item, level)
+				seen[formatCategoryLabel(code, name, uncat)] = true
+			}
 		}
-		code, name := itemCatCodeName(it, level)
-		lbl := formatCategoryLabel(code, name, uncat)
-		seen[lbl] = true
 	}
 	// Ensure currently selected values remain visible so users can uncheck them.
 	for v := range f.Facets[level] {
 		seen[v] = true
 	}
-	out := make([]string, 0, len(seen))
-	for k := range seen {
-		out = append(out, k)
-	}
-	sort.Strings(out)
-	return out
+	return slices.Sorted(maps.Keys(seen))
 }
 
 type filteredTotals struct {
@@ -471,72 +423,26 @@ type filteredTotals struct {
 	TrendNetSales    *float64
 }
 
-func aggregateItems(items []analysiscore.SalesAnalysisItem) filteredTotals {
-	var t filteredTotals
-	skus := make(map[string]struct{}, 64)
-	for _, it := range items {
-		t.SaleQuantity += it.SaleQuantity
-		t.SaleAmount += it.SaleAmount
-		t.ReturnQuantity += it.ReturnQuantity
-		t.ReturnAmount += it.ReturnAmount
-		t.NetQuantity += it.NetQuantity
-		t.NetSalesAmount += it.NetSalesAmount
-		code := strings.TrimSpace(it.ArticleCode)
-		if code != "" {
-			skus[code] = struct{}{}
+func (s *rowSums) topRanked(metric string, limit int) []analysiscore.SalesAnalysisRankedItem {
+	out := make([]analysiscore.SalesAnalysisRankedItem, 0, len(s.rows.groups))
+	for i, sum := range s.byGroup() {
+		if sum.hit {
+			g := s.rows.groups[i]
+			out = append(out, analysiscore.SalesAnalysisRankedItem{
+				ID: g.id, Code: g.code, Name: g.name, Brand: g.brand, Amount: sum.net, Quantity: sum.netQty,
+			})
 		}
 	}
-	t.SKUCount = len(skus)
-	return t
-}
-
-func buildTopRankedItems(items []analysiscore.SalesAnalysisItem, metric string, limit int) []analysiscore.SalesAnalysisRankedItem {
-	byCode := make(map[string]*analysiscore.SalesAnalysisRankedItem, 128)
-	for _, it := range items {
-		code := strings.TrimSpace(it.ArticleCode)
-		if code == "" {
-			code = strings.TrimSpace(it.ArticleName)
-		}
-		if code == "" {
-			continue
-		}
-		r := byCode[code]
-		if r == nil {
-			r = &analysiscore.SalesAnalysisRankedItem{
-				ID:    code,
-				Code:  strings.TrimSpace(it.ArticleCode),
-				Name:  strings.TrimSpace(it.ArticleName),
-				Brand: strings.TrimSpace(it.BrandName),
-			}
-			byCode[code] = r
-		}
-		r.Amount += it.NetSalesAmount
-		r.Quantity += it.NetQuantity
-		if r.Name == "" && it.ArticleName != "" {
-			r.Name = strings.TrimSpace(it.ArticleName)
-		}
-		if r.Brand == "" && it.BrandName != "" {
-			r.Brand = strings.TrimSpace(it.BrandName)
-		}
-	}
-	out := make([]analysiscore.SalesAnalysisRankedItem, 0, len(byCode))
-	for _, r := range byCode {
-		out = append(out, *r)
-	}
-	sort.Slice(out, func(i, j int) bool {
+	slices.SortFunc(out, func(a, b analysiscore.SalesAnalysisRankedItem) int {
+		order := cmp.Compare(b.Amount, a.Amount)
 		if metric == "quantity" {
-			if out[i].Quantity != out[j].Quantity {
-				return out[i].Quantity > out[j].Quantity
-			}
-		} else {
-			if out[i].Amount != out[j].Amount {
-				return out[i].Amount > out[j].Amount
-			}
+			order = cmp.Compare(b.Quantity, a.Quantity)
 		}
-		return out[i].ID < out[j].ID
+		return cmp.Or(order, cmp.Compare(a.ID, b.ID))
 	})
 	if limit > 0 && len(out) > limit {
-		out = out[:limit]
+		// Let go of the products below the limit.
+		out = slices.Clone(out[:limit])
 	}
 	return out
 }
@@ -556,12 +462,8 @@ type categoryCompRow struct {
 	QtyCur    float64
 }
 
-func buildCategoryComparison(
-	periodItems map[string][]analysiscore.SalesAnalysisItem,
-	level int,
-	f itemFilterSpec,
-) []categoryCompRow {
-	uncat := f.Uncategorized
+// sums returns the filtered sums of a period, nil when it is not loaded.
+func buildCategoryComparison(sums func(key string) *rowSums, level int, uncat string) []categoryCompRow {
 	if uncat == "" {
 		uncat = "未分類"
 	}
@@ -592,17 +494,14 @@ func buildCategoryComparison(
 		return r
 	}
 	apply := func(key string, set func(r *categoryCompRow, amt, qty float64)) {
-		items, ok := periodItems[key]
-		if !ok {
+		period := sums(key)
+		if period == nil {
 			return
 		}
-		for _, it := range items {
-			if !itemMatchesFilter(it, f) {
-				continue
+		for i := range period.product {
+			if sum := &period.product[i]; sum.hit {
+				set(ensure(itemCatCodeName(period.rows.products[i].item, level)), sum.net, sum.netQty)
 			}
-			code, name := itemCatCodeName(it, level)
-			r := ensure(code, name)
-			set(r, it.NetSalesAmount, it.NetQuantity)
 		}
 	}
 	apply("current", func(r *categoryCompRow, amt, qty float64) { r.Current += amt; r.QtyCur += qty; r.HasCur = true })
@@ -642,13 +541,13 @@ type storeCompRow struct {
 
 func buildStoreComparisonRows(
 	res *desktop.SalesAnalysisResult,
-	periodItems map[string][]analysiscore.SalesAnalysisItem,
+	sums func(key string) *rowSums,
 	f itemFilterSpec,
 ) []storeCompRow {
 	if res == nil {
 		return nil
 	}
-	scoped := f.hasProductScope() || f.ExcludeZeroGifts || f.ExcludeStamps
+	scoped := f.scoped()
 	index := make(map[string]*storeCompRow)
 	ensure := func(id, label string) *storeCompRow {
 		r := index[id]
@@ -675,36 +574,34 @@ func buildStoreComparisonRows(
 	}
 
 	if scoped {
-		applyItems := func(key string, fn func(r *storeCompRow, it analysiscore.SalesAnalysisItem)) {
-			items, ok := periodItems[key]
-			if !ok {
+		applyItems := func(key string, fn func(r *storeCompRow, sum *rowSum)) {
+			period := sums(key)
+			if period == nil {
 				return
 			}
-			for _, it := range items {
-				if !itemMatchesFilter(it, f) {
-					continue
+			for i := range period.store {
+				if sum := &period.store[i]; sum.hit {
+					fn(ensure(period.rows.stores[i].id, period.rows.stores[i].label), sum)
 				}
-				r := ensure(it.StoreID, it.StoreLabel)
-				fn(r, it)
 			}
 		}
-		applyItems("current", func(r *storeCompRow, it analysiscore.SalesAnalysisItem) {
-			r.CurrentNet += it.NetSalesAmount
-			r.SaleAmount += it.SaleAmount
-			r.ReturnAmt += it.ReturnAmount
-			r.NetQty += it.NetQuantity
+		applyItems("current", func(r *storeCompRow, sum *rowSum) {
+			r.CurrentNet += sum.net
+			r.SaleAmount += sum.sale
+			r.ReturnAmt += sum.returned
+			r.NetQty += sum.netQty
 			r.HasCurrent = true
 		})
-		applyItems("previous", func(r *storeCompRow, it analysiscore.SalesAnalysisItem) {
-			r.PrevNet += it.NetSalesAmount
+		applyItems("previous", func(r *storeCompRow, sum *rowSum) {
+			r.PrevNet += sum.net
 			r.HasPrev = true
 		})
-		applyItems("yearAgo", func(r *storeCompRow, it analysiscore.SalesAnalysisItem) {
-			r.YearAgoNet += it.NetSalesAmount
+		applyItems("yearAgo", func(r *storeCompRow, sum *rowSum) {
+			r.YearAgoNet += sum.net
 			r.HasYearAgo = true
 		})
-		applyItems("lastYear", func(r *storeCompRow, it analysiscore.SalesAnalysisItem) {
-			r.YearAgoNet += it.NetSalesAmount
+		applyItems("lastYear", func(r *storeCompRow, sum *rowSum) {
+			r.YearAgoNet += sum.net
 			r.HasYearAgo = true
 		})
 	} else {
@@ -847,7 +744,7 @@ type productDetailData struct {
 func buildProductDetailData(
 	code, fallbackName string,
 	periods []analysiscore.SalesAnalysisPeriodResult,
-	periodItems map[string][]analysiscore.SalesAnalysisItem,
+	periodItems map[string]*periodRows,
 	selectedKey, locale string,
 ) productDetailData {
 	target := strings.TrimSpace(code)
@@ -879,8 +776,8 @@ func buildProductDetailData(
 	storeLabels := make(map[string]string)
 	bundles := make([]bundle, 0, len(periods))
 	for _, p := range periods {
-		items, ok := periodItems[p.Key]
-		missing := !ok
+		rows := periodItems[p.Key]
+		missing := rows == nil
 		if missing && p.ItemCount == 0 && p.Complete {
 			missing = false
 		}
@@ -904,33 +801,38 @@ func buildProductDetailData(
 		byStore := make(map[string]storeSum)
 		var tot storeSum
 		hasRows := false
-		for _, it := range items {
-			if it.StoreID != "" {
-				known[it.StoreID] = true
-				if _, exists := storeLabels[it.StoreID]; !exists {
-					storeLabels[it.StoreID] = it.StoreLabel
+		if rows != nil {
+			for _, st := range rows.stores {
+				if st.used && st.id != "" {
+					known[st.id] = true
+					if _, exists := storeLabels[st.id]; !exists {
+						storeLabels[st.id] = st.label
+					}
 				}
 			}
-			if strings.TrimSpace(it.ArticleCode) != target {
-				continue
+			group := slices.IndexFunc(rows.groups, func(g rowGroup) bool { return g.code == target })
+			if target != "" && group >= 0 {
+				hasRows = true
+				out.Name = cmp.Or(out.Name, rows.groups[group].name)
+				out.Brand = cmp.Or(out.Brand, rows.groups[group].brand)
+				for i := range rows.rows {
+					row := &rows.rows[i]
+					if rows.products[row.product].group != int32(group) {
+						continue
+					}
+					id := rows.stores[row.store].id
+					s := byStore[id]
+					s.amt += row.net
+					s.qty += row.netQty
+					s.gross += row.sale
+					s.ret += row.returned
+					byStore[id] = s
+					tot.amt += row.net
+					tot.qty += row.netQty
+					tot.gross += row.sale
+					tot.ret += row.returned
+				}
 			}
-			hasRows = true
-			if out.Name == "" && it.ArticleName != "" {
-				out.Name = it.ArticleName
-			}
-			if out.Brand == "" && it.BrandName != "" {
-				out.Brand = it.BrandName
-			}
-			s := byStore[it.StoreID]
-			s.amt += it.NetSalesAmount
-			s.qty += it.NetQuantity
-			s.gross += it.SaleAmount
-			s.ret += it.ReturnAmount
-			byStore[it.StoreID] = s
-			tot.amt += it.NetSalesAmount
-			tot.qty += it.NetQuantity
-			tot.gross += it.SaleAmount
-			tot.ret += it.ReturnAmount
 		}
 		for _, iss := range p.Issues {
 			delete(known, iss.StoreID)
@@ -1069,129 +971,6 @@ type salesInsight struct {
 	Percent    float64
 	Quantity   float64
 	Refunds    float64
-}
-
-func buildSalesInsights(curItems, prevItems []analysiscore.SalesAnalysisItem, hasPrev bool, f itemFilterSpec) []salesInsight {
-	if len(curItems) == 0 {
-		return nil
-	}
-	type agg struct {
-		code, name string
-		amt, qty   float64
-		ret        float64
-	}
-	aggItems := func(items []analysiscore.SalesAnalysisItem) map[string]*agg {
-		m := make(map[string]*agg)
-		for _, it := range items {
-			if !itemMatchesFilter(it, f) {
-				continue
-			}
-			code := strings.TrimSpace(it.ArticleCode)
-			if code == "" {
-				continue
-			}
-			a := m[code]
-			if a == nil {
-				nm := it.ArticleName
-				if nm == "" {
-					nm = code
-				}
-				a = &agg{code: code, name: nm}
-				m[code] = a
-			}
-			a.amt += it.NetSalesAmount
-			a.qty += it.NetQuantity
-			a.ret += it.ReturnAmount
-		}
-		return m
-	}
-	nowMap := aggItems(curItems)
-	var beforeMap map[string]*agg
-	if hasPrev {
-		beforeMap = aggItems(prevItems)
-	}
-	codes := make(map[string]struct{}, len(nowMap))
-	for c := range nowMap {
-		codes[c] = struct{}{}
-	}
-	for c := range beforeMap {
-		codes[c] = struct{}{}
-	}
-	var decline, growth, returns, leader *salesInsight
-	for c := range codes {
-		a := nowMap[c]
-		b := beforeMap[c]
-		curAmt, curQty, curRet := 0.0, 0.0, 0.0
-		name := c
-		if a != nil {
-			curAmt, curQty, curRet = a.amt, a.qty, math.Abs(a.ret)
-			name = a.name
-		} else if b != nil {
-			name = b.name
-		}
-		prevAmt := 0.0
-		diff := 0.0
-		pct := 0.0
-		hasPct := false
-		if beforeMap != nil {
-			if b != nil {
-				prevAmt = b.amt
-			}
-			diff = curAmt - prevAmt
-			if r, ok := relativeChange(curAmt, prevAmt); ok {
-				pct = r
-				hasPct = true
-			}
-		}
-		v := salesInsight{
-			Kind: "leader", Code: c, Name: name,
-			Current: curAmt, HasPrev: beforeMap != nil, Previous: prevAmt,
-			Difference: diff, HasPct: hasPct, Percent: pct,
-			Quantity: curQty, Refunds: curRet,
-		}
-		if beforeMap != nil && diff < -0.005 && (decline == nil || diff < decline.Difference || (diff == decline.Difference && c < decline.Code)) {
-			cp := v
-			cp.Kind = "decline"
-			decline = &cp
-		}
-		if beforeMap != nil && diff > 0.005 && (growth == nil || diff > growth.Difference || (diff == growth.Difference && c < growth.Code)) {
-			cp := v
-			cp.Kind = "growth"
-			growth = &cp
-		}
-		if curRet > 0 && (returns == nil || curRet > returns.Refunds || (curRet == returns.Refunds && c < returns.Code)) {
-			cp := v
-			cp.Kind = "returns"
-			returns = &cp
-		}
-		if curAmt > 0 && (leader == nil || curAmt > leader.Current || (curAmt == leader.Current && c < leader.Code)) {
-			cp := v
-			leader = &cp
-		}
-	}
-	var out []salesInsight
-	if decline != nil {
-		out = append(out, *decline)
-	}
-	if growth != nil {
-		out = append(out, *growth)
-	}
-	if returns != nil {
-		out = append(out, *returns)
-	}
-	if len(out) < 3 && leader != nil {
-		dup := false
-		for _, e := range out {
-			if e.Code == leader.Code {
-				dup = true
-				break
-			}
-		}
-		if !dup {
-			out = append(out, *leader)
-		}
-	}
-	return out
 }
 
 func formatSavedTime(rfc3339, locale string) string {

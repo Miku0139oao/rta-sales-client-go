@@ -404,7 +404,7 @@ func (s *State) currentDataContext(viewID string) []string {
 		ctx = append(ctx, fmt.Sprintf("%s: %s", s.tr("搜尋", "Search"), q))
 	}
 	if gn := s.currentGroupDisplayName(); gn != "" {
-		ctx = append(ctx, fmt.Sprintf("%s: %s", s.tr("推廣群組", "Promoter group"), gn))
+		ctx = append(ctx, fmt.Sprintf("%s: %s", s.tr("貨號群組", "Promoter group"), gn))
 	}
 	if !res.Complete || res.Pending || s.hasHydrationFailures() {
 		ctx = append(ctx, s.tr("部分資料", "Partial data"))
@@ -569,7 +569,7 @@ func (s *State) buildViewTables(viewID string) []analysisTable {
 		}}
 
 	case tabCategories:
-		comp := buildCategoryComparison(s.analysisPeriodItems, s.analysisCatLevel, s.currentFilterSpec())
+		comp := s.categoryComparisonRows(s.analysisCatLevel)
 		var totCur, totPrev, totPrev2, totYoY float64
 		for _, r := range comp {
 			totCur += r.Current
@@ -669,7 +669,7 @@ func (s *State) buildViewTables(viewID string) []analysisTable {
 		if len(focusGroups) == 0 {
 			return nil
 		}
-		focusCols := append(append([]analysisTableCol{{ID: "group", Label: pick("推廣群組", "Promoter group"), Format: colFmtText}}, rankCols...),
+		focusCols := append(append([]analysisTableCol{{ID: "group", Label: pick("貨號群組", "Promoter group"), Format: colFmtText}}, rankCols...),
 			analysisTableCol{ID: "curAmt", Label: pick("本期金額", "Current amt"), Format: colFmtMoney},
 			analysisTableCol{ID: "curQty", Label: pick("本期數量", "Current qty"), Format: colFmtNumber},
 		)
@@ -696,10 +696,16 @@ func (s *State) buildViewTables(viewID string) []analysisTable {
 		}
 
 	case tabProducts:
-		items := s.allFilteredSortedProductRows()
-		pRows := make([]analysisTableRow, 0, len(items))
+		period := s.analysisPeriodItems[s.effectiveItemPeriodKey()]
+		count, itemAt := len(s.analysisItemResult.Items), func(i int) analysiscore.SalesAnalysisItem { return s.analysisItemResult.Items[i] }
+		if period != nil {
+			order := s.productRowOrder(s.effectiveItemPeriodKey(), period)
+			count, itemAt = len(order), func(i int) analysiscore.SalesAnalysisItem { return period.item(order[i]) }
+		}
+		pRows := make([]analysisTableRow, 0, count)
 		uncat := pick("未分類", "Uncategorized")
-		for _, it := range items {
+		for i := range count {
+			it := itemAt(i)
 			cat := it.Category4
 			if cat == "" {
 				cat = it.Category5
@@ -863,74 +869,17 @@ func (s *State) exportViewTablesExcel(viewID string, tables []analysisTable, ove
 	})
 }
 
-func (s *State) renderDataActionsBar(c *ui.Context, p *palette, viewID string, disabled bool) {
-	tables := s.buildViewTables(viewID)
-	if len(tables) == 0 {
-		return
-	}
-	for i := range tables {
-		if q := s.tableSearchQuery(tables[i].ID); q != "" {
-			tables[i] = filterAnalysisTableRows(tables[i], q)
-		}
-	}
-	if s.tableActionView != viewID {
-		s.tableActionView = viewID
-		s.tableActionNotice = ""
-		s.tableActionErr = ""
-		s.tableActionPickID = tables[0].ID
-	}
-	selIdx := 0
-	selLabels := make([]string, len(tables))
-	for i, t := range tables {
-		selLabels[i] = t.Name
-		if t.ID == s.tableActionPickID {
-			selIdx = i
-		}
-	}
-	selLabel := selLabels[selIdx]
-	selectedTable := tables[selIdx]
-	anyRows := false
-	for _, t := range tables {
-		if len(t.Rows) > 0 {
-			anyRows = true
-			break
-		}
-	}
-	busy := s.tableActionBusy || s.exportBusy || disabled
-
-	ui.Column(c).FillWidth().Gap(6).Children(func() {
-		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
-			ui.Text(c, s.tr("依目前篩選與排序，包含所有分頁", "Current filters and sort, all pages")).
-				FontSize(11.5).TextColor(p.muted)
-			ui.Spacer(c)
-			if len(tables) > 1 {
-				if ui.Select(c.Key("tbl-act-pick-"+viewID), &selLabel, selLabels).Width(180).Height(30).Disabled(busy).Changed() {
-					for i, lbl := range selLabels {
-						if lbl == selLabel {
-							s.tableActionPickID = tables[i].ID
-							selectedTable = tables[i]
-							break
-						}
-					}
-				}
+// viewTablesFor returns the export/copy tables for a view, including the
+// per-table search filter, memoized until report/filter/sort/search state moves.
+func (s *State) viewTablesFor(viewID string) []analysisTable {
+	return derivedValue(s, "view-tables:"+viewID, func() []analysisTable {
+		tables := s.buildViewTables(viewID)
+		for i := range tables {
+			if q := s.tableSearchQuery(tables[i].ID); q != "" {
+				tables[i] = filterAnalysisTableRows(tables[i], q)
 			}
-			if softButton(c.Key("tbl-copy-"+viewID), p, s.tr("複製表格", "Copy TSV"), iconFileText, busy || len(selectedTable.Rows) == 0).Height(30).PaddingX(10).Clicked() {
-				s.copyTableTSV(selectedTable)
-			}
-			excelLbl := s.tr("匯出此頁 Excel", "Export Excel")
-			if s.tableActionBusy {
-				excelLbl = s.tr("匯出中…", "Exporting…")
-			}
-			if softButton(c.Key("tbl-xlsx-"+viewID), p, excelLbl, iconExcel, busy || !anyRows).Height(30).PaddingX(10).Clicked() {
-				s.exportViewTablesExcel(viewID, tables)
-			}
-		})
-		if s.tableActionNotice != "" {
-			noticeBannerTone(c, p, p.good, iconCheck, s.tableActionNotice)
 		}
-		if s.tableActionErr != "" {
-			noticeBannerTone(c, p, p.bad, iconAlert, s.tableActionErr)
-		}
+		return tables
 	})
 }
 

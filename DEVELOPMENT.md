@@ -204,7 +204,7 @@ Output lands in `release\`. The script runs `go tool mygo build -platform window
 
 Keep the product version in sync in `cmd/rta-excel-filler/wails.json`, `cmd/rta-excel-filler/build/windows/info.json` and `mygo.json` (the test in `cmd/rta-excel-filler/installer_meta_test.go` enforces it). Change the product name in `wails.json`, `info.json` and `mygo.json`'s `windows.displayName`.
 
-CI tests on Ubuntu, then builds on Windows with the same `build-desktop.ps1`. Local verify does not package the app or run `govulncheck`.
+CI tests on Ubuntu with Go race tests and `go vet` (the Svelte frontend is no longer verified in CI; the shipped desktop UI is the MyGo native app), then builds on Windows with the same `build-desktop.ps1`. Local verify does not package the app or run `govulncheck`.
 
 ## Do not commit
 

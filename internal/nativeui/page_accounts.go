@@ -87,7 +87,7 @@ func (s *State) renderAccountsPage(c *ui.Context, p *palette) {
 					cardBg := p.card
 					cardBorder := p.line
 					if !pr.Enabled {
-						cardBg = p.panelInset.Mix(p.card, 0.45)
+						cardBg = p.pageBottom.Mix(p.card, 0.35) // sinks toward the page in both themes
 						cardBorder = p.subtleLine
 					}
 
@@ -121,26 +121,17 @@ func (s *State) renderAccountsPage(c *ui.Context, p *palette) {
 									}
 									inlineStatusDot(c, testTone.dot, testTone.ink, badgeLabel)
 									if testState.Status == "success" && testState.StoreCount > 0 {
-										ui.Text(c, fmt.Sprintf("%d %s", testState.StoreCount, s.tr("間授權門店", "stores"))).FontSize(12).TextColor(p.muted).NoWrap()
+										ui.Text(c, fmt.Sprintf("%d %s", testState.StoreCount, s.tr("間授權門店", "stores"))).FontSize(12.5).TextColor(p.muted).NoWrap()
 									} else if testState.Status == "failed" && strings.TrimSpace(testState.Message) != "" {
-										ui.Text(c, testState.Message).FontSize(12).TextColor(p.bad.ink).SingleLine()
+										ui.Text(c, testState.Message).FontSize(12.5).TextColor(p.bad.ink).SingleLine()
 									}
 								})
 								if !pr.HasCredentials && !pr.Enabled {
-									ui.Text(c, s.tr("請先編輯並儲存帳號與密碼，測試成功後即可啟用。", "Edit and save credentials first; test successfully to enable.")).FontSize(12).TextColor(p.muted).SingleLine()
+									ui.Text(c, s.tr("請先編輯並儲存帳號與密碼，測試成功後即可啟用。", "Edit and save credentials first; test successfully to enable.")).FontSize(12.5).TextColor(p.muted).SingleLine()
 								}
 							})
 
 							ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
-								ui.Row(c).Gap(2).AlignItems(ui.Center).Shrink(0).Children(func() {
-									if iconActionButton(c.Key("up-"+pr.ID), p, s.tr("上移", "Move up"), iconArrowUp, busy || idx == 0).Clicked() {
-										s.moveProfile(idx, idx-1)
-									}
-									if iconActionButton(c.Key("dn-"+pr.ID), p, s.tr("下移", "Move down"), iconArrowDown, busy || idx == len(s.profiles)-1).Clicked() {
-										s.moveProfile(idx, idx+1)
-									}
-								})
-
 								enabled := pr.Enabled
 								sw := ui.Switch(c.Key("en-"+pr.ID), &enabled).
 									Label(pr.DisplayName).
@@ -172,28 +163,18 @@ func (s *State) renderAccountsPage(c *ui.Context, p *palette) {
 									cp := pr
 									s.openAccountModal(&cp)
 								}
-								delBtn := pressable(ui.ButtonBase(c.Key("del-"+pr.ID)), 0.92).
-									Label(s.tr("刪除", "Delete")).
-									Tooltip(s.tr("刪除帳號", "Delete account")).
-									Disabled(busy).
-									Height(32).
-									PaddingX(10).
-									Gap(5).
-									Radius(16).
-									Center().
-									Shrink(0)
-								dhov := progress(delBtn, "hover", delBtn.Hovered() && !busy, fadeMotion)
-								delFg := p.muted.Mix(p.bad.ink, dhov)
-								if busy {
-									delFg = p.muted.Alpha(0.75)
-								}
-								delBtn.Background(p.bad.background.Alpha(dhov * 0.9)).Children(func() {
-									ui.Icon(c, iconTrash).Size(14, 14).TextColor(delFg)
-									ui.Text(c, s.tr("刪除", "Delete")).FontSize(12.5).FontWeight(500).TextColor(delFg).NoWrap()
+								attachMenu(p, iconActionButton(c.Key("more-"+pr.ID), p, s.tr("更多", "More"), iconMore, busy), func(m *ui.Menu) {
+									if m.Item(s.tr("往上移（優先使用）", "Move up (higher priority)")).Disabled(busy || idx == 0).Chosen() {
+										s.moveProfile(idx, idx-1)
+									}
+									if m.Item(s.tr("往下移", "Move down")).Disabled(busy || idx == len(s.profiles)-1).Chosen() {
+										s.moveProfile(idx, idx+1)
+									}
+									m.Separator()
+									if m.Item(s.tr("刪除帳號…", "Delete account…")).Danger().Disabled(busy).Chosen() {
+										s.openAccountDelete(pr)
+									}
 								})
-								if delBtn.Clicked() {
-									s.openAccountDelete(pr)
-								}
 							})
 						})
 					})
@@ -235,7 +216,7 @@ func (s *State) renderAccountModal(c *ui.Context, p *palette) {
 					Placeholder(s.tr("例如：主帳號 / 北區", "e.g. Main / North")).
 					FillWidth().AutoFocus().Disabled(s.accountSaving)
 				if s.accountFormErrs.DisplayName != "" {
-					ui.Text(c, s.accountFormErrs.DisplayName).FontSize(12).TextColor(p.bad.ink)
+					ui.Text(c, s.accountFormErrs.DisplayName).FontSize(12.5).TextColor(p.bad.ink)
 				}
 			})
 
@@ -251,7 +232,7 @@ func (s *State) renderAccountModal(c *ui.Context, p *palette) {
 					Placeholder(accPlaceholder).
 					FillWidth().Disabled(s.accountSaving)
 				if s.accountFormErrs.Account != "" {
-					ui.Text(c, s.accountFormErrs.Account).FontSize(12).TextColor(p.bad.ink)
+					ui.Text(c, s.accountFormErrs.Account).FontSize(12.5).TextColor(p.bad.ink)
 				}
 			})
 
@@ -267,7 +248,7 @@ func (s *State) renderAccountModal(c *ui.Context, p *palette) {
 					Password().Placeholder(passPlaceholder).
 					FillWidth().Disabled(s.accountSaving)
 				if s.accountFormErrs.Password != "" {
-					ui.Text(c, s.accountFormErrs.Password).FontSize(12).TextColor(p.bad.ink)
+					ui.Text(c, s.accountFormErrs.Password).FontSize(12.5).TextColor(p.bad.ink)
 				}
 			})
 
@@ -284,7 +265,7 @@ func (s *State) renderAccountModal(c *ui.Context, p *palette) {
 					}
 				})
 				if locked {
-					ui.Text(c, s.tr("新增或變更憑證後將以停用狀態儲存，請先測試登入成功後再啟用。", "New or credential-changed profiles are saved disabled. Test sign-in before enabling.")).FontSize(12).TextColor(p.muted)
+					ui.Text(c, s.tr("新增或變更憑證後將以停用狀態儲存，請先測試登入成功後再啟用。", "New or credential-changed profiles are saved disabled. Test sign-in before enabling.")).FontSize(12.5).TextColor(p.muted)
 				}
 			})
 

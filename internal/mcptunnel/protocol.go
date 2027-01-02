@@ -4,9 +4,9 @@
 //
 // In shared mode every connector is published at the same public MCP URL
 // (https://<relay-host>/mcp). The relay runs the OAuth 2.1 authorization
-// server for that URL: on the login/consent page the user chooses which
-// connected session to authorize by entering that session's pairing code, and
-// access tokens issued afterwards route MCP requests to the chosen connector.
+// server for that URL: on the login/consent page the user enters a connected
+// session's pairing code (sessions are matched by code and are never listed),
+// and access tokens issued afterwards route MCP requests to that connector.
 // A legacy host-per-tunnel mode (<tunnel-id>.<tunnel-domain>) is still
 // available for relays configured with only a tunnel domain.
 package mcptunnel
@@ -41,6 +41,9 @@ const (
 	FrameChunkBytes = 32 << 10
 	// DefaultMaxTunnels caps concurrently registered tunnels.
 	DefaultMaxTunnels = 1024
+	// DefaultMaxTunnelsPerIP caps concurrently registered tunnels owned by one
+	// client IP so a single source cannot exhaust a public relay's capacity.
+	DefaultMaxTunnelsPerIP = 32
 	// DefaultMaxInflight caps concurrent forwarded requests per tunnel.
 	DefaultMaxInflight = 32
 	// TunnelRetention keeps a disconnected tunnel's credentials so the same
@@ -174,8 +177,8 @@ func sessionCodeHash(normalized string) [32]byte {
 	return sha256.Sum256([]byte(normalized))
 }
 
-// sanitizeSessionName trims a display label for the relay's session picker to
-// printable single-spaced text of at most 64 characters.
+// sanitizeSessionName trims the connector label to printable single-spaced
+// text of at most 64 characters. The label is never shown on the login page.
 func sanitizeSessionName(raw string) string {
 	var b strings.Builder
 	lastSpace := false

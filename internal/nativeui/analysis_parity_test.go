@@ -57,7 +57,7 @@ func TestSalesContributionsReconciliationAndRenames(t *testing.T) {
 		{StoreID: "S7", StoreLabel: "Seven", Category1Code: "C6", Category1: "Home", ArticleCode: "A7", ArticleName: "P7", NetSalesAmount: 100},
 	}
 
-	rep := buildSalesInsightsReport(&curP, &prevP, curItems, true, prevItems, true, nil)
+	rep := buildSalesInsightsReport(&curP, &prevP, sumItems(curItems), sumItems(prevItems))
 	if rep.Reason != reasonReady || !rep.Contributions.Ready {
 		t.Fatalf("expected ready contributions, got reason=%s ready=%v", rep.Reason, rep.Contributions.Ready)
 	}
@@ -89,33 +89,33 @@ func TestSalesContributionsSuppressionReasons(t *testing.T) {
 	item := []analysiscore.SalesAnalysisItem{{StoreID: "S1", ArticleCode: "A1", NetSalesAmount: 10}}
 
 	// currentMissing
-	if r := buildSalesInsightsReport(&curP, &prevP, nil, false, item, true, nil); r.Reason != reasonCurrentMissing || r.Contributions.Ready {
+	if r := buildSalesInsightsReport(&curP, &prevP, nil, sumItems(item)); r.Reason != reasonCurrentMissing || r.Contributions.Ready {
 		t.Fatalf("expected currentMissing, got %s", r.Reason)
 	}
 	// currentPartial
 	partialCur := curP
 	partialCur.Complete = false
-	if r := buildSalesInsightsReport(&partialCur, &prevP, item, true, item, true, nil); r.Reason != reasonCurrentPartial || r.Contributions.Ready {
+	if r := buildSalesInsightsReport(&partialCur, &prevP, sumItems(item), sumItems(item)); r.Reason != reasonCurrentPartial || r.Contributions.Ready {
 		t.Fatalf("expected currentPartial, got %s", r.Reason)
 	}
 	// previousMissing
-	if r := buildSalesInsightsReport(&curP, &prevP, item, true, nil, false, nil); r.Reason != reasonPreviousMissing || r.Contributions.Ready {
+	if r := buildSalesInsightsReport(&curP, &prevP, sumItems(item), nil); r.Reason != reasonPreviousMissing || r.Contributions.Ready {
 		t.Fatalf("expected previousMissing, got %s", r.Reason)
 	}
 	// previousPartial
 	partialPrev := prevP
 	partialPrev.Issues = []analysiscore.SalesAnalysisIssue{{StoreID: "S1", Message: "err"}}
-	if r := buildSalesInsightsReport(&curP, &partialPrev, item, true, item, true, nil); r.Reason != reasonPreviousPartial || r.Contributions.Ready {
+	if r := buildSalesInsightsReport(&curP, &partialPrev, sumItems(item), sumItems(item)); r.Reason != reasonPreviousPartial || r.Contributions.Ready {
 		t.Fatalf("expected previousPartial, got %s", r.Reason)
 	}
 	// storesDiffer
 	diffPrev := makeCompletePeriod("previous", "2026-07-01", "2026-07-31", []string{"S2"}, 1)
-	if r := buildSalesInsightsReport(&curP, &diffPrev, item, true, []analysiscore.SalesAnalysisItem{{StoreID: "S2", ArticleCode: "A1", NetSalesAmount: 10}}, true, nil); r.Reason != reasonStoresDiffer || r.Contributions.Ready {
+	if r := buildSalesInsightsReport(&curP, &diffPrev, sumItems(item), sumItems([]analysiscore.SalesAnalysisItem{{StoreID: "S2", ArticleCode: "A1", NetSalesAmount: 10}})); r.Reason != reasonStoresDiffer || r.Contributions.Ready {
 		t.Fatalf("expected storesDiffer, got %s", r.Reason)
 	}
 	// invalidData (NaN)
 	nanItems := []analysiscore.SalesAnalysisItem{{StoreID: "S1", ArticleCode: "A1", NetSalesAmount: math.NaN()}}
-	if r := buildSalesInsightsReport(&curP, &prevP, nanItems, true, item, true, nil); r.Reason != reasonInvalidData || r.Contributions.Ready {
+	if r := buildSalesInsightsReport(&curP, &prevP, sumItems(nanItems), sumItems(item)); r.Reason != reasonInvalidData || r.Contributions.Ready {
 		t.Fatalf("expected invalidData, got %s", r.Reason)
 	}
 }
@@ -318,7 +318,7 @@ func TestParityUISnapshots(t *testing.T) {
 			},
 		},
 	}
-	st.analysisPeriodItems = map[string][]analysiscore.SalesAnalysisItem{
+	st.analysisPeriodItems = packPeriods(map[string][]analysiscore.SalesAnalysisItem{
 		"current": {
 			{StoreID: "WC", StoreLabel: "Wan Chai (WC)", Category1Code: "C1", Category1: "Health Care", ArticleCode: "A1", ArticleName: "Vitamin C", NetSalesAmount: 900, SaleAmount: 950, ReturnAmount: 50, NetQuantity: 18},
 			{StoreID: "NT", StoreLabel: "Tourist (NT)", Category1Code: "C2", Category1: "Skincare", ArticleCode: "A2", ArticleName: "Hydra Serum", NetSalesAmount: 600, SaleAmount: 650, ReturnAmount: 50, NetQuantity: 12},
@@ -327,7 +327,7 @@ func TestParityUISnapshots(t *testing.T) {
 			{StoreID: "WC", StoreLabel: "Wan Chai (WC)", Category1Code: "C1", Category1: "Health", ArticleCode: "A1", ArticleName: "Vitamin C", NetSalesAmount: 700, SaleAmount: 720, ReturnAmount: 20, NetQuantity: 15},
 			{StoreID: "NT", StoreLabel: "Tourist (NT)", Category1Code: "C2", Category1: "Skincare", ArticleCode: "A2", ArticleName: "Hydra Serum", NetSalesAmount: 500, SaleAmount: 530, ReturnAmount: 30, NetQuantity: 10},
 		},
-	}
+	})
 	st.analysisInsightsBasis = true
 	scope := buildHistoryScopeSignature("p1", []string{"WC", "NT"}, st.currentFilterSpec())
 	st.analysisHistory = []desktop.HistoryReport{

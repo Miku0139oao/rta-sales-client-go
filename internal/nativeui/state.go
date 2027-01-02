@@ -29,8 +29,11 @@ const (
 // Options configures a native UI State.
 type Options struct {
 	SystemDarkFn func() bool
-	OpenURLFn    func(string) error
-	MCPServer    *mcpserver.Server
+	// SetThemeFn gives the title bar and system dialogs the theme picked in
+	// Settings: "light", "dark" or "system".
+	SetThemeFn func(string)
+	OpenURLFn  func(string) error
+	MCPServer  *mcpserver.Server
 }
 
 // State owns all client-side view state for the MyGo native desktop UI.
@@ -39,6 +42,7 @@ type State struct {
 	win          *mygo.Window
 	headlessMu   sync.Mutex
 	systemDarkFn func() bool
+	setThemeFn   func(string)
 	openURLFn    func(string) error
 	themeOff     func()
 	mcpSrv       *mcpserver.Server
@@ -105,19 +109,33 @@ type State struct {
 	analysisSearchGen           int
 	analysisGroupID             string
 	analysisFacets              [5]map[string]bool
-	analysisOpenFacet           int // 0 = closed, 1..5 = L1..L5 popover open
+	analysisOpenFacet           int  // 0 = closed, 1..5 = filter panel open on that category level
+	analysisQueryOpen           bool // query form expanded above an existing report
+	monthPickerOpen             bool
+	monthPickerYear             int
 	analysisFacetSearch         string
 	analysisExclGifts           bool
 	analysisExclStamps          bool
 
-	// Hydrated unpacked items cache keyed by periodKey for current op
-	analysisPeriodItems       map[string][]analysiscore.SalesAnalysisItem
+	// Hydrated unpacked items cache keyed by periodKey for current op.
+	// Periods are hydrated lazily: always the base comparison periods plus
+	// whatever the active tab needs, so a finished query no longer holds all
+	// periods' full item rows in memory at once.
+	analysisPeriodItems       map[string]*periodRows
 	analysisPeriodItemsOp     string
 	analysisHydrationFailures map[string]string
+	analysisHydratingKeys     map[string]bool
 	analysisHydratingPeriod   string
+	analysisHydrationGen      int
 	analysisItemsLoading      bool
 	analysisItemsErr          string
-	analysisItemsGen          int
+	analysisItemsEpoch        int
+	analysisDerived           derivedSignatureCache
+	analysisRowsDerived       derivedSignatureCache
+	analysisGroupFilter       groupFilter
+	// Codes checked against a search on the item code page, by query.
+	// Dropped when product names change.
+	manMatches map[string]map[string]bool
 
 	// Products tab state
 	analysisItemSearch string
@@ -165,7 +183,6 @@ type State struct {
 
 	// Table actions (TSV copy & Excel export) state
 	tableActionView   string
-	tableActionPickID string
 	tableActionBusy   bool
 	tableActionNotice string
 	tableActionErr    string
@@ -174,16 +191,14 @@ type State struct {
 	clipboardWriteFn  func(string) error
 
 	// Product details dialog state
-	productDetailOpen       bool
-	productDetailCode       string
-	productDetailName       string
-	productDetailPeriod     string
-	productDetailPeriodSort ui.SortOrder
-	productDetailStoreSort  ui.SortOrder
-	productDetailPeriodList ui.ListState
-	productDetailStoreList  ui.ListState
-	productImageMu          sync.Mutex
-	productImages           map[string]*productImageEntry
+	productDetailOpen      bool
+	productDetailCode      string
+	productDetailName      string
+	productDetailPeriod    string
+	productDetailStoreSort ui.SortOrder
+	productDetailStoreList ui.ListState
+	productImageMu         sync.Mutex
+	productImages          map[string]*productImageEntry
 
 	// Export options dialog state
 	exportModalOpen       bool
@@ -225,7 +240,6 @@ type State struct {
 	presetRecipeExcel    bool
 	presetRecipeAI       bool
 	presetRecipePerStore bool
-	presetEditID         string
 	presetErr            string
 	presetDeleteID       string
 	presetLoadErr        string
@@ -308,38 +322,35 @@ type State struct {
 	accountDeleteDialog    bool
 
 	// Item codes page state
-	manGroups           []desktop.ManCodeGroup
-	manLoading          bool
-	manLoadErr          string
-	manSearch           string
-	manLastSearchExpand string
-	manExpanded         map[string]bool
-	manPasteDrafts      map[string]string
-	manGroupDuplicate   map[string]string
-	manSelectedID       string
-	manEditName         string
-	manEditRaw          string
-	manPasteDraft       string
-	manNameDialogOpen   bool
-	manNameDialogID     string // "" = create, non-empty = rename
-	manNameDialogValue  string
-	manBulkDialogOpen   bool
-	manBulkDialogID     string
-	manNameErr          string
-	manDialogErr        string
-	manDuplicateNotice  string
-	manTransferKind     string // "", "export", "import"
-	manTransferNotice   string
-	manImportConfirm    bool
-	manFocusName        bool
-	manUnsavedOpen      bool
-	manPendingAction    func()
-	manCatalogEpoch     int
-	manBusy             bool
-	manErr              string
-	manMsg              string
-	manDeleteConfirm    bool
-	latestArticleNames  map[string]string
+	manGroups          []desktop.ManCodeGroup
+	manLoading         bool
+	manLoadErr         string
+	manSearch          string
+	manCodeSearch      string
+	manCodeList        ui.ListState
+	manUndo            manUndoState
+	manPasteDrafts     map[string]string
+	manGroupDuplicate  map[string]string
+	manSelectedID      string
+	manEditName        string
+	manEditRaw         string
+	manNameDialogOpen  bool
+	manNameDialogID    string // "" = create, non-empty = rename
+	manNameDialogValue string
+	manBulkDialogOpen  bool
+	manBulkDialogID    string
+	manNameErr         string
+	manDialogErr       string
+	manTransferKind    string // "", "export", "import"
+	manTransferNotice  string
+	manImportConfirm   bool
+	manUnsavedOpen     bool
+	manPendingAction   func()
+	manCatalogEpoch    int
+	manBusy            bool
+	manErr             string
+	manDeleteConfirm   bool
+	latestArticleNames map[string]string
 
 	// Settings page state
 	settingsTab                int // 0: general, 1: MCP & Relay, 2: advanced/developer
@@ -477,6 +488,7 @@ func New(app *desktop.App, opts Options) *State {
 	st := &State{
 		app:                        app,
 		systemDarkFn:               opts.SystemDarkFn,
+		setThemeFn:                 opts.SetThemeFn,
 		openURLFn:                  opts.OpenURLFn,
 		mcpSrv:                     opts.MCPServer,
 		settings:                   s,
@@ -494,8 +506,9 @@ func New(app *desktop.App, opts Options) *State {
 		analysisExclGifts:          s.AnalysisExclGifts,
 		analysisExclStamps:         s.AnalysisExclStamps,
 		analysisRankingInput:       fmt.Sprint(normalizeRankingLimit(s.RankingLimit)),
-		analysisPeriodItems:        make(map[string][]analysiscore.SalesAnalysisItem),
+		analysisPeriodItems:        make(map[string]*periodRows),
 		analysisHydrationFailures:  make(map[string]string),
+		analysisHydratingKeys:      make(map[string]bool),
 		analysisTableSearch:        make(map[string]string),
 		analysisItemPeriod:         "current",
 		analysisPresets:            presets,
@@ -524,7 +537,6 @@ func New(app *desktop.App, opts Options) *State {
 		excelTo:                    "",
 		accountTestResults:         make(map[string]profileTestState),
 		latestArticleNames:         make(map[string]string),
-		manExpanded:                make(map[string]bool),
 		manPasteDrafts:             make(map[string]string),
 		manGroupDuplicate:          make(map[string]string),
 		settingsMaxJobsText:        fmt.Sprint(normalizeMaxJobs(s.MaxJobs)),
@@ -651,8 +663,7 @@ func (s *State) LoadInitial() {
 					}
 				}
 				s.rememberArticleNamesFromResult(snap.Result)
-				s.hydrateAllPeriods()
-				s.refreshItemsPage()
+				s.onAnalysisDataReady()
 			}
 			// Resolve active profile ID against eligible profiles (enabled + credentials).
 			if s.analysisProfileID != "" {
@@ -820,10 +831,12 @@ func (s *State) OnBackendEvent(name string, payload any) {
 					s.activityErrorSource = "analysis"
 				}
 			}
+			// Same-operation updates (supplement completion, retry) rewrite the
+			// backend's packed rows, so discard anything hydrated or in flight.
+			s.resetHydrationForOperation(res.OperationID)
 			s.rememberArticleNamesFromResult(&res)
 			s.reloadMemo()
-			s.hydrateAllPeriods()
-			s.refreshItemsPage()
+			s.onAnalysisDataReady()
 		})
 	}
 }
@@ -993,6 +1006,13 @@ func (s *State) systemDark() bool {
 	return false
 }
 
+// SyncNativeTheme applies the saved theme to the parts the system draws.
+func (s *State) SyncNativeTheme() {
+	if s.setThemeFn != nil {
+		s.setThemeFn(s.settings.Theme)
+	}
+}
+
 func (s *State) persistSettings() {
 	if err := saveSettings(desktop.DataRoot(s.app), s.settings); err != nil {
 		s.settingsErr = formatBackendError(s.settings.Locale, err)
@@ -1042,11 +1062,24 @@ func (s *State) rememberArticleNames(items []analysiscore.SalesAnalysisItem) {
 	if s.latestArticleNames == nil {
 		s.latestArticleNames = make(map[string]string, len(items))
 	}
+	s.manMatches = nil
 	for _, it := range items {
 		code := strings.TrimSpace(it.ArticleCode)
 		name := strings.TrimSpace(it.ArticleName)
 		if code != "" && name != "" {
 			s.latestArticleNames[code] = name
+		}
+	}
+}
+
+func (s *State) rememberRowNames(rows *periodRows) {
+	if s.latestArticleNames == nil {
+		s.latestArticleNames = make(map[string]string, len(rows.groups))
+	}
+	s.manMatches = nil
+	for _, g := range rows.groups {
+		if g.code != "" && g.name != "" {
+			s.latestArticleNames[g.code] = g.name
 		}
 	}
 }
@@ -1063,8 +1096,8 @@ func (s *State) rememberArticleNamesFromResult(res *desktop.SalesAnalysisResult)
 
 func (s *State) refreshArticleNamesFromState() {
 	s.rememberArticleNamesFromResult(s.analysisResult)
-	for _, items := range s.analysisPeriodItems {
-		s.rememberArticleNames(items)
+	for _, rows := range s.analysisPeriodItems {
+		s.rememberRowNames(rows)
 	}
 }
 

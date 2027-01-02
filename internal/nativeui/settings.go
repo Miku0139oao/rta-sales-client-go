@@ -84,8 +84,11 @@ func defaultSettings() Settings {
 		SimulateStoreCount: defaultSimulateStoreCount,
 		RankingLimit:       defaultRankingLimit,
 		MCPHTTPAddr:        "127.0.0.1:8788",
-		RelayListenAddr:    "127.0.0.1:8787",
-		RelayRemoteURL:     "https://rtasales.com",
+		// The hosted public relay works without a connect key; users only need
+		// their session pairing code. Self-hosted relays can override this.
+		MCPRelayURL:     "https://mcp.rtasales.com",
+		RelayListenAddr: "127.0.0.1:8787",
+		RelayRemoteURL:  "https://rtasales.com",
 	}
 }
 
@@ -159,7 +162,9 @@ func loadSettings(dataRoot string) Settings {
 		s.RelayRemoteURL = u
 	}
 	s.MCPAutoStart = parsed.MCPAutoStart
-	s.MCPRelayURL = strings.TrimSpace(parsed.MCPRelayURL)
+	if u := strings.TrimSpace(parsed.MCPRelayURL); u != "" {
+		s.MCPRelayURL = u
+	}
 	s.MCPRelayConnectKey = strings.TrimSpace(parsed.MCPRelayConnectKey)
 	s.MCPTunnelID = strings.TrimSpace(parsed.MCPTunnelID)
 	s.MCPTunnelSecret = strings.TrimSpace(parsed.MCPTunnelSecret)

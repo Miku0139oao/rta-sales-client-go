@@ -48,11 +48,18 @@ type RelayConfig struct {
 	TrustedProxies []netip.Prefix
 	// MaxTunnels caps registered tunnels (default DefaultMaxTunnels).
 	MaxTunnels int
+	// MaxTunnelsPerIP caps registered tunnels owned by one client IP (default
+	// DefaultMaxTunnelsPerIP; 0 uses the default).
+	MaxTunnelsPerIP int
 	// MaxInflight caps concurrent forwarded requests per tunnel.
 	MaxInflight int
 	// StateFile optionally persists OAuth dynamic clients and issued tokens so
 	// they survive relay restarts. Empty keeps all state in memory.
 	StateFile string
+	// AdminToken, when non-empty, enables the /admin dashboard and its JSON
+	// API. Requests must present it as "Authorization: Bearer <token>".
+	// Admin bans/events persist next to StateFile (admin-state.json).
+	AdminToken string
 	// Logger receives connection diagnostics; nil discards them.
 	Logger *log.Logger
 }
@@ -61,8 +68,10 @@ type RelayConfig struct {
 type Relay struct {
 	cfg      RelayConfig
 	tunnels  map[string]*tunnel
-	attempts map[string]*attemptBucket
+	attempts map[string]map[string]*attemptBucket // endpoint class -> client
 	oauth    *relayOAuth
+	admin    *relayAdmin
+	adminAPI http.Handler
 
 	mu        sync.Mutex
 	closed    bool
@@ -76,9 +85,13 @@ type tunnel struct {
 	secretHash [32]byte
 	codeHash   [32]byte
 	name       string
-	mu         sync.Mutex
-	active     *tunnelConn
-	lastSeen   time.Time
+	// ownerIP is the client IP that registered the tunnel. It is read and
+	// written only while Relay.mu is held.
+	ownerIP  string
+	mu       sync.Mutex
+	active   *tunnelConn
+	created  time.Time
+	lastSeen time.Time
 }
 
 type tunnelConn struct {
@@ -97,10 +110,16 @@ type attemptBucket struct {
 	updated time.Time
 }
 
+// maxAttemptBuckets caps tracked clients per endpoint class.
+const maxAttemptBuckets = 4096
+
 // NewRelay creates a relay with cfg applied.
 func NewRelay(cfg RelayConfig) *Relay {
 	if cfg.MaxTunnels <= 0 {
 		cfg.MaxTunnels = DefaultMaxTunnels
+	}
+	if cfg.MaxTunnelsPerIP == 0 {
+		cfg.MaxTunnelsPerIP = DefaultMaxTunnelsPerIP
 	}
 	if cfg.MaxInflight <= 0 {
 		cfg.MaxInflight = DefaultMaxInflight
@@ -116,19 +135,22 @@ func NewRelay(cfg RelayConfig) *Relay {
 	}
 	cfg.Logger = logger
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Relay{
+	r := &Relay{
 		cfg:      cfg,
 		tunnels:  make(map[string]*tunnel),
-		attempts: make(map[string]*attemptBucket),
+		attempts: make(map[string]map[string]*attemptBucket),
 		oauth:    newRelayOAuth(cfg.StateFile),
+		admin:    newRelayAdmin(cfg.AdminToken, adminStateFileFor(cfg.StateFile)),
 		ctx:      ctx,
 		cancel:   cancel,
 	}
+	r.adminAPI = r.adminRoutes()
+	return r
 }
 
 // sharedMode reports whether tunnels are published at the shared
-// <public-origin>/mcp endpoint with the relay's OAuth session picker instead of
-// legacy host-per-tunnel URLs.
+// <public-origin>/mcp endpoint with the relay's OAuth pairing-code login instead
+// of legacy host-per-tunnel URLs.
 func (r *Relay) sharedMode() bool {
 	return r.cfg.PublicHost != "" || r.cfg.TunnelDomain == ""
 }
@@ -145,6 +167,10 @@ func (r *Relay) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		if id, ok := r.tunnelIDForHost(req.Host); ok {
 			r.serveTunnel(w, req, id, req.URL.Path, "")
+			return
+		}
+		if isAdminPath(req.URL.Path) {
+			r.handleAdmin(w, req)
 			return
 		}
 		if r.sharedMode() && r.handleShared(w, req) {
@@ -225,6 +251,7 @@ func (r *Relay) Close() error {
 	for _, tc := range active {
 		tc.shutdown(websocket.StatusGoingAway, "relay shutting down")
 	}
+	r.admin.close()
 	return nil
 }
 
@@ -320,6 +347,11 @@ func (r *Relay) handleConnect(w http.ResponseWriter, req *http.Request) {
 		}
 	}
 	ip := ClientIP(req, r.cfg.TrustedProxies)
+	if r.admin.isBanned(ip) {
+		r.adminCount("blocked_requests")
+		writeRelayError(w, http.StatusForbidden, "access_denied", "This address is blocked by the relay administrator")
+		return
+	}
 	if !r.allowConnect(ip) {
 		w.Header().Set("Retry-After", "30")
 		writeRelayError(w, http.StatusTooManyRequests, "rate_limited", "Too many tunnel connection attempts")
@@ -349,6 +381,9 @@ func (r *Relay) handleConnect(w http.ResponseWriter, req *http.Request) {
 			writeRelayError(w, http.StatusForbidden, "forbidden", "Tunnel credentials do not match")
 			return
 		}
+		// A connector that reconnects from a new address moves the tunnel's
+		// ownership so the per-IP budget follows it.
+		t.ownerIP = ip
 	} else {
 		if len(r.tunnels) >= r.cfg.MaxTunnels {
 			r.reapStaleTunnelsLocked(time.Now())
@@ -358,7 +393,14 @@ func (r *Relay) handleConnect(w http.ResponseWriter, req *http.Request) {
 			writeRelayError(w, http.StatusServiceUnavailable, "tunnel_capacity", "Relay tunnel capacity reached")
 			return
 		}
-		t = &tunnel{id: id, secretHash: hashSecret(secret), name: sessionName, lastSeen: time.Now()}
+		if r.cfg.MaxTunnelsPerIP > 0 && r.tunnelsOwnedByIPLocked(ip) >= r.cfg.MaxTunnelsPerIP {
+			r.mu.Unlock()
+			w.Header().Set("Retry-After", "60")
+			writeRelayError(w, http.StatusTooManyRequests, "too_many_tunnels", "Too many tunnels from this address")
+			return
+		}
+		now := time.Now()
+		t = &tunnel{id: id, secretHash: hashSecret(secret), name: sessionName, ownerIP: ip, created: now, lastSeen: now}
 		if sessionCode != "" {
 			t.codeHash = sessionCodeHash(sessionCode)
 		}
@@ -377,15 +419,30 @@ func (r *Relay) handleConnect(w http.ResponseWriter, req *http.Request) {
 	ws.SetReadLimit(MaxMessageBytes)
 	tc := &tunnelConn{tunnel: t, ws: ws, pending: make(map[string]*pendingResponse)}
 
-	t.mu.Lock()
-	if r.isClosed() {
-		t.mu.Unlock()
-		tc.shutdown(websocket.StatusGoingAway, "relay shutting down")
+	// The accept above ran without r.mu, so the relay may have closed, the
+	// address may have been banned or the tunnel deleted meanwhile. Rechecking
+	// and registering under one r.mu hold means a ban or delete either is seen
+	// here or finds this connection in its own sweep.
+	r.mu.Lock()
+	rejectCode, rejectReason := websocket.StatusCode(0), ""
+	switch {
+	case r.closed:
+		rejectCode, rejectReason = websocket.StatusGoingAway, "relay shutting down"
+	case r.admin.isBanned(ip):
+		rejectCode, rejectReason = websocket.StatusPolicyViolation, "address blocked by relay administrator"
+	case r.tunnels[id] != t:
+		rejectCode, rejectReason = websocket.StatusTryAgainLater, "tunnel was removed while connecting"
+	}
+	if rejectReason != "" {
+		r.mu.Unlock()
+		tc.shutdown(rejectCode, rejectReason)
 		if created {
 			r.dropTunnelIfEmpty(t)
 		}
 		return
 	}
+	t.ownerIP = ip
+	t.mu.Lock()
 	if sessionCode != "" {
 		t.codeHash = sessionCodeHash(sessionCode)
 	}
@@ -396,6 +453,7 @@ func (r *Relay) handleConnect(w http.ResponseWriter, req *http.Request) {
 	t.active = tc
 	t.lastSeen = time.Now()
 	t.mu.Unlock()
+	r.mu.Unlock()
 
 	if old != nil {
 		go old.shutdown(websocket.StatusPolicyViolation, "tunnel reconnected from another connection")
@@ -410,24 +468,26 @@ func (r *Relay) handleConnect(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	r.cfg.Logger.Printf("mcptunnel: tunnel %s connected from %s", id, ip)
+	r.adminCount("tunnel_connect")
+	r.adminEvent(relayEvent{Type: "tunnel_connected", IP: ip, TunnelID: id, Message: sessionName})
 	tc.readLoop(r.ctx)
-	r.detach(t, tc)
-	r.cfg.Logger.Printf("mcptunnel: tunnel %s disconnected", id)
+	if r.detach(t, tc) {
+		r.cfg.Logger.Printf("mcptunnel: tunnel %s disconnected", id)
+		r.adminEvent(relayEvent{Type: "tunnel_disconnected", IP: ip, TunnelID: id})
+	}
 }
 
-func (r *Relay) isClosed() bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.closed
-}
-
-func (r *Relay) detach(t *tunnel, tc *tunnelConn) {
+// detach clears tc as the tunnel's active connection and reports whether tc
+// was still the active connection (false when a newer connection replaced it).
+func (r *Relay) detach(t *tunnel, tc *tunnelConn) bool {
 	t.mu.Lock()
-	if t.active == tc {
+	defer t.mu.Unlock()
+	wasActive := t.active == tc
+	if wasActive {
 		t.active = nil
 	}
 	t.lastSeen = time.Now()
-	t.mu.Unlock()
+	return wasActive
 }
 
 func (r *Relay) dropTunnelIfEmpty(t *tunnel) {
@@ -441,22 +501,87 @@ func (r *Relay) dropTunnelIfEmpty(t *tunnel) {
 	}
 }
 
+// tunnelsOwnedByIPLocked counts registered tunnels owned by ip. Callers hold
+// r.mu.
+func (r *Relay) tunnelsOwnedByIPLocked(ip string) int {
+	if ip == "" {
+		return 0
+	}
+	count := 0
+	for _, t := range r.tunnels {
+		if t.ownerIP == ip {
+			count++
+		}
+	}
+	return count
+}
+
 func (r *Relay) allowConnect(ip string) bool {
-	const burst, perMinute = 20.0, 20.0
+	return r.allowRequest("connect", ip, 20, 20)
+}
+
+// allowOAuth rate-limits the relay's OAuth endpoints per client IP so a
+// public relay cannot be flooded with registrations, consents or pairing-code
+// guesses. The limit is generous for real users sharing one NAT address.
+func (r *Relay) allowOAuth(ip string) bool {
+	return r.allowRequest("oauth", ip, 120, 120)
+}
+
+// rateLimitKey groups IPv6 clients by /64, the smallest block one customer
+// normally controls, so rotating addresses inside it gains nothing.
+func rateLimitKey(ip string) string {
+	addr, err := netip.ParseAddr(ip)
+	if err != nil {
+		return ip
+	}
+	if addr = addr.Unmap(); addr.Is4() {
+		return addr.String()
+	}
+	return netip.PrefixFrom(addr.WithZone(""), 64).Masked().String()
+}
+
+// makeBucketRoom frees space in a full bucket map. Buckets that have fully
+// refilled carry no information and go first; otherwise the longest-idle one
+// is dropped, so a flood of addresses never locks out new clients.
+func makeBucketRoom(buckets map[string]*attemptBucket, now time.Time, burst, perMinute float64) {
+	oldestKey := ""
+	var oldest time.Time
+	for key, b := range buckets {
+		if b.tokens+now.Sub(b.updated).Minutes()*perMinute >= burst {
+			delete(buckets, key)
+		} else if oldestKey == "" || b.updated.Before(oldest) {
+			oldestKey, oldest = key, b.updated
+		}
+	}
+	if len(buckets) >= maxAttemptBuckets {
+		delete(buckets, oldestKey)
+	}
+}
+
+// allowRequest takes one token from the client's bucket for an endpoint class.
+// Each class has its own map, so flooding one cannot affect another.
+func (r *Relay) allowRequest(class, ip string, burst, perMinute float64) bool {
+	key := rateLimitKey(ip)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	now := time.Now()
-	b := r.attempts[ip]
+	buckets := r.attempts[class]
+	if buckets == nil {
+		buckets = make(map[string]*attemptBucket)
+		r.attempts[class] = buckets
+	}
+	b := buckets[key]
 	if b == nil {
-		if len(r.attempts) >= 4096 {
-			return false
+		if len(buckets) >= maxAttemptBuckets {
+			makeBucketRoom(buckets, now, burst, perMinute)
 		}
 		b = &attemptBucket{tokens: burst, updated: now}
-		r.attempts[ip] = b
+		buckets[key] = b
 	}
 	b.tokens = math.Min(burst, b.tokens+now.Sub(b.updated).Minutes()*perMinute)
 	b.updated = now
 	if b.tokens < 1 {
+		r.adminCount("rate_limited")
 		return false
 	}
 	b.tokens--
@@ -473,9 +598,11 @@ func (r *Relay) reapLoop() {
 		case now := <-ticker.C:
 			r.mu.Lock()
 			r.reapStaleTunnelsLocked(now)
-			for key, bucket := range r.attempts {
-				if now.Sub(bucket.updated) > time.Hour {
-					delete(r.attempts, key)
+			for _, buckets := range r.attempts {
+				for key, bucket := range buckets {
+					if now.Sub(bucket.updated) > time.Hour {
+						delete(buckets, key)
+					}
 				}
 			}
 			r.mu.Unlock()
@@ -586,6 +713,11 @@ func (tc *tunnelConn) shutdown(code websocket.StatusCode, reason string) {
 }
 
 func (r *Relay) serveTunnel(w http.ResponseWriter, req *http.Request, id, forwardPath, prefix string) {
+	if r.admin.isBanned(ClientIP(req, r.cfg.TrustedProxies)) {
+		r.adminCount("blocked_requests")
+		writeRelayError(w, http.StatusForbidden, "access_denied", "This address is blocked by the relay administrator")
+		return
+	}
 	if forwardPath == "" {
 		forwardPath = "/"
 	}

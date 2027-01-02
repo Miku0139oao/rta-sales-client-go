@@ -102,11 +102,31 @@ func buildPeriodMemo(
 	if storeID != "" && storeIndex < 0 {
 		return builder
 	}
-	for _, row := range packed.Rows {
+	// Rows repeat a few thousand products once per store, so the text rules run
+	// once per product and each row only adds its numbers.
+	entries := make(map[packedProductKey]*memoEntry)
+	storeFound := make([]bool, len(stores))
+	if filter.search != "" {
+		for index := range stores {
+			storeFound[index] = packedRowMatchesSearch(nil, SalesAnalysisPackedRow{S: index}, stores, filter.search)
+		}
+	}
+	for index := range packed.Rows {
+		row := &packed.Rows[index]
 		if storeIndex >= 0 && row.S != storeIndex {
 			continue
 		}
-		if !includePackedReportRow(packed.Dict, row, stores, filter, level) {
+		key := packedProductKey{
+			row.Ac, row.An, row.Br, row.C1, row.K1, row.C2, row.K2,
+			row.C3, row.K3, row.C4, row.K4, row.C5, row.K5,
+		}
+		entry := entries[key]
+		if entry == nil {
+			entry = newMemoEntry(packed.Dict, *row, filter, level)
+			entries[key] = entry
+		}
+		if !entry.included || (entry.zeroGift && math.Abs(row.Ns) <= reportNominalAmount) ||
+			(!entry.found && (row.S < 0 || row.S >= len(stores) || !storeFound[row.S])) {
 			continue
 		}
 		builder.totals.SaleQuantity += row.Sq
@@ -115,66 +135,112 @@ func buildPeriodMemo(
 		builder.totals.ReturnAmount += row.Ra
 		builder.totals.NetQuantity += row.Nq
 		builder.totals.NetSalesAmount += row.Ns
-		code := packedString(packed.Dict, row.Ac)
-		name := packedString(packed.Dict, row.An)
-		id := strings.TrimSpace(code)
-		if id == "" {
-			id = strings.TrimSpace(name)
+		if !entry.linked {
+			entry.linked = true
+			builder.link(entry, packed.Dict, row, level)
 		}
-		if id == "" {
+		if entry.product == nil {
 			continue
 		}
-		product := builder.products[id]
-		if product == nil {
-			product = &SalesAnalysisRankedItem{
-				ID:            id,
-				Code:          strings.TrimSpace(code),
-				Name:          strings.TrimSpace(name),
-				Brand:         strings.TrimSpace(packedString(packed.Dict, row.Br)),
-				Category2Code: strings.TrimSpace(packedString(packed.Dict, row.K2)),
-				Category3Code: strings.TrimSpace(packedString(packed.Dict, row.K3)),
-				Category4Code: strings.TrimSpace(packedString(packed.Dict, row.K4)),
-			}
-			builder.products[id] = product
-		}
-		product.Amount += row.Ns
-		product.Quantity += row.Nq
-		if product.Name == "" && strings.TrimSpace(name) != "" {
-			product.Name = strings.TrimSpace(name)
-		}
-		categoryCode, categoryName := packedCategory(packed.Dict, row, level)
-		categoryID := categoryCode
-		if categoryID == "" {
-			categoryID = categoryName
-		}
-		if categoryID == "" {
+		entry.product.Amount += row.Ns
+		entry.product.Quantity += row.Nq
+		if entry.category == nil {
 			continue
 		}
-		category := builder.categories[categoryID]
-		if category == nil {
-			category = &memoCategory{
-				id: categoryID, code: categoryCode, name: categoryName,
-				products: make(map[string]*SalesAnalysisRankedItem),
+		entry.category.amount += row.Ns
+		entry.category.quantity += row.Nq
+		entry.ranked.Amount += row.Ns
+		entry.ranked.Quantity += row.Nq
+	}
+	for _, category := range builder.categories {
+		for id, ranked := range category.products {
+			if ranked.Name == "" {
+				ranked.Name = builder.products[id].Name
 			}
-			builder.categories[categoryID] = category
-		}
-		category.amount += row.Ns
-		category.quantity += row.Nq
-		if category.name == "" && categoryName != "" {
-			category.name = categoryName
-		}
-		ranked := category.products[id]
-		if ranked == nil {
-			ranked = &SalesAnalysisRankedItem{ID: id, Code: product.Code, Name: product.Name, Brand: product.Brand}
-			category.products[id] = ranked
-		}
-		ranked.Amount += row.Ns
-		ranked.Quantity += row.Nq
-		if ranked.Name == "" && product.Name != "" {
-			ranked.Name = product.Name
 		}
 	}
 	return builder
+}
+
+// packedProductKey is every dictionary index of a row except its store.
+type packedProductKey [13]int
+
+// memoEntry is what the filter and the totals need to know about one product.
+type memoEntry struct {
+	included bool // passes every rule that does not depend on store or amount
+	zeroGift bool // left out when it sold for nothing
+	found    bool // the product itself matches the search
+	linked   bool
+	product  *SalesAnalysisRankedItem
+	category *memoCategory
+	ranked   *SalesAnalysisRankedItem // the product within its category
+}
+
+func newMemoEntry(dict []string, row SalesAnalysisPackedRow, filter reportMemoFilter, level string) *memoEntry {
+	row.S, row.Ns = -1, 0
+	rules := filter
+	rules.search, rules.excludeZeroGifts = "", false
+	return &memoEntry{
+		included: includePackedReportRow(dict, row, nil, rules, level),
+		zeroGift: !includePackedReportRow(dict, row, nil, reportMemoFilter{excludeZeroGifts: filter.excludeZeroGifts}, level),
+		found:    packedRowMatchesSearch(dict, row, nil, filter.search),
+	}
+}
+
+// link finds or adds the product and category an entry counts towards, when
+// its first included row arrives.
+func (b *periodMemoBuilder) link(entry *memoEntry, dict []string, row *SalesAnalysisPackedRow, level string) {
+	code := strings.TrimSpace(packedString(dict, row.Ac))
+	name := strings.TrimSpace(packedString(dict, row.An))
+	id := code
+	if id == "" {
+		id = name
+	}
+	if id == "" {
+		return
+	}
+	product := b.products[id]
+	if product == nil {
+		product = &SalesAnalysisRankedItem{
+			ID:            id,
+			Code:          code,
+			Name:          name,
+			Brand:         strings.TrimSpace(packedString(dict, row.Br)),
+			Category2Code: strings.TrimSpace(packedString(dict, row.K2)),
+			Category3Code: strings.TrimSpace(packedString(dict, row.K3)),
+			Category4Code: strings.TrimSpace(packedString(dict, row.K4)),
+		}
+		b.products[id] = product
+	}
+	if product.Name == "" {
+		product.Name = name
+	}
+	entry.product = product
+	categoryCode, categoryName := packedCategory(dict, *row, level)
+	categoryID := categoryCode
+	if categoryID == "" {
+		categoryID = categoryName
+	}
+	if categoryID == "" {
+		return
+	}
+	category := b.categories[categoryID]
+	if category == nil {
+		category = &memoCategory{
+			id: categoryID, code: categoryCode, name: categoryName,
+			products: make(map[string]*SalesAnalysisRankedItem),
+		}
+		b.categories[categoryID] = category
+	}
+	if category.name == "" {
+		category.name = categoryName
+	}
+	ranked := category.products[id]
+	if ranked == nil {
+		ranked = &SalesAnalysisRankedItem{ID: id, Code: product.Code, Name: product.Name, Brand: product.Brand}
+		category.products[id] = ranked
+	}
+	entry.category, entry.ranked = category, ranked
 }
 
 func (b periodMemoBuilder) finish(key, uncategorized string) SalesAnalysisPeriodMemo {

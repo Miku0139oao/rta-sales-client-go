@@ -231,3 +231,25 @@ func TestLoadSettingsNormalizesTunnelSessions(t *testing.T) {
 		t.Fatalf("normalized ids = %+v", got.MCPTunnelSessions)
 	}
 }
+
+func TestDefaultSettingsUsesPublicRelayURL(t *testing.T) {
+	s := defaultSettings()
+	if s.MCPRelayURL != "https://mcp.rtasales.com" {
+		t.Fatalf("default MCPRelayURL = %q, want https://mcp.rtasales.com", s.MCPRelayURL)
+	}
+	root := t.TempDir()
+	// Existing settings saved before the public relay default fall back to it.
+	if err := os.WriteFile(filepath.Join(root, settingsFileName), []byte(`{"theme":"dark"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := loadSettings(root).MCPRelayURL; got != "https://mcp.rtasales.com" {
+		t.Fatalf("loaded MCPRelayURL = %q, want public relay default", got)
+	}
+	// An explicitly configured relay URL is preserved.
+	if err := os.WriteFile(filepath.Join(root, settingsFileName), []byte(`{"mcpRelayUrl":"https://relay.example.com"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := loadSettings(root).MCPRelayURL; got != "https://relay.example.com" {
+		t.Fatalf("custom MCPRelayURL = %q", got)
+	}
+}

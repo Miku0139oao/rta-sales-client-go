@@ -149,7 +149,7 @@ func (s *State) productImageState(profileID, storeID, code string) productImageS
 	defer s.productImageMu.Unlock()
 	entry := s.productImages[key]
 	if entry == nil {
-		return productImageSnapshot{loading: true}
+		return productImageSnapshot{} // never asked for, so nothing to wait on
 	}
 	return productImageSnapshot{
 		loading: entry.loading,

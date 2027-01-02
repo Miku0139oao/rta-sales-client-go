@@ -35,11 +35,11 @@ type ClientConfig struct {
 	// session on the relay's OAuth login page with its pairing code.
 	TunnelID string
 	Secret   string
-	// SessionCode is the pairing code shown on the relay login page; empty
-	// derives SessionCodeFor(TunnelID, Secret).
+	// SessionCode is the pairing code the user enters on the relay login page;
+	// empty derives SessionCodeFor(TunnelID, Secret).
 	SessionCode string
-	// SessionName is the label shown in the relay's session picker; empty uses
-	// the local host name.
+	// SessionName is a connector label kept for diagnostics; the login page
+	// never displays it. Empty uses the local host name.
 	SessionName string
 	// ConnectKey is presented as X-Relay-Key when the relay requires one.
 	ConnectKey string
